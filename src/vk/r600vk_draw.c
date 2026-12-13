@@ -792,15 +792,17 @@ static void fill_stage_drawinfo(r600vk *rv, const r600_draw *d, r600_drawinfo_st
         const uint32_t *res = r600_res_c(d, first + i);
         uint32_t eff;
 
-        if (FLD(res[6], 30, 2) != 3) {
-            if (stage == R600_STAGE_VS) {
-                res = r600_res_c(d, R600_RES_FS_FIRST + i);
-                if (FLD(res[6], 30, 2) != 3) {
-                    continue;
-                }
-            } else {
-                continue;
+        if (stage == R600_STAGE_VS) {
+            /* Fetch-shader buffers live in the FS resource block (320+n); VS 160+n are constant-buffer views
+             * (Mesa) - EXA-style inline VS fetches use 160+n directly. */
+            const uint32_t *fs = r600_res_c(d, R600_RES_FS_FIRST + i);
+
+            if (FLD(fs[6], 30, 2) == 3) {
+                res = fs;
             }
+        }
+        if (FLD(res[6], 30, 2) != 3) {
+            continue;
         }
         uint64_t base = res[0] | ((uint64_t)FLD(res[2], 0, 8) << 32);
         uint64_t size = (uint64_t)res[1] + 1;
@@ -957,7 +959,9 @@ static void trace_geometry(r600vk *rv, const r600_drawinfo *di, bool indexed, Vk
     for (int i = 0; i < 40; i++) {
         n += snprintf(buf + n, sizeof(buf) - n, "%g%s", kc[i], (i & 3) == 3 ? " | " : " ");
     }
-    n += snprintf(buf + n, sizeof(buf) - n, "\n  vb0[stride %u]=", di->stage[R600_STAGE_VS].vtx[0].stride);
+    n += snprintf(buf + n, sizeof(buf) - n, "\n  kc0.addr=%#" PRIx64 " vb0.addr=%#" PRIx64 " vram_addr=%#" PRIx64 " vb0[stride %u size %u]=",
+                  di->stage[R600_STAGE_VS].kcache[0].addr, di->stage[R600_STAGE_VS].vtx[0].addr, rv->vram_addr,
+                  di->stage[R600_STAGE_VS].vtx[0].stride, di->stage[R600_STAGE_VS].vtx[0].size);
     for (int i = 0; i < 16; i++) {
         n += snprintf(buf + n, sizeof(buf) - n, "%g ", vb[i]);
     }
@@ -1151,10 +1155,10 @@ static int draw_impl(r600vk *rv, const r600_draw *d)
     vk_key.robust_buffers = true;
     fill_tex_keys(&vk_key, d, R600_RES_VS_FIRST);
     for (int i = 0; i < 16; i++) {
-        const uint32_t *res = r600_res_c(d, R600_RES_VS_FIRST + i);
+        const uint32_t *res = r600_res_c(d, R600_RES_FS_FIRST + i);
 
         if (FLD(res[6], 30, 2) != 3) {
-            res = r600_res_c(d, R600_RES_FS_FIRST + i);
+            res = r600_res_c(d, R600_RES_VS_FIRST + i);
         }
         if (FLD(res[6], 30, 2) == 3) {
             vk_key.vtx_fmt[i] = FLD(res[2], 20, 6) | FLD(res[2], 26, 2) << 6 | FLD(res[2], 28, 1) << 8 |
@@ -1179,6 +1183,9 @@ static int draw_impl(r600vk *rv, const r600_draw *d)
 
         ps_key.color_export_type[i] = nt == 5 ? 1 : nt == 4 ? 2 : 0;
     }
+#ifdef R600ISA_HAS_GUARD_BAND
+    vk_key.guard_band = ps_key.guard_band = true;
+#endif
     ps_key.ps_depth_export_allowed = zs != NULL;
     fill_tex_keys(&ps_key, d, R600_RES_PS_FIRST);
     (void)ps_key.sx_alpha_test_control;
@@ -1238,7 +1245,7 @@ static int draw_impl(r600vk *rv, const r600_draw *d)
                                                           ((bw >> 8) & 0x1f) << 24);
         }
         pk.logic_op = (rop != 0xcc && rop != 0) ? rop_lut[rop & 0xf] : 0xff;
-        pk.cull = cull;
+        pk.cull = pi.rect ? 0 : cull;
         pk.front_cw = (sc_mode >> 2) & 1;
         pk.poly_mode = pmode == 0 ? VK_POLYGON_MODE_POINT : pmode == 1 ? VK_POLYGON_MODE_LINE : VK_POLYGON_MODE_FILL;
         pk.depth_ctl = dctl;
@@ -1292,6 +1299,7 @@ static int draw_impl(r600vk *rv, const r600_draw *d)
         memset(di, 0, sizeof(*di));
         di->version = R600_DRAWINFO_VERSION;
         di->base_vertex = DCTX(d, R_VGT_INDX_OFFSET);
+        di->start_instance = d->start_instance;
         di->alpha_ref = u2f(DCTX(d, R_SX_ALPHA_REF));
         /* viewport_xform = {xscale, xoff, yscale, yoff, zscale, zoff}; disabled axes: scale=1, off=0
          * (window-space VS output, see viewport setup below). */
@@ -1348,6 +1356,20 @@ static int draw_impl(r600vk *rv, const r600_draw *d)
     }
 
     /* ---- viewport / scissor ---- */
+    float guard_kx = 1.0f, guard_ky = 1.0f;
+#ifdef R600ISA_HAS_GUARD_BAND
+    {
+        const float *gv = (const float *)&DCTX(d, R_PA_CL_VPORT_XSCALE);
+        float sx = (vte & 1) ? fabsf(gv[0]) : fbw / 2.0f, sy = (vte & 4) ? fabsf(gv[2]) : fbh / 2.0f;
+
+        guard_kx = sx > 0.0f ? fmaxf(1.0f, 8192.0f / sx) : 1.0f;
+        guard_ky = sy > 0.0f ? fmaxf(1.0f, 8192.0f / sy) : 1.0f;
+        di->clip_inv[0] = 1.0f / guard_kx;
+        di->clip_inv[1] = 1.0f / guard_ky;
+    }
+#else
+    di->clip_inv[0] = di->clip_inv[1] = 1.0f;
+#endif
     VkViewport vpt;
     VkRect2D sc;
     {
@@ -1364,10 +1386,10 @@ static int draw_impl(r600vk *rv, const r600_draw *d)
             xo += wox;
             yo += woy;
         }
-        vpt.x = xo - xs;
-        vpt.y = yo - ys;
-        vpt.width = 2 * xs;
-        vpt.height = 2 * ys;
+        vpt.x = xo - xs * guard_kx;
+        vpt.y = yo - ys * guard_ky;
+        vpt.width = 2 * xs * guard_kx;
+        vpt.height = 2 * ys * guard_ky;
         if (!(vte & 16) && !(vte & 32)) {
             zmin = 0.0f;
             zmax = 1.0f;
@@ -1559,9 +1581,9 @@ static int draw_impl(r600vk *rv, const r600_draw *d)
         if (indexed) {
             vkCmdBindIndexBuffer(rv->cb, rv->up_buf, idx_off, VK_INDEX_TYPE_UINT32);
             vkCmdDrawIndexed(rv->cb, nidx, d->num_instances, 0,
-                             (int32_t)DCTX(d, R_VGT_INDX_OFFSET), 0);
+                             (int32_t)DCTX(d, R_VGT_INDX_OFFSET), d->start_instance);
         } else {
-            vkCmdDraw(rv->cb, d->num_indices, d->num_instances, 0, 0);
+            vkCmdDraw(rv->cb, d->num_indices, d->num_instances, 0, d->start_instance);
         }
         vkCmdEndRendering(rv->cb);
     }
@@ -1594,9 +1616,116 @@ static int draw_impl(r600vk *rv, const r600_draw *d)
     return ret;
 }
 
+/* ---- draw capture for offline replay (tests/vk/replay.c) ---- */
+
+#define R6CAP_MAGIC 0x50414352u      /* "RCAP" */
+
+static void cap_blob(r600vk *rv, FILE *f, uint64_t addr, uint64_t len)
+{
+    uint8_t *buf;
+
+    if (!len || len > (64u << 20)) {
+        return;
+    }
+    buf = malloc(len);
+    if (buf && rv_read_gpu(rv, addr, buf, len)) {
+        uint64_t hdr[2] = { addr, len };
+
+        fwrite(hdr, sizeof(hdr), 1, f);
+        fwrite(buf, 1, len, f);
+    } else if (buf && len > 4096 && rv_read_gpu(rv, addr, buf, 4096)) {
+        uint64_t hdr[2] = { addr, 4096 };
+
+        fwrite(hdr, sizeof(hdr), 1, f);
+        fwrite(buf, 1, 4096, f);
+    }
+    free(buf);
+}
+
+static void capture_draw(r600vk *rv, const r600_draw *d)
+{
+    char path[512];
+    FILE *f;
+    uint32_t hdr[4] = { R6CAP_MAGIC, 1, sizeof(*d), 0 };
+
+    snprintf(path, sizeof(path), "%s/cap%03u.r6cap", rv->capture_dir, rv->capture_count++);
+    f = fopen(path, "wb");
+    if (!f) {
+        return;
+    }
+    fwrite(hdr, sizeof(hdr), 1, f);
+    fwrite(d, sizeof(*d), 1, f);
+    /* programs */
+    static const uint32_t pgm[] = { R_SQ_PGM_START_PS, R_SQ_PGM_START_VS, R_SQ_PGM_START_FS,
+                                    R_SQ_PGM_START_ES, R_SQ_PGM_START_GS };
+    for (unsigned i = 0; i < sizeof(pgm) / sizeof(pgm[0]); i++) {
+        uint64_t a = (uint64_t)DCTX(d, pgm[i]) << 8;
+
+        if (a) {
+            cap_blob(rv, f, a, 8192);
+        }
+    }
+    /* constant buffers */
+    for (int st = 0; st < 3; st++) {
+        uint32_t cache = st == 0 ? R_SQ_ALU_CONST_CACHE_PS_0 : st == 1 ? R_SQ_ALU_CONST_CACHE_VS_0 : 0x289c0u;
+        uint32_t size = st == 0 ? R_SQ_ALU_CONST_BUFFER_SIZE_PS_0 : st == 1 ? R_SQ_ALU_CONST_BUFFER_SIZE_VS_0 : 0x281c0u;
+
+        for (int i = 0; i < 16; i++) {
+            uint64_t a = (uint64_t)DCTX(d, cache + 4 * i) << 8;
+            uint32_t sz = FLD(DCTX(d, size + 4 * i), 0, 9) * 256;
+
+            if (a && sz) {
+                cap_blob(rv, f, a, sz);
+            }
+        }
+    }
+    /* buffer and texture resources */
+    for (uint32_t r = 0; r < R600_NUM_RESOURCES; r++) {
+        const uint32_t *res = r600_res_c(d, r);
+        uint32_t ty = FLD(res[6], 30, 2);
+
+        if (ty == 3) {
+            cap_blob(rv, f, res[0] | ((uint64_t)FLD(res[2], 0, 8) << 32), (uint64_t)res[1] + 1);
+        } else if (ty == 2) {
+            uint64_t pitch = (FLD(res[0], 8, 11) + 1) * 8, h = FLD(res[1], 0, 13) + 1;
+
+            cap_blob(rv, f, (uint64_t)res[2] << 8, pitch * ((h + 31) & ~31ull) * 16);
+        }
+    }
+    if (d->kind == R600_DRAW_INDEXED) {
+        cap_blob(rv, f, d->index_gpu_addr, (uint64_t)d->num_indices * (d->index_size == 16 ? 2 : 4));
+    }
+    if (d->kind == R600_DRAW_IMMD && d->num_imm_indices) {
+        uint64_t hdr2[2] = { 0, 0 };
+
+        (void)hdr2;
+    }
+    /* render targets and depth (current contents) */
+    for (int i = 0; i < 8; i++) {
+        uint32_t size = DCTX(d, R_CB_COLOR0_SIZE + 4 * i);
+        uint64_t a = (uint64_t)DCTX(d, R_CB_COLOR0_BASE + 4 * i) << 8;
+
+        if (a && FLD(DCTX(d, R_CB_COLOR0_INFO + 4 * i), 2, 6)) {
+            cap_blob(rv, f, a, (uint64_t)(FLD(size, 10, 20) + 1) * 64 * 16);
+        }
+    }
+    if (FLD(DCTX(d, R_DB_DEPTH_INFO), 0, 3)) {
+        cap_blob(rv, f, (uint64_t)DCTX(d, R_DB_DEPTH_BASE) << 8,
+                 (uint64_t)(FLD(DCTX(d, R_DB_DEPTH_SIZE), 10, 20) + 1) * 64 * 4);
+    }
+    fclose(f);
+    rv_log(rv, 2, "captured draw to %s", path);
+}
+
 int r600vk_draw(r600vk *rv, const r600_draw *d)
 {
-    int rc = draw_impl(rv, d);
+    int rc;
+
+    if (rv->capture_dir && rv->capture_count < rv->capture_max && d->struct_size == sizeof(*d) &&
+        (d->num_indices >= 100 || rv->capture_count < 2)) {
+        capture_draw(rv, d);
+    }
+    rc = draw_impl(rv, d);
 
     if (rv->trace && d->struct_size == sizeof(*d)) {
         uint32_t info = DCTX(d, R_CB_COLOR0_INFO), size = DCTX(d, R_CB_COLOR0_SIZE);
@@ -1605,12 +1734,13 @@ int r600vk_draw(r600vk *rv, const r600_draw *d)
         bool vr = rv_vram_off(rv, base, &off, NULL);
 
         rv_log(rv, 2, "draw #%" PRIu64 " rc=%d prim=%u n=%u kind=%u inst=%u | cb0 gpu=%#" PRIx64 " %s=%#" PRIx64
-               " fmt=%u nt=%u swap=%u mode=%u pitch=%u h=%u mask=%#x | ps=%#x vs=%#x fs=%#x | z=%#x ctl=%#x",
+               " fmt=%u nt=%u swap=%u mode=%u pitch=%u h=%u mask=%#x | ps=%#x vs=%#x fs=%#x | z=%#x ctl=%#x zbase=%#x rc=%#x zclr=%g",
                rv->n_draws, rc, d->prim_type, d->num_indices, d->kind, d->num_instances, base,
                vr ? "vram" : "gart", vr ? off : base, FLD(info, 2, 6), FLD(info, 12, 3), FLD(info, 16, 2),
                FLD(info, 8, 4), (FLD(size, 0, 10) + 1) * 8, (FLD(size, 10, 20) + 1) * 64 / ((FLD(size, 0, 10) + 1) * 8),
                DCTX(d, R_CB_TARGET_MASK), DCTX(d, R_SQ_PGM_START_PS) << 8, DCTX(d, R_SQ_PGM_START_VS) << 8,
-               DCTX(d, R_SQ_PGM_START_FS) << 8, DCTX(d, R_DB_DEPTH_INFO), DCTX(d, R_DB_DEPTH_CONTROL));
+               DCTX(d, R_SQ_PGM_START_FS) << 8, DCTX(d, R_DB_DEPTH_INFO), DCTX(d, R_DB_DEPTH_CONTROL),
+               DCTX(d, R_DB_DEPTH_BASE) << 8, DCTX(d, 0x28d0cu), u2f(DCTX(d, 0x2802cu)));
     }
     if (rc == 0 && rv->dump_dir && rv->dump_count < rv->dump_max && d->struct_size == sizeof(*d)) {
         uint32_t info = DCTX(d, R_CB_COLOR0_INFO), size = DCTX(d, R_CB_COLOR0_SIZE);

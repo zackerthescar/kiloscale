@@ -75,8 +75,6 @@ static EFI_BOOT_SERVICES *BS;
 static EFI_GUID guid_pci = EFI_PCI_IO_PROTOCOL_GUID;
 static EFI_GUID guid_gop = EFI_GRAPHICS_OUTPUT_PROTOCOL_GUID;
 static EFI_GUID guid_db = EFI_DRIVER_BINDING_PROTOCOL_GUID;
-static EFI_GUID guid_dp = { 0x09576e91, 0x6d3f, 0x11d2,
-                            { 0x8e, 0x39, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b } };
 
 /* OVMF debug console (-debugcon file:... -global isa-debugcon.iobase=0x402) */
 static void dbg(const char *s)
@@ -468,10 +466,14 @@ static EFI_DRIVER_BINDING_PROTOCOL binding = {
     db_supported, db_start, db_stop, 0x10, NULL, NULL,
 };
 
-EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *st)
+/* gnu-efi crt0 calls this with the SysV ABI */
+EFI_STATUS _entry(EFI_HANDLE image, EFI_SYSTEM_TABLE *st)
 {
     ST = st;
     BS = st->BootServices;
+#ifdef NOOP
+    return EFI_SUCCESS;
+#endif
     binding.ImageHandle = image;
     binding.DriverBindingHandle = image;
     dbg("r600gop: loaded\n");

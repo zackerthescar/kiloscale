@@ -1,0 +1,136 @@
+/* Replay a draw captured with R600VK_CAPTURE_DIR (see r600vk_draw.c) against the Vulkan renderer.
+ *   r600vk-replay cap000.r6cap [out.ppm]
+ * Identity GPU-address -> VRAM mapping below VRAM_SIZE; everything else is served from the capture.
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include "r600vk.h"
+
+#define VRAM_SIZE (512ull << 20)
+
+static uint8_t *vram;
+struct blob { uint64_t addr, len; uint8_t *data; } blobs[4096];
+static int nblobs;
+
+static bool g2v(void *o, uint64_t a, uint64_t *off, uint64_t *contig)
+{
+    (void)o;
+    if (a >= VRAM_SIZE) {
+        return false;
+    }
+    *off = a;
+    if (contig) {
+        *contig = VRAM_SIZE - a;
+    }
+    return true;
+}
+
+static bool rd(void *o, uint64_t a, void *dst, uint64_t len)
+{
+    (void)o;
+    for (int i = nblobs - 1; i >= 0; i--) {
+        if (a >= blobs[i].addr && a + len <= blobs[i].addr + blobs[i].len) {
+            memcpy(dst, blobs[i].data + (a - blobs[i].addr), len);
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool wr(void *o, uint64_t a, const void *src, uint64_t len)
+{
+    (void)o; (void)a; (void)src; (void)len;
+    return true;
+}
+
+int main(int argc, char **argv)
+{
+    FILE *f;
+    uint32_t hdr[4];
+    r600_draw *d;
+    r600vk_host_iface h = { 0 };
+    r600vk_config cfg = { .device_index = -1, .tiling_npipes = 2, .tiling_nbanks = 4, .tiling_group_size = 256 };
+    r600vk *rv;
+    int rc;
+
+    if (argc < 2 || !(f = fopen(argv[1], "rb"))) {
+        fprintf(stderr, "usage: %s cap.r6cap [out.ppm]\n", argv[0]);
+        return 2;
+    }
+    vram = mmap(NULL, VRAM_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    if (fread(hdr, sizeof(hdr), 1, f) != 1 || hdr[0] != 0x50414352u || hdr[2] != sizeof(*d)) {
+        fprintf(stderr, "bad capture (struct size %u vs %zu)\n", hdr[2], sizeof(*d));
+        return 2;
+    }
+    d = malloc(sizeof(*d));
+    if (fread(d, sizeof(*d), 1, f) != 1) {
+        return 2;
+    }
+    for (;;) {
+        uint64_t bh[2];
+
+        if (fread(bh, sizeof(bh), 1, f) != 1) {
+            break;
+        }
+        blobs[nblobs].addr = bh[0];
+        blobs[nblobs].len = bh[1];
+        blobs[nblobs].data = malloc(bh[1]);
+        if (fread(blobs[nblobs].data, 1, bh[1], f) != bh[1]) {
+            break;
+        }
+        if (bh[0] < VRAM_SIZE && bh[0] + bh[1] <= VRAM_SIZE) {
+            memcpy(vram + bh[0], blobs[nblobs].data, bh[1]);
+        }
+        nblobs++;
+    }
+    printf("replay: %d blobs, prim %u n %u\n", nblobs, d->prim_type, d->num_indices);
+    h.vram = vram;
+    h.vram_size = VRAM_SIZE;
+    h.gpu_to_vram = g2v;
+    h.read_gpu_mem = rd;
+    h.write_gpu_mem = wr;
+    rv = r600vk_create(&h, &cfg);
+    if (!rv) {
+        return 1;
+    }
+    for (int i = 3; i < argc; i++) {
+        if (!strcmp(argv[i], "-nocull")) {
+            d->context[(0x28814 - R600_CONTEXT_REG_BASE) / 4] &= ~3u;
+        } else if (!strcmp(argv[i], "-nodepth")) {
+            d->context[(0x28800 - R600_CONTEXT_REG_BASE) / 4] = 0;
+        } else if (!strcmp(argv[i], "-flipface")) {
+            d->context[(0x28814 - R600_CONTEXT_REG_BASE) / 4] ^= 4u;
+        } else if (!strcmp(argv[i], "-noscissor")) {
+            d->context[(0x28204 - R600_CONTEXT_REG_BASE) / 4] = 0;
+            d->context[(0x28208 - R600_CONTEXT_REG_BASE) / 4] = 0;
+            d->context[(0x28240 - R600_CONTEXT_REG_BASE) / 4] = 0;
+            d->context[(0x28244 - R600_CONTEXT_REG_BASE) / 4] = 0;
+        } else if (!strcmp(argv[i], "-trilist")) {
+            d->prim_type = R600_PT_TRILIST;
+        }
+    }
+    rc = r600vk_draw(rv, d);
+    printf("draw rc=%d\n", rc);
+    {
+        uint32_t size = d->context[(0x28060 - R600_CONTEXT_REG_BASE) / 4], info = d->context[(0x280a0 - R600_CONTEXT_REG_BASE) / 4];
+        uint32_t pitch = ((size & 0x3ff) + 1) * 8, hh = (((size >> 10) & 0xfffff) + 1) * 64 / pitch;
+        r600vk_surface s = { .gpu_addr = (uint64_t)d->context[(0x28040 - R600_CONTEXT_REG_BASE) / 4] << 8, .width = pitch,
+                             .height = hh, .pitch_px = pitch, .bpp = 4, .array_mode = (info >> 8) & 15 };
+        uint64_t nz = 0;
+        uint8_t *px = malloc((uint64_t)pitch * hh * 4);
+
+        r600vk_sync(rv, s.gpu_addr, 1ull << 30);
+        r600vk_scanout(rv, &s, 32, px, pitch * 4);
+        for (uint64_t i = 0; i < (uint64_t)pitch * hh; i++) {
+            nz += px[i * 4] || px[i * 4 + 1] || px[i * 4 + 2];
+        }
+        printf("RT0 %ux%u: %llu non-black pixels\n", pitch, hh, (unsigned long long)nz);
+        if (argc > 2) {
+            r600vk_dump_ppm(rv, argv[2], &s, 32);
+        }
+    }
+    r600vk_destroy(rv);
+    return rc != 0;
+}

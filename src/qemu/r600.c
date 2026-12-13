@@ -558,6 +558,7 @@ static const Property r600_props[] = {
     DEFINE_PROP_BOOL("dce3", R600State, dce3, false),
     DEFINE_PROP_BOOL("accel", R600State, accel, true),
     DEFINE_PROP_BOOL("bar64", R600State, bar64, false),
+    DEFINE_PROP_BOOL("fence_wb", R600State, fence_wb, true),
     DEFINE_PROP_UINT32("chip_rev_reg", R600State, chip_rev_reg, 0),
     DEFINE_EDID_PROPERTIES(R600State, ddc.edid_info),
 };

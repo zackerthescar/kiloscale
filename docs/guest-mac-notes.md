@@ -110,6 +110,39 @@ bus. Keys: `model`, `device_type=ATY,RV630`, `name=display`, `ATY,DeviceID/Vendo
 | HD2000 | X2000 + ATI2400/2600/3800Controller | same, + ATI4600/4800/5000/6000 |
 | kernel | 32/64-bit (`arch=`), default x86_64 on MacPro3,1 | 64-bit |
 
+## Automation / r600 modes (verified)
+
+* `R600=1` r600 only, `R600=2` `-vga std` stays as boot console + r600 at slot 0x4; both use
+  `.build/qemu-build/qemu-system-x86_64` and `.build/r600.rom` (`python3 tools/atombios/mkatom.py -o .build/r600.rom`,
+  must be >= 64 KiB). The ESP is regenerated on every run; with `--r600` the DeviceProperties for
+  `PciRoot(0x0)/Pci(0x4,0x0)` include `ATY,bin_image` = the ROM bytes.
+* PCI slots are pinned (VGA 0x1, EHCI 0x2, e1000 0x3, r600 0x4). Without this the e1000 moved when the r600 was
+  added, macOS saw a new NIC and ssh port-forwarding silently stopped working.
+* SSH: user `kiloscale`, password `kiloscale`, passwordless sudo, Remote Login on, key `guest/work/ssh/id_rsa`
+  (RSA: the OpenSSH in 10.6/10.7 is too old for ed25519). Host forwards: SL 2222, Lion 2223. Modern ssh needs
+  `-o HostKeyAlgorithms=+ssh-rsa -o PubkeyAcceptedAlgorithms=+ssh-rsa -o KexAlgorithms=+diffie-hellman-group14-sha1`.
+* `guest/mac/collect.sh sl|lion [0|1|2]` boots a mode (picker auto-boots after 3 s), waits for ssh, collects
+  ioreg / kextstat / system.log / dmesg / system_profiler / crash reports / screenshot into
+  `guest/work/mac-results/<ts>-<os>-r600<mode>/`, shuts down. SL boots to ssh in ~40-60 s.
+* Result with the current device (`20261213-063144-sl-r6002`): ATISupport, **ATI2600Controller** and
+  **ATIRadeonX2000** kexts load and match the device (`ATY,intrev=21`, system_profiler shows
+  "ATI Radeon HD 2600 XT, 256 MB, 0x9588"); no ATIFramebuffer `display@N` children yet (device work).
+* Snapshots (`qemu-img snapshot -l guest/images/sl.qcow2`): `clean-install`, `ssh-ready`; matching
+  `OVMF_VARS-sl.clean.fd`, `OVMF_VARS-sl.ssh-ready.fd`.
+
+## Lion status / how it was installed
+
+* Installer boots (BaseSystem + ESD) and `OSInstall.mpkg` can be run from Terminal (see above).
+* The UEFI HFS+ drivers (both) do **not replay the HFS+ journal**: files written in the installer environment are
+  invisible to boot.efi until the volume is cleanly unmounted or journaling is disabled
+  (`diskutil disableJournal`). Also boot.efi needs `/Library/Preferences/SystemConfiguration/com.apple.Boot.plist`
+  with `Kernel Cache` = `\System\Library\Caches\com.apple.kext.caches\Startup\kernelcache` (the installer's
+  26 MB kernelcache from the Recovery HD works; a `kextcache`-built one from the installer environment did not).
+* After those fixes Lion 10.7.5 boots the kernel and launchd from Macintosh HD but hangs at "Waiting for DSMOS":
+  the CLI-installed tree is incomplete (e.g. `Dont Steal Mac OS X.kext/Contents/Info.plist`,
+  `com.apple.kextd.plist` missing although receipts exist). Cause not yet found (suspect small
+  HFS+-compressed files written by the installer environment, or a truncated Essentials payload). Open item.
+
 ## Status
 
 * ESP + OpenCore picker: done. SL 10.6.3: installed to `guest/images/sl.qcow2` (user `kiloscale`/`kiloscale`),

@@ -133,7 +133,7 @@ static void test_solid(r600vk *rv, int mode, bool gart)
     r600vk_surface s = { .gpu_addr = rt, .width = W, .height = H, .pitch_px = pitch, .bpp = 4, .array_mode = mode };
     r600_draw *d;
     /* rect (10,5)-(40,50): v0=(x1,y2) v1=(x2,y2) v2=(x1,y1)? EXA order: (x1,y2),(x2,y2),(x1,y1) */
-    float v[6] = { 10, 50, 40, 50, 10, 5 };
+    float v[6] = { 10, 5, 10, 50, 40, 50 };
     float col[4] = { 1.0f, 128 / 255.0f, 64 / 255.0f, 1.0f };
     int rc;
 
@@ -180,7 +180,7 @@ static void test_copy(r600vk *rv, int mode, bool normalized)
         vb[i * 4 + 0] = v[i * 4 + 0 - i * 0 + 0 * 0];
     }
     {
-        float verts[3][4] = { { 10, 21, 0, S * fs }, { 26, 21, S * fs, S * fs }, { 10, 5, 0, 0 } };
+        float verts[3][4] = { { 10, 5, 0, 0 }, { 10, 21, 0, S * fs }, { 26, 21, S * fs, S * fs } };
 
         memcpy(vb, verts, sizeof(verts));
     }
@@ -227,6 +227,58 @@ static void test_copy(r600vk *rv, int mode, bool normalized)
     free(d);
 }
 
+/* Depth buffer: hardware clear emulation + depth test (LESS), tiled D32F depth. */
+static void test_depth(r600vk *rv, int zmode)
+{
+    const int W = 64, H = 64;
+    uint64_t rt = GPU_BASE + 0x100000, zb = GPU_BASE + 0x200000;
+    r600vk_surface s = { .gpu_addr = rt, .width = W, .height = H, .pitch_px = 64, .bpp = 4,
+                         .array_mode = R600_ARRAY_LINEAR_ALIGNED };
+    float va[6] = { 10, 5, 10, 50, 40, 50 };
+    float vb[6] = { 20, 20, 20, 60, 60, 60 };
+    float colA[4] = { 1, 0, 0, 1 }, colB[4] = { 0, 0, 1, 1 };
+    int bad = 0, rc = 0;
+    r600_draw *d;
+
+    printf("depth clear + LESS test, depth array_mode %d\n", zmode);
+    memset(vram + host_off(rt), 0x11, W * H * 4);
+    memset(vram + host_off(zb), 0, W * H * 4);
+    r600vk_dirty(rv, rt, W * H * 4);
+    r600vk_dirty(rv, zb, W * H * 4);
+    for (int step = 0; step < 3 && !rc; step++) {
+        d = base_draw(rt, W, 64, H, R600_ARRAY_LINEAR_ALIGNED, 0);
+        put_prog(d, GPU_BASE + 0x0000, 0x28858, xf_solid_vs_r6, sizeof(xf_solid_vs_r6) / 4);
+        put_prog(d, GPU_BASE + 0x0100, 0x28840, xf_solid_ps_r6, sizeof(xf_solid_ps_r6) / 4);
+        CTX(d, 0x2800c) = zb >> 8;
+        CTX(d, 0x28000) = (64 / 8 - 1) | ((64 * 64 / 64 - 1) << 10);
+        CTX(d, 0x28010) = 6 | zmode << 15;                 /* D32_FLOAT */
+        if (step == 0) {
+            float cz = 1.0f, col0[4] = { 0, 0, 0, 0 };
+
+            CTX(d, 0x28d0c) = 1;                            /* DB_RENDER_CONTROL: depth clear */
+            memcpy(&CTX(d, 0x2802c), &cz, 4);
+            set_vbo(d, GPU_BASE + 0x1000, (float[]){ 0, 0, 0, 64, 64, 64 }, 24, 8);
+            memcpy(d->alu_const[0], col0, 16);
+            CTX(d, 0x28238) = 0;                            /* no colour write */
+        } else {
+            CTX(d, 0x28800) = 2 | 4 | (1 << 4);             /* Z test+write, LESS */
+            set_vbo(d, GPU_BASE + 0x1000, step == 1 ? va : vb, 24, 8);
+            memcpy(d->alu_const[0], step == 1 ? colA : colB, 16);
+        }
+        rc = r600vk_draw(rv, d);
+        free(d);
+    }
+    r600vk_sync(rv, rt, W * H * 4);
+    if (!rc) {
+        /* A (red) covers (10..40,5..50) at z=0; B (blue) at z=0 must fail LESS inside A, pass elsewhere */
+        bad += check_px(rv, &s, 20, 20, 0xff0000ffu, "A inside (B rejected by depth)");
+        bad += check_px(rv, &s, 50, 40, 0xffff0000u, "B only region");
+        bad += check_px(rv, &s, 5, 5, 0x11111111u, "untouched");
+    }
+    printf("  rc=%d %s\n", rc, (rc || bad) ? "FAIL" : "ok");
+    fails += rc || bad;
+}
+
 int main(void)
 {
     r600vk_host_iface h = { 0 };
@@ -250,6 +302,8 @@ int main(void)
     test_solid(rv, R600_ARRAY_2D_TILED_THIN1, true);
     test_copy(rv, R600_ARRAY_LINEAR_ALIGNED, false);
     test_copy(rv, R600_ARRAY_2D_TILED_THIN1, false);
+    test_depth(rv, R600_ARRAY_LINEAR_ALIGNED);
+    test_depth(rv, R600_ARRAY_2D_TILED_THIN1);
     r600vk_destroy(rv);
     printf(fails ? "FAIL\n" : "PASS\n");
     return fails != 0;

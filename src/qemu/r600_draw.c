@@ -205,6 +205,8 @@ static void snapshot_state(R600State *s, r600_draw *d, uint32_t kind,
         memcpy(d->resource[i], &s->regs[(R600_RESOURCE_BASE + i * 0x1c) / 4],
                7 * sizeof(uint32_t));
     }
+    d->base_vtx_loc = r600_rd(s, 0x3cff0);
+    d->start_instance = r600_rd(s, 0x3cff4);
     for (i = 0; i < 3; i++) {
         memcpy(d->sampler[i], &s->regs[(R600_SAMPLER_BASE + i * 18 * 12) / 4],
                sizeof(d->sampler[i]));

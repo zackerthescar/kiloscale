@@ -4,6 +4,7 @@
 #
 #   OSNAME=sl|lion         (set by wrappers)
 #   INSTALL=1              attach the installer disk(s)
+#   PCI slots are pinned (VGA 0x1, EHCI 0x2, e1000 0x3, r600 0x4) so macOS network/device identity is stable across modes.
 #   R600=1                 r600 device only (no -vga std); R600=2: -vga std stays as boot console and
 #                          the r600 is a second GPU.  Both use the device agent's
 #                          .build/qemu-build/qemu-system-x86_64.
@@ -55,8 +56,8 @@ args=(
   -device ide-hd,drive=esp,bus=ide.0,bootindex=0
   -drive if=none,id=hd0,format=qcow2,file="$DISK",discard=unmap
   -device ide-hd,drive=hd0,bus=ide.1,bootindex=1
-  -device usb-ehci,id=ehci -device usb-kbd,bus=ehci.0 -device usb-tablet,bus=ehci.0
-  -netdev user,id=n0,hostfwd=tcp:127.0.0.1:${SSH_PORT:-$([ "$OSNAME" = sl ] && echo 2222 || echo 2223)}-:22 -device e1000-82545em,netdev=n0
+  -device usb-ehci,id=ehci,addr=0x2 -device usb-kbd,bus=ehci.0 -device usb-tablet,bus=ehci.0
+  -netdev user,id=n0,hostfwd=tcp:127.0.0.1:${SSH_PORT:-$([ "$OSNAME" = sl ] && echo 2222 || echo 2223)}-:22 -device e1000-82545em,netdev=n0,addr=0x3
   -qmp unix:"$QMP",server,nowait
   -monitor none -serial "file:$IMG/$OSNAME.serial.log"
 )
@@ -74,9 +75,9 @@ if [ "${R600:-0}" != 0 ]; then
   ROMFILE=${ROMFILE:-$ROOT/.build/r600.rom}
   [ -f "$ROMFILE" ] || ROMFILE=
   args+=(-device "r600,addr=0x4${ROMFILE:+,romfile=$ROMFILE}")
-  [ "${R600}" = 2 ] && args+=(-vga std) || args+=(-vga none)
+  [ "${R600}" = 2 ] && args+=(-vga none -device VGA,addr=0x1) || args+=(-vga none)
 else
-  args+=(-vga std)
+  args+=(-vga none -device VGA,addr=0x1)
 fi
 if [ "${VNC:-}" ]; then args+=(-vnc "$VNC"); fi
 args+=(-display "${DISPLAY_OPT:-none}")

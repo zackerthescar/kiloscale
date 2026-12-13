@@ -39,7 +39,7 @@ size_t r600isa_key_pack(const r600isa_key *k, uint32_t *w)
         w[n++] = k->tex[i].dim | ((uint32_t)k->tex[i].type << 8) | ((k->tex[i].depth ? 1u : 0) << 16) |
                  ((uint32_t)(k->tex[i].buf_fmt & 0xfff) << 17);
     }
-    w[n++] = (k->ps_depth_export_allowed ? 1u : 0) | (k->robust_buffers ? 2u : 0) | (k->dual_source ? 4u : 0) | (k->flush_denorms ? 8u : 0);
+    w[n++] = (k->ps_depth_export_allowed ? 1u : 0) | (k->robust_buffers ? 2u : 0) | (k->dual_source ? 4u : 0) | (k->flush_denorms ? 8u : 0) | (k->guard_band ? 16u : 0);
     for (i = 0; i < 8; i++) w[n++] = k->reserved[i];
     for (i = 0; i < 16; i++) w[n++] = (vs || k->stage == R600ISA_STAGE_ES) ? k->vtx_fmt[i] : 0;
     for (i = 0; i < 32; i++) w[n++] = (vs || k->stage == R600ISA_STAGE_ES) ? k->vtx_semantic[i] : 0;
@@ -94,6 +94,7 @@ int r600isa_key_unpack(r600isa_key *k, const uint32_t *w, size_t nwords)
     k->robust_buffers = (t >> 1) & 1;
     k->dual_source = (t >> 2) & 1;
     k->flush_denorms = (t >> 3) & 1;
+    k->guard_band = (t >> 4) & 1;
     for (i = 0; i < 8; i++) k->reserved[i] = w[n++];
     if (nwords == n + 17) {          /* version 3 layout: vtx_fmt[16], gs word */
         for (i = 0; i < 16; i++) k->vtx_fmt[i] = w[n++];

@@ -20,10 +20,17 @@ for k in range(3):
 args = "gl_in[%d].gl_Position" 
 def call(idx):
     return "emit(0, " + idx[0] + "".join(", " + idx[1] % i for i in range(N)) + ");\n"
-for k in range(3):
-    src += "  " + call(("gl_in[%d].gl_Position" % k, "vi%%d[%d]" % k))
-v3 = "gl_in[1].gl_Position + gl_in[2].gl_Position - gl_in[0].gl_Position"
-src += "  emit(0, " + v3 + "".join(", vi%d[1] + vi%d[2] - vi%d[0]" % (i, i, i) for i in range(N)) + ");\n"
+def v(k):
+    return ("gl_in[%d].gl_Position" % k, "vi%%d[%d]" % k)
+def emit_call(pos, per):
+    return "  emit(0, " + pos + "".join(", " + per(i) for i in range(N)) + ");\n"
+# RECTLIST: hardware derives the 4th vertex as v3 = v0 + v2 - v1 (v1 is the corner adjacent to both).
+# Strip order v0, v1, v3, v2 covers the parallelogram with the v1-v3 diagonal.
+src += emit_call("gl_in[0].gl_Position", lambda i: "vi%d[0]" % i)
+src += emit_call("gl_in[1].gl_Position", lambda i: "vi%d[1]" % i)
+src += emit_call("gl_in[0].gl_Position + gl_in[2].gl_Position - gl_in[1].gl_Position",
+                 lambda i: "vi%d[0] + vi%d[2] - vi%d[1]" % (i, i, i))
+src += emit_call("gl_in[2].gl_Position", lambda i: "vi%d[2]" % i)
 src += "  EndPrimitive();\n}\n"
 open(os.path.join(here, "rect_gs.geom"), "w").write(src)
 subprocess.check_call(["glslangValidator", "-V", "--target-env", "vulkan1.3", "-o", "/tmp/rect_gs.spv",

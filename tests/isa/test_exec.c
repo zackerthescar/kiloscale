@@ -15,7 +15,7 @@
 static vkrun *g_vk;
 static r600_chip g_chip = R600_CHIP_R600;
 static int g_fail, g_pass;
-static r600isa_output g_vs, g_vs_vte, g_vs_gl;
+static r600isa_output g_vs, g_vs_vte, g_vs_gl, g_vs_gb;
 static const unsigned SEL_XYZW[4] = { 0, 1, 2, 3 };
 
 static void init_key(r600isa_key *k, r600isa_stage st)
@@ -67,6 +67,12 @@ static int build_vs(void)
         printf("VS(gl vte) translate failed: %s\n", g_vs_gl.log);
         return -1;
     }
+    key.pa_cl_vte_cntl = 0;
+    key.guard_band = true;
+    if (r600isa_translate(&key, &rd.base, &g_vs_gb)) {
+        printf("VS(guard band) translate failed: %s\n", g_vs_gb.log);
+        return -1;
+    }
     return 0;
 }
 
@@ -86,6 +92,7 @@ typedef struct tcase {
     unsigned nrt;
     bool cmp;                 /* depth-compare samplers */
     bool bits;                /* compare bit patterns (ints / NaNs) */
+    unsigned w, h;            /* render target size (default 1x1); all w*h pixels of RT0 are compared */
     unsigned vte;             /* 1: pre-divided window-coordinate VS, 2: Mesa GL VTE (0x43f) VS with w != 1 */
     const float *expect;      /* nrt*4 floats */
     float tol;
@@ -110,7 +117,14 @@ static void run_case(tcase *t)
         return;
     }
     di_set_tri(t->di);
-    if (t->vte == 2) {
+    if (t->vte == 3) {
+        /* guard band: huge 'window-pixel' coordinates, shrunk by clip_inv = 0.25 */
+        static const float gp[3][4] = { { 1, -10, 0, 1 }, { 1, 10, 0, 1 }, { -10, 0, 0, 1 } };
+        memcpy(&t->di->stage[R600_STAGE_VS].cfile[8][0], gp, sizeof(gp));
+#if R600_DRAWINFO_VERSION >= 5
+        t->di->clip_inv[0] = t->di->clip_inv[1] = 0.25f;
+#endif
+    } else if (t->vte == 2) {
         static const float cp[3][4] = { { -2, -2, 0, 2 }, { 6, -2, 0, 2 }, { -2, 6, 0, 2 } };
         memcpy(&t->di->stage[R600_STAGE_VS].cfile[8][0], cp, sizeof(cp));
     } else if (t->vte) {
@@ -122,13 +136,14 @@ static void run_case(tcase *t)
     }
     memset(&job, 0, sizeof(job));
     {
-        const r600isa_output *vo = t->vte == 2 ? &g_vs_gl : t->vte ? &g_vs_vte : &g_vs;
+        const r600isa_output *vo = t->vte == 3 ? &g_vs_gb : t->vte == 2 ? &g_vs_gl : t->vte ? &g_vs_vte : &g_vs;
         job.vs = vo->words; job.nvs = vo->nwords;
     }
     job.ps = ps.words; job.nps = ps.nwords;
     job.binds = ps.bindings; job.nbinds = ps.nbindings;
     job.tex = t->tex; job.ntex = t->ntex; job.compare_sampler = t->cmp;
-    job.width = job.height = 1;
+    job.width = t->w ? t->w : 1;
+    job.height = t->h ? t->h : 1;
     job.nrt = nrt;
     job.di = t->di;
     job.nvertices = 3;
@@ -139,7 +154,7 @@ static void run_case(tcase *t)
         r600isa_output_free(&ps);
         return;
     }
-    for (i = 0; i < nrt * 4; i++) {
+    for (i = 0; i < nrt * 4 * (t->w ? t->w * t->h : 1); i++) {
         float e = t->expect[i], g = out[i];
         float tol = t->tol > 0 ? t->tol : 1e-6f;
         if (t->bits) {
@@ -1212,6 +1227,30 @@ static void test_vte(void)
     t.vte = 2;
     run_case(&t);
     free(p); free(di);
+#if R600_DRAWINFO_VERSION >= 5
+    {
+        /* guard-band compensation: right edge at x=1 shrinks to x=0.25, so only the left pixel column is covered */
+        asm_prog *p2 = new_prog();
+        r600_drawinfo *di2 = new_di();
+        a_alu g2[5];
+        float e2[16];
+        unsigned q;
+
+        for (k = 0; k < 4; k++) g2[k] = A1(0x19, 0, k, S(A_C(0), k));
+        asm_group(p2, g2, 4);
+        asm_cf_alu_end(p2, 8, 0, p2->nclause / 2);
+        exp_ps(p2, 0, 0, 1);
+        asm_finish(p2, NULL, 0);
+        PSC(di2, 0, 1, 1, 1, 1);
+        for (q = 0; q < 16; q++) e2[q] = ((q / 4) & 1) ? 0.0f : 1.0f;     /* pixels (x,y): x=0 covered, x=1 not */
+        memset(&t, 0, sizeof(t));
+        init_key(&t.key, R600ISA_STAGE_PS);
+        t.name = "VS guard-band compensation (clip_inv scales x,y)";
+        t.p = p2; t.di = di2; t.expect = e2; t.vte = 3; t.w = t.h = 2;
+        run_case(&t);
+        free(p2); free(di2);
+    }
+#endif
 }
 
 static void test_shadow(void)
@@ -2044,6 +2083,7 @@ int main(void)
         r600isa_output_free(&g_vs);
         r600isa_output_free(&g_vs_vte);
         r600isa_output_free(&g_vs_gl);
+        r600isa_output_free(&g_vs_gb);
         run_all();
     }
     printf("%d passed, %d failed\n", g_pass, g_fail);

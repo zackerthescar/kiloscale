@@ -32,10 +32,13 @@
         python3 ${./tools/atombios}/mkatom.py -o $out/share/qemu/r600-atombios.rom
       '';
 
+      r600-gop = pkgs.callPackage ./firmware/gop { };
+      r600-rom = pkgs.callPackage ./firmware/gop/rom.nix { inherit r600-gop atombios-rom; };
+
       devPython = pkgs.python3.withPackages (ps: with ps; [ pillow pytest ]);
     in {
       packages.${system} = {
-        inherit qemu-r600 atombios-rom;
+        inherit qemu-r600 atombios-rom r600-gop r600-rom;
         default = qemu-r600;
       };
 

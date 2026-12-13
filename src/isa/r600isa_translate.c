@@ -1991,6 +1991,17 @@ static void export_values(tctx *c, unsigned exp_type, unsigned base, const uint3
                 uint32_t s = fop2(c, SPV_OP_FAdd, fv[2], fv[3]);
                 fv[2] = fop2(c, SPV_OP_FMul, s, const_f32(c, 0.5f));
             }
+            if (c->key->guard_band && wr[0] && wr[1]) {
+#if R600_DRAWINFO_VERSION >= 5
+                /* hardware has a large clip guard band; the renderer enlarges the Vulkan clip volume by K and we shrink x,y by 1/K */
+                uint32_t ix = f_of(c, load_u32_at(c, c_u64_add_off(c, c->di_base, offsetof(r600_drawinfo, clip_inv))));
+                uint32_t iy = f_of(c, load_u32_at(c, c_u64_add_off(c, c->di_base, offsetof(r600_drawinfo, clip_inv) + 4)));
+                fv[0] = fop2(c, SPV_OP_FMul, fv[0], ix);
+                fv[1] = fop2(c, SPV_OP_FMul, fv[1], iy);
+#else
+                warn(c, "guard_band needs R600_DRAWINFO_VERSION >= 5");
+#endif
+            }
             store_vec4_masked(c, p, c->t_v4f, c->t_f32, fv, wr, cond, false);
         } else if (base == 61) {
             if (c->key->pa_cl_vs_out_cntl & (1u << 16)) {

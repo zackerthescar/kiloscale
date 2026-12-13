@@ -88,6 +88,9 @@ typedef struct r600_draw {
     uint32_t sampler[3][R600_SAMPLERS_PER_STAGE][3];/* [PS,VS,GS] */
     uint32_t loop_const[3][32];
     uint32_t bool_const[3];
+    /* SET_CTL_CONST: SQ_VTX_BASE_VTX_LOC (0x3cff0) / SQ_VTX_START_INST_LOC (0x3cff4) */
+    uint32_t base_vtx_loc;
+    uint32_t start_instance;
 } r600_draw;
 
 static inline uint32_t *r600_res(r600_draw *d, uint32_t id)

@@ -296,6 +296,7 @@ typedef struct r600isa_key {
     uint32_t cb_shader_mask;        /* CB_SHADER_MASK: which MRT components are written (4 bits per target) */
     uint32_t color_export_type[8];  /* 0 = float (default), 1 = sint, 2 = uint output attachment type */
     bool dual_source;               /* unused */
+    bool guard_band;                /* VS/GS position export: G.xy *= DrawInfo.clip_inv (R600_DRAWINFO_VERSION >= 5), see vulkan agent's guard-band scheme */
     bool flush_denorms;             /* R600 ALUs flush fp32 denormals: emit DenormFlushToZero (needs shaderDenormFlushToZeroFloat32) */
     /* Viewport transform (VS only): PA_CL_VTE_CNTL. VTX_XY_FMT[8] / VTX_Z_FMT[9] / VTX_W0_FMT[10] make the VS
      * position export already-divided; it is converted to Vulkan clip space using DrawInfo.viewport_xform
@@ -382,6 +383,7 @@ void r600isa_output_free(r600isa_output *out);
 
 /* Canonical serialization of a key: stage-irrelevant fields are zeroed, so equal translations have equal words.
  * `w` must hold R600ISA_KEY_WORDS words. */
+#define R600ISA_HAS_GUARD_BAND 1     /* key.guard_band exists (needs R600_DRAWINFO_VERSION >= 5 in the translator) */
 #define R600ISA_KEY_WORDS 192
 #define R600ISA_KEY_VERSION 4
 size_t r600isa_key_pack(const r600isa_key *key, uint32_t *w);

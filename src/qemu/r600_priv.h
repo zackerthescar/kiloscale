@@ -113,6 +113,7 @@ struct R600State {
     uint32_t chip_family;   /* r600_chip */
     uint32_t chip_rev_reg;  /* value of reg 0x5564 (rev in [31:28]) */
     bool bar64;             /* 64-bit BAR0/BAR2 (default: 32-bit, Mac needs <4G) */
+    bool fence_wb;          /* fences also write back VRAM render targets (CPU-coherent) */
     bool accel;             /* run draws through the Vulkan renderer */
     bool dce3;              /* DCE3 display (RV620+); RV610/RV630 are DCE2 */
     I2CDDCState ddc;

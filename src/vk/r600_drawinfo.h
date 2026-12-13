@@ -11,7 +11,7 @@
 #define R600_DRAWINFO_H
 #include <stdint.h>
 
-#define R600_DRAWINFO_VERSION 4
+#define R600_DRAWINFO_VERSION 5
 
 #define R600_NUM_KCACHE_BUFS   16   /* SQ_ALU_CONST_BUFFER 0..15 per stage */
 #define R600_NUM_CFILE_CONSTS 256   /* SQ_ALU_CONSTANT*_ registers per stage (vec4) */
@@ -51,6 +51,10 @@ typedef struct r600_drawinfo {
     r600_drawinfo_stage stage[R600_NUM_STAGES];
     /* v3: transform feedback. addr = buffer base, size = bytes available, stride = bytes per vertex */
     r600_drawinfo_buffer so_buf[4];
+    /* v5: guard-band compensation: the translator multiplies the final clip-space x,y by clip_inv (1/K, K>=1)
+     * when key.guard_band is set; the renderer scales the Vulkan viewport by K so window coords are unchanged. */
+    float clip_inv[2];
+    uint32_t pad2[2];
 } r600_drawinfo;
 
 #endif
