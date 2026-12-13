@@ -9,6 +9,14 @@
 
 #define GPU_BASE 0xF0000000ull
 #define VRAM_SIZE (64ull << 20)
+#define GART_BASE 0x10000000ull       /* simulated GART window, backed by vram + 32 MiB, invisible to gpu_to_vram */
+#define GART_BACK (32ull << 20)
+#define GART_SIZE (16ull << 20)
+
+static uint64_t host_off(uint64_t a)
+{
+    return a >= GART_BASE && a < GART_BASE + GART_SIZE ? GART_BACK + (a - GART_BASE) : a - GPU_BASE;
+}
 
 static uint8_t *vram;
 static int fails;
@@ -31,9 +39,10 @@ static bool rd(void *o, uint64_t a, void *dst, uint64_t len)
     uint64_t off;
 
     (void)o;
-    if (!g2v(NULL, a, &off, NULL) || off + len > VRAM_SIZE) {
+    if ((a < GART_BASE || a >= GART_BASE + GART_SIZE) && !g2v(NULL, a, &off, NULL)) {
         return false;
     }
+    off = host_off(a);
     memcpy(dst, vram + off, len);
     return true;
 }
@@ -43,9 +52,10 @@ static bool wr(void *o, uint64_t a, const void *src, uint64_t len)
     uint64_t off;
 
     (void)o;
-    if (!g2v(NULL, a, &off, NULL) || off + len > VRAM_SIZE) {
+    if ((a < GART_BASE || a >= GART_BASE + GART_SIZE) && !g2v(NULL, a, &off, NULL)) {
         return false;
     }
+    off = host_off(a);
     memcpy(vram + off, src, len);
     return true;
 }
@@ -104,7 +114,7 @@ static void set_vbo(r600_draw *d, uint64_t gpu, const float *v, size_t nbytes, u
 static int check_px(r600vk *rv, const r600vk_surface *s, int x, int y, uint32_t exp, const char *what)
 {
     uint32_t v;
-    const uint8_t *p = vram + (s->gpu_addr - GPU_BASE) + r600_surface_offset(NULL, s, x, y);
+    const uint8_t *p = vram + host_off(s->gpu_addr) + r600_surface_offset(NULL, s, x, y);
 
     (void)rv;
     memcpy(&v, p, 4);
@@ -115,11 +125,11 @@ static int check_px(r600vk *rv, const r600vk_surface *s, int x, int y, uint32_t 
     return 0;
 }
 
-static void test_solid(r600vk *rv, int mode)
+static void test_solid(r600vk *rv, int mode, bool gart)
 {
     const int W = 64, H = 64;
     int pitch = 64, bad = 0;
-    uint64_t rt = GPU_BASE + 0x100000;
+    uint64_t rt = gart ? GART_BASE + 0x100000 : GPU_BASE + 0x100000;
     r600vk_surface s = { .gpu_addr = rt, .width = W, .height = H, .pitch_px = pitch, .bpp = 4, .array_mode = mode };
     r600_draw *d;
     /* rect (10,5)-(40,50): v0=(x1,y2) v1=(x2,y2) v2=(x1,y1)? EXA order: (x1,y2),(x2,y2),(x1,y1) */
@@ -127,8 +137,8 @@ static void test_solid(r600vk *rv, int mode)
     float col[4] = { 1.0f, 128 / 255.0f, 64 / 255.0f, 1.0f };
     int rc;
 
-    printf("solid fill, array_mode %d\n", mode);
-    memset(vram + 0x100000, 0x11, W * H * 4);
+    printf("solid fill, array_mode %d%s\n", mode, gart ? " (GART-backed RT)" : "");
+    memset(vram + host_off(rt), 0x11, W * H * 4);
     r600vk_dirty(rv, rt, W * H * 4);
     d = base_draw(rt, W, pitch, H, mode, 0);
     put_prog(d, GPU_BASE + 0x0000, 0x28858, xf_solid_vs_r6, sizeof(xf_solid_vs_r6) / 4);
@@ -234,8 +244,10 @@ int main(void)
         printf("FAIL create\n");
         return 1;
     }
-    test_solid(rv, R600_ARRAY_LINEAR_ALIGNED);
-    test_solid(rv, R600_ARRAY_2D_TILED_THIN1);
+    test_solid(rv, R600_ARRAY_LINEAR_ALIGNED, false);
+    test_solid(rv, R600_ARRAY_2D_TILED_THIN1, false);
+    test_solid(rv, R600_ARRAY_LINEAR_ALIGNED, true);
+    test_solid(rv, R600_ARRAY_2D_TILED_THIN1, true);
     test_copy(rv, R600_ARRAY_LINEAR_ALIGNED, false);
     test_copy(rv, R600_ARRAY_2D_TILED_THIN1, false);
     r600vk_destroy(rv);

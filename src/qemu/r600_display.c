@@ -257,13 +257,25 @@ static int hpd_pin_intctl(R600State *s, uint32_t off)
 
 /* ---- DDC (bit-banged GPIO) --------------------------------------------------- */
 
-#define DDC_BLOCK0        0x7e30
+static const uint32_t ddc_base[R600_NUM_DDC] = { 0x7e40, 0x7e50, 0x7e60, 0x7e00 };
 #define DDC_CLK_BIT       0
 #define DDC_DATA_BIT      8
 
+/* which DDC line owns this register, and which of MASK/A/EN/Y (0..3) */
+static int ddc_line_of(uint32_t off, int *which)
+{
+    for (int b = 0; b < R600_NUM_DDC; b++) {
+        if (off >= ddc_base[b] && off < ddc_base[b] + 0x10) {
+            *which = (off - ddc_base[b]) >> 2;
+            return b;
+        }
+    }
+    return -1;
+}
+
 void r600_ddc_update(R600State *s, int b)
 {
-    uint32_t base = DDC_BLOCK0 + 0x10 * b;
+    uint32_t base = ddc_base[b];
     uint32_t en = r600_rd(s, base + 8);
     uint32_t y = r600_rd(s, base + 0xc);
     bool scl = !(en & (1u << DDC_CLK_BIT));
@@ -278,6 +290,137 @@ void r600_ddc_update(R600State *s, int b)
     r600_wr(s, base + 0xc, y);
 }
 
+
+/* ---- hardware I2C engine (DCE2 style, as driven by the Mac ATI kexts) --------------------- */
+
+#define HWI2C_CTRL      0x7d30
+#define HWI2C_ARB       0x7d34
+#define HWI2C_INTCTL    0x7d38
+#define HWI2C_STATUS    0x7d3c
+#define HWI2C_TX0       0x7d64
+#define HWI2C_TX1       0x7d68
+#define HWI2C_DATA      0x7d74
+
+#define HWI2C_ST_DONE   (1u << 2)
+#define HWI2C_ST_NACK   (1u << 1)
+
+static void hwi2c_run(R600State *s)
+{
+    uint32_t line = (r600_rd(s, HWI2C_CTRL) >> 8) & 7;
+    uint32_t tx[2] = { r600_rd(s, HWI2C_TX0), r600_rd(s, HWI2C_TX1) };
+    uint8_t *f = s->hwi2c_fifo;
+    uint32_t pos = 0, rx_at;
+    bool ok = line < R600_NUM_DDC && (s->ddc_mask & (1u << line));
+    uint32_t status;
+    int setup = 0;
+
+    /* setup bytes present in the FIFO = highest written index + 1 */
+    setup = s->hwi2c_wmax + 1;
+    rx_at = setup;
+    R600_DPRINTF(s, R600_DBG_REG, "hwi2c go line=%u tx0=0x%x tx1=0x%x setup=%d\n",
+                 line, tx[0], tx[1], setup);
+    for (int t = 0; t < 2 && ok; t++) {
+        uint32_t count = (tx[t] >> 16) & 0xff;
+        bool rd = tx[t] & 1;
+
+        if (!count) {
+            continue;
+        }
+        if (pos >= (uint32_t)setup) {
+            break;
+        }
+        if (!rd) {
+            uint8_t addr = f[pos++];
+
+            if (i2c_start_send(s->i2c_bus, addr >> 1)) {
+                ok = false;
+                break;
+            }
+            /* count = data bytes following the address byte */
+            for (uint32_t i = 0; i < count && pos < (uint32_t)setup; i++) {
+                i2c_send(s->i2c_bus, f[pos++]);
+            }
+            if (t == 1 || !((tx[1] >> 16) & 0xff)) {
+                i2c_end_transfer(s->i2c_bus);
+            }
+        } else {
+            uint8_t addr = f[pos++];
+            uint32_t n = count;
+
+            if (i2c_start_recv(s->i2c_bus, addr >> 1)) {
+                ok = false;
+                break;
+            }
+            for (uint32_t i = 0; i < n && rx_at < sizeof(s->hwi2c_fifo); i++) {
+                f[rx_at++] = i2c_recv(s->i2c_bus);
+            }
+            i2c_end_transfer(s->i2c_bus);
+            s->hwi2c_wmax = rx_at - 1;
+        }
+    }
+    status = ok ? HWI2C_ST_DONE : HWI2C_ST_NACK;
+    r600_wr(s, HWI2C_STATUS, status);
+    r600_wr(s, HWI2C_CTRL, r600_rd(s, HWI2C_CTRL) & ~1u);   /* GO self-clears */
+}
+
+static bool hwi2c_reg_read(R600State *s, uint32_t off, uint32_t *val)
+{
+    switch (off) {
+    case HWI2C_ARB:
+        *val = r600_rd(s, off) | ((r600_rd(s, off) & 1) ? 2 : 0);
+        return true;
+    case HWI2C_DATA:
+        *val = (uint32_t)s->hwi2c_fifo[s->hwi2c_idx & 0xff] << 8;
+        if (s->hwi2c_rw) {
+            s->hwi2c_idx++;
+        }
+        return true;
+    default:
+        return false;
+    }
+}
+
+static bool hwi2c_reg_write(R600State *s, uint32_t off, uint32_t val)
+{
+    switch (off) {
+    case HWI2C_CTRL:
+        if (val & 2) {                        /* soft reset */
+            memset(s->hwi2c_fifo, 0, sizeof(s->hwi2c_fifo));
+            s->hwi2c_wmax = -1;
+            s->hwi2c_idx = 0;
+            r600_wr(s, HWI2C_STATUS, 0);
+        }
+        r600_wr(s, off, val);
+        if (val & 1) {
+            hwi2c_run(s);
+        }
+        return true;
+    case HWI2C_INTCTL:
+        if (val & 2) {
+            r600_wr(s, HWI2C_STATUS, 0);
+        }
+        r600_wr(s, off, val);
+        return true;
+    case HWI2C_STATUS:
+        return true;
+    case HWI2C_DATA:
+        if (val & 0x80000000u) {             /* INDEX_WRITE */
+            s->hwi2c_idx = (val >> 16) & 0xff;
+            s->hwi2c_rw = val & 1;
+        }
+        if (!s->hwi2c_rw || !(val & 0x80000000u)) {
+            s->hwi2c_fifo[s->hwi2c_idx & 0xff] = (val >> 8) & 0xff;
+            if ((int)s->hwi2c_idx > s->hwi2c_wmax) {
+                s->hwi2c_wmax = s->hwi2c_idx;
+            }
+            s->hwi2c_idx++;
+        }
+        return true;
+    default:
+        return false;
+    }
+}
+
 /* ---- register hooks ------------------------------------------------------------------ */
 
 bool r600_display_reg_read(R600State *s, uint32_t off, uint32_t *val)
@@ -285,9 +428,17 @@ bool r600_display_reg_read(R600State *s, uint32_t off, uint32_t *val)
     uint32_t rel;
     int c;
 
-    if (off >= 0x7e30 && off < 0x7e70 && (off & 0xf) == 0xc) {
-        *val = r600_rd(s, off);
+    if (hwi2c_reg_read(s, off, val)) {
         return true;
+    }
+
+    {
+        int w, line = ddc_line_of(off, &w);
+
+        if (line >= 0) {
+            *val = r600_rd(s, off);
+            return true;
+        }
     }
     {
         int pin = hpd_pin_status(s, off);
@@ -368,15 +519,21 @@ bool r600_display_reg_write(R600State *s, uint32_t off, uint32_t val)
     uint32_t rel;
     int c;
 
-    if (off >= 0x7e30 && off < 0x7e70) {
-        uint32_t b = (off - 0x7e30) / 0x10, r = off & 0xf;
-
-        if (r == 0xc) {
-            return true;    /* Y is read-only */
-        }
-        r600_wr(s, off, val);
-        r600_ddc_update(s, b);
+    if (hwi2c_reg_write(s, off, val)) {
         return true;
+    }
+
+    {
+        int w, line = ddc_line_of(off, &w);
+
+        if (line >= 0) {
+            if (w == 3) {
+                return true;    /* Y is read-only */
+            }
+            r600_wr(s, off, val);
+            r600_ddc_update(s, line);
+            return true;
+        }
     }
     {
         int pin = hpd_pin_intctl(s, off);
@@ -662,13 +819,23 @@ static bool r600_gfx_update(void *opaque)
         if (so.array_mode >= R600_ARRAY_1D_TILED_THIN1) {
             len = (uint64_t)so.stride * ((so.h + 63) & ~63u);
         }
-        /* make GPU rendering visible in VRAM first (never block the BQL) */
-        if (s->rv && s->draws != cr->last_draws &&
-            qemu_mutex_trylock(&s->rv_lock) == 0) {
-            r600vk_sync(s->rv, so.gpu_addr, len);
-            qemu_mutex_unlock(&s->rv_lock);
-            cr->last_draws = s->draws;
-            rendered = true;
+        /* write rendering back to VRAM; never block the BQL on the renderer */
+        if (s->rv && qatomic_read(&s->flush_serial) != cr->last_draws) {
+            if (qemu_mutex_trylock(&s->rv_lock) == 0) {
+                r600vk_sync(s->rv, so.gpu_addr, len);
+                if (getenv("R600_DUMP_PPM")) {
+                    r600vk_surface sf = {
+                        .gpu_addr = so.gpu_addr, .width = so.w, .height = so.h,
+                        .pitch_px = so.pitch_px, .bpp = so.bpp,
+                        .array_mode = so.array_mode,
+                    };
+
+                    r600vk_dump_ppm(s->rv, getenv("R600_DUMP_PPM"), &sf, 32);
+                }
+                qemu_mutex_unlock(&s->rv_lock);
+                cr->last_draws = qatomic_read(&s->flush_serial);
+                rendered = true;
+            }
         }
         r600_vram_dirty_collect(s, false);
         dirty = r600_vram_test_clear(s, s->dirty_disp, so.base_off, len) ||
@@ -694,6 +861,14 @@ static bool r600_gfx_update(void *opaque)
                                     so.w * so.bpp);
                 src = tmp;
                 lin.stride = so.w * so.bpp;
+                if (s->debug & R600_DBG_DISPLAY) {
+                    uint64_t nz = 0;
+
+                    for (size_t k = 0; k < (size_t)so.w * so.bpp * so.h; k += 61) {
+                        nz += tmp[k] != 0;
+                    }
+                    qemu_log("r600: tiled scanout untile: %" PRIu64 " nonzero samples (mode %u, npipes %u banks %u)\n", nz, so.array_mode, tc.tiling_npipes, tc.tiling_nbanks);
+                }
             }
             if (so.bpp == 4 && so.pf == PIXMAN_x8r8g8b8) {
                 for (uint32_t y = 0; y < so.h; y++) {
@@ -777,6 +952,6 @@ void r600_display_reset(R600State *s)
     }
     s->hpd_int_status = 0;
     for (int b = 0; b < R600_NUM_DDC; b++) {
-        r600_wr(s, DDC_BLOCK0 + 0x10 * b + 0xc, 0x101);
+        r600_wr(s, ddc_base[b] + 0xc, 0x101);
     }
 }

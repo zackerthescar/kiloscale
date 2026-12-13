@@ -17,6 +17,8 @@ void r600vk_dirty(r600vk *rv, uint64_t gpu_addr, uint64_t len)
             len = contig;
         }
         rv_invalidate_range(rv, off, len);
+    } else {
+        rv_invalidate_range(rv, rv->host.vram_size + gpu_addr, len);   /* GART-backed surfaces */
     }
 }
 
@@ -26,6 +28,8 @@ int r600vk_sync(r600vk *rv, uint64_t gpu_addr, uint64_t len)
 
     if (rv_vram_off(rv, gpu_addr, &off, &contig)) {
         rv_flush_range(rv, off, len > contig ? contig : len);
+    } else {
+        rv_flush_range(rv, rv->host.vram_size + gpu_addr, len);
     }
     return 0;
 }
@@ -39,7 +43,7 @@ int r600vk_wait_idle(r600vk *rv)
 {
     int ret = rv_cmd_submit(rv);
 
-    rv_flush_range(rv, 0, rv->host.vram_size);
+    rv_flush_range(rv, 0, UINT64_MAX / 2);       /* VRAM and GART-backed surfaces */
     return ret;
 }
 
@@ -192,4 +196,43 @@ int r600vk_scanout(r600vk *rv, const r600vk_surface *s, uint32_t fmt_bpp_bits, u
         }
     }
     return 0;
+}
+
+int r600vk_sync_gart(r600vk *rv)
+{
+    for (int i = 0; i < RV_MAX_SURFS; i++) {
+        rv_surf *s = &rv->surfs[i];
+
+        if (s->used && s->gart_addr && s->gpu_dirty) {
+            rv_surf_writeback(rv, s);
+        }
+    }
+    return 0;
+}
+
+int r600vk_dump_ppm(r600vk *rv, const char *path, const r600vk_surface *s, uint32_t fmt_bpp_bits)
+{
+    uint32_t pitch = s->width * 4;
+    uint8_t *px = malloc((uint64_t)pitch * s->height);
+    FILE *f;
+    int ret;
+
+    if (!px) {
+        return -1;
+    }
+    ret = r600vk_scanout(rv, s, fmt_bpp_bits, px, pitch);
+    f = ret ? NULL : fopen(path, "wb");
+    if (f) {
+        fprintf(f, "P6\n%u %u\n255\n", s->width, s->height);
+        for (uint64_t i = 0; i < (uint64_t)s->width * s->height; i++) {
+            uint8_t rgb[3] = { px[i * 4 + 2], px[i * 4 + 1], px[i * 4] };
+
+            fwrite(rgb, 1, 3, f);
+        }
+        fclose(f);
+    } else if (!ret) {
+        ret = -1;
+    }
+    free(px);
+    return ret;
 }

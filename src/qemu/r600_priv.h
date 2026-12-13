@@ -40,11 +40,12 @@ OBJECT_DECLARE_SIMPLE_TYPE(R600State, R600)
 #define R600_DBG_DISPLAY 0x08
 #define R600_DBG_MC      0x10
 #define R600_DBG_DMA     0x20
+#define R600_DBG_RV      0x40
 
 #define R600_DPRINTF(s, cat, fmt, ...) \
     do { \
         if ((s)->debug & (cat)) { \
-            qemu_log("r600: " fmt, ## __VA_ARGS__); \
+            qemu_log("r600 %" PRId64 ": " fmt, qemu_clock_get_ms(QEMU_CLOCK_REALTIME) % 100000, ## __VA_ARGS__); \
         } \
     } while (0)
 
@@ -116,6 +117,13 @@ struct R600State {
     uint32_t mm_index;
     uint32_t pcie_port_index;
     uint32_t pcie_port[256];
+    uint32_t rom_index;
+    uint8_t *rom_data;
+    uint32_t rom_size;
+    uint8_t hwi2c_fifo[512];
+    int hwi2c_wmax;
+    uint32_t hwi2c_idx;
+    bool hwi2c_rw;
     uint32_t rcu_index;
     uint32_t rcu_data[256];
     uint32_t smc_index;
@@ -149,6 +157,7 @@ struct R600State {
     uint64_t draws;
     uint64_t draws_synced;
     uint64_t draws_rejected;
+    uint64_t flush_serial;   /* bumped when renderer output reached VRAM */
 
     /* Vulkan renderer (src/vk); all r600vk_* calls are serialised by rv_lock */
     r600vk *rv;
@@ -236,6 +245,8 @@ void r600_draw_exit(R600State *s);
 void r600_draw_submit(R600State *s, uint32_t opcode, const uint32_t *pkt,
                       uint32_t ndw);
 void r600_draw_flush(R600State *s);
+void r600_draw_flush_fence(R600State *s);
+void r600_draw_flush_full(R600State *s);
 
 static inline uint32_t r600_rd(R600State *s, uint32_t off)
 {

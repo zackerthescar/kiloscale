@@ -203,6 +203,22 @@ try:
     # HPD sense + DDC idle high
     check("DDC lines idle high", q.rreg(0x7e4c) & 0x101 == 0x101, hex(q.rreg(0x7e4c)))
     check("HPD1 sense", q.rreg(0x7d04) & 2 == 2, hex(q.rreg(0x7d04)))
+    # ---- HW I2C engine: EDID read the way the Mac kext does it (docs/mac-driver-notes.md s6) ----
+    q.wreg(0x7d30, 0); q.wreg(0x7d30, 0 << 8); q.wreg(0x7d34, 0)
+    q.wreg(0x7d30, (q.rreg(0x7d30) & 0xffcff8ff) | 0x100000)
+    q.wreg(0x7d34, (q.rreg(0x7d34) & ~3) | 1)
+    q.wreg(0x7d64, 0x11100); q.wreg(0x7d68, 0x803001)
+    q.wreg(0x7d74, 0x8000a000); q.wreg(0x7d74, 0x80010000); q.wreg(0x7d74, 0x8002a100)
+    q.wreg(0x7d30, q.rreg(0x7d30) | 1)
+    st = q.rreg(0x7d3c)
+    check("HW I2C DONE, no error bits", st == 4, hex(st))
+    q.wreg(0x7d38, 2)
+    q.wreg(0x7d74, 0x80030001)
+    edid = bytes((q.rreg(0x7d74) >> 8) & 0xff for _ in range(128))
+    check("HW I2C EDID header", edid[:8] == bytes([0, 255, 255, 255, 255, 255, 255, 0]), edid[:8].hex())
+    check("HW I2C EDID checksum", sum(edid) & 0xff == 0)
+    # ROM_INDEX/ROM_DATA with no ROM -> zeros
+    q.wreg(0xa8, 0); check("ROM_DATA without rom reads 0", q.rreg(0xac) == 0)
 finally:
     q.close()
     log = open(q.dir + "/qemu.log").read()

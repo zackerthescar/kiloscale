@@ -46,6 +46,7 @@ typedef struct rv_surf {
     bool used;
     rv_surf_key key;
     uint64_t size;          /* bytes of VRAM covered */
+    uint64_t gart_addr;     /* != 0: backed by guest memory at this GPU VA (key.off is a pseudo offset) */
     VkImage image;
     VkDeviceMemory mem;
     VkImageView view;
@@ -61,7 +62,7 @@ typedef struct rv_shader {
     int stage;
     uint64_t keyhash;
     r600isa_key key;
-    uint64_t addr, fs_addr;
+    uint64_t addr, fs_addr, copy_addr;
     /* everything the translator read, to validate the entry */
     struct rv_read { uint32_t prog; uint32_t off, ndw; uint32_t *data; } *reads;
     uint32_t nreads;
@@ -74,7 +75,7 @@ typedef struct rv_pipe_key {
     uint32_t topology;
     uint32_t use_gs;
     uint32_t discard;               /* rasterizer discard (stream-out only draw) */
-    uint64_t vs_id, ps_id;          /* unique shader ids */
+    uint64_t vs_id, ps_id, gs_id;   /* unique shader ids */
     uint32_t nrt;
     uint32_t rt_fmt[8];
     uint32_t rt_mask[8];
@@ -150,6 +151,7 @@ struct r600vk {
     VkShaderModule rect_gs;
     uint64_t stamp;
     uint64_t gen;
+    bool trace;
     /* stats */
     uint64_t n_draws, n_uploads, n_writebacks, n_pipes, n_shaders;
 };
@@ -168,7 +170,8 @@ typedef struct rv_surf_req {
     rv_surf_key key;
     bool for_write;
     bool no_upload;         /* contents will be fully overwritten */
-    const uint8_t *src_override;  /* non-VRAM backing (GART texture), else NULL */
+    const uint8_t *src_override;  /* explicit backing bytes (tests), else NULL */
+    uint64_t gart_addr;     /* surface lives in GART/system memory at this GPU VA (key.off = vram_size + addr) */
 } rv_surf_req;
 rv_surf *rv_surf_acquire(r600vk *rv, const rv_surf_req *req);
 int rv_surf_writeback(r600vk *rv, rv_surf *s);

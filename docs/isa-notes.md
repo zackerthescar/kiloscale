@@ -64,6 +64,7 @@ fetches (implicit derivatives) execute for helper/inactive invocations like on h
 * `r600isa_cache_hash()` (canonical key words + program dwords), `r600isa_program_extent()` (dwords referenced by the reachable CF graph),
   `r600isa_dump_to_dir()` writes `<dir>/<ps|vs>_<hash>.r6sd` (device calls it when `R600_SHADER_DUMP=dir`).
   Format: magic `R6SD`, `R600ISA_KEY_VERSION`, packed key words, main program dwords, fetch-shader dwords.
+* R700 coverage: `isa-exec-gpu` runs every case for R600, RV630 and RV770 keys (slot tables differ: shifts/MUL_LIT-class ops legal in vector slots on R700 -> `test_r700_slots`).
 * `tests/isa/r600isa_replay.c` (`r600isa-replay [-d] [-v spirv-val] [-o dir] *.r6sd`); dumps copied to `tests/isa/dumps/` run as the `isa-replay-dumps` meson test.
 
 ## Other translator notes
@@ -73,9 +74,15 @@ fetches (implicit derivatives) execute for helper/inactive invocations like on h
   dword at `addr + (VertexIndex - base_vertex) * stride + (array_base + comp) * 4`. Needs `vertexPipelineStoresAndAtomics`.
 * `MUL_LIT` follows the D3D LIT helper contract (src0 * clamp(src1,-128,128), -FLT_MAX when src2 <= 0).
 * GPR reads are cached per basic block (SSA), writes still go to the Function-scope array.
-* Not implemented: GS/ES (needs ES->GS ring -> Vulkan VS+GS mapping and copy-shader folding: ES `MEM_RING` writes become VS outputs,
-  GS `VFETCH` from the ESGS ring become input-array reads, `MEM_RING`+`EMIT_VERTEX` become outputs/EmitVertex, the copy shader's POS/PARAM exports
-  define the output locations), `MEM_EXPORT`/`MEM_SCRATCH`/`MEM_RING`, 64-bit float ALU.
+* **Geometry shaders** (R6xx ring model, implemented): `R600ISA_STAGE_ES` = vertex-type program whose `MEM_RING` writes (array_base/4 = ring slot)
+  become Vulkan VS outputs `Location = slot`. `R600ISA_STAGE_GS` = the GS program (+ the *copy shader*, read as `R600ISA_PROG_COPY`):
+  ring `VFETCH` (fetch_type NO_INDEX_OFFSET, buffer 17) become `Input[slot][vertex]` array reads (R0.x,R0.y,R0.w,R1.x,R1.y,R1.z are preloaded with the input-vertex
+  indices 0..5, R0.z = PrimitiveID), `MEM_RING` writes go to a staging array, `EMIT_VERTEX` copies the staging array to the outputs described by the
+  copy shader (its fetches map ring slots to GPRs, its POS/PARAM/clip exports define output locations -> `out->vs_param_mask`) and emits; `CUT_VERTEX` = EndPrimitive.
+  Only vertex stream 0. DrawInfo stage for ES = VS, for GS = GS. key.gs_in_prim/gs_out_prim/gs_max_vertices come from VGT registers.
+* **Resource ids** are stage-relative; Mesa puts constant buffers at 0..17 (0..14 user, 15 info, 16 LDS info, 17 GS ring) and textures at 18+;
+  key->tex[] is indexed by that id (R600ISA_MAX_TEX = 64). Indirect constant-buffer reads (`VFETCH` NO_INDEX_OFFSET, buffer_id < 15) are served from DrawInfo kcache[bank].
+* Not implemented: `MEM_EXPORT`/`MEM_SCRATCH`, vertex streams > 0, 64-bit float ALU (RV770 DP ops).
 
 ## Semantic decisions needing hardware confirmation (flagged)
 * `CUBE` returns `(t, s, 2*major, face)` (GL face table: +X -X +Y -Y +Z -Z = 0..5, sc/tc per GL spec); cube fetches read `(s', t', face)` from

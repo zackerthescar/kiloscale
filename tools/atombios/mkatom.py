@@ -328,7 +328,7 @@ class R:
     LVTMA_TRANSMITTER_ENABLE = 0x7b04
     LVTMA_TRANSMITTER_CONTROL = 0x7b10
 
-    DC_GPIO_DDC1_MASK = 0x7e30   # AVIVO_GPIO_0..3 = 0x7e30 + 0x10*n (radeon_reg.h)
+    DC_GPIO_DDC1_MASK = 0x7e40   # DDC1..3 = 0x7e40 + 0x10*n, DDC4 = 0x7e00 (Apple ATI2600Controller setupStatus)
     DC_GPIO_HPD_MASK = 0x7e90
     DC_GPIO_HPD_A = 0x7e94
     DC_GPIO_HPD_EN = 0x7e98
@@ -1116,13 +1116,21 @@ def d_firmware_info():
     return dtable(1, 4, body)
 
 
+DDC_BASES = [0x7e40, 0x7e50, 0x7e60, 0x7e00]   # HW I2C engine line n -> GPIO block (MASK +0, A +4, EN +8, Y +0xc)
+
+
+def ddc_id(line):
+    """ucAccess: HW engine id 1 in [6:4], line mux = line+1 in [3:0] (Apple's RV630HwI2cProxy::isSupported
+    wants bit 4 set and (id & 0xf) in 1..4); bit 7 (HW_Capable) stays clear so radeon bit-bangs the GPIO."""
+    return 0x10 | (line + 1)
+
+
 def d_gpio_i2c():
     ent = b''
-    for line in range(4):                     # DC_GPIO_DDC1..4: MASK, A, EN, Y at +0,+4,+8,+12
-        base = R.DC_GPIO_DDC1_MASK + 0x10 * line
+    for line, base in enumerate(DDC_BASES):
         ent += struct.pack('<8H', base >> 2, (base + 8) >> 2, (base + 12) >> 2, (base + 4) >> 2,
                            base >> 2, (base + 8) >> 2, (base + 12) >> 2, (base + 4) >> 2)
-        ent += bytes([0x10 | line])           # ucAccess: HW engine 1, line mux n; HW_Capable clear
+        ent += bytes([ddc_id(line)])
         ent += bytes([0, 0, 0, 0, 8, 8, 8, 8])  # clk shifts 0, data shifts 8
         ent += b'\0\0'
     return dtable(1, 2, ent)
@@ -1141,9 +1149,34 @@ def d_vram_usage(vram_mb):
 
 
 def d_powerplay():
-    body = bytes([0, 0, 0, 0, 21, 1])
-    body += struct.pack('<IIIIBBBBB', 0x00008000, 0, ENGINE_CLK_10KHZ, MEMORY_CLK_10KHZ, 0, 0, 0, 0xff, 16)
-    return dtable(2, 1, body)
+    """ATOM_PPLIB_POWERPLAYTABLE2, fixed-size ("v1") state array: what Apple's PowerPlay library
+    (PP_Tables_*) and radeon's parse_power_table_4_5 (frev 4/5) both read.  Two states: boot/low and performance."""
+    n_states, st_size, ck_size, nc_size = 2, 4, 16, 24
+    st_off = 0x28
+    ck_off = st_off + n_states * st_size
+    nc_off = ck_off + 2 * ck_size
+    total = nc_off + 2 * nc_size
+    b = bytearray()
+    b += struct.pack('<BBBBB', 2, n_states, st_size, ck_size, nc_size)       # +4 DataRevision .. +8 NonClockSize
+    b += struct.pack('<HHH', st_off, ck_off, nc_off)                          # +9 state/clock/nonclock arrays
+    b += struct.pack('<HHH', 0, 0, total)                                     # backbias, voltage time, usTableSize
+    b += struct.pack('<I', 0x2)                                               # ulPlatformCaps: POWERPLAY
+    b += bytes(8)                                                             # sThermalController: none
+    b += struct.pack('<HH', ck_off, nc_off)                                   # boot clock / non-clock info offsets
+    b += struct.pack('<BH', 0, 0)                                             # POWERPLAYTABLE2: custom thermal policy
+    b = bytes(b)
+    assert 4 + len(b) == st_off, len(b)
+    out = b
+    out += bytes([0, 1, 1, 1, 1, 2, 2, 2][:0])
+    out += bytes([0, 0, 0, 0]) + bytes([1, 1, 1, 1])                           # states: [nonclock, clk x3]
+    def clk(sclk, mclk, vddc):
+        return struct.pack('<HBHBHHHI', sclk & 0xffff, sclk >> 16, mclk & 0xffff, mclk >> 16, vddc, 0, 0, 0)
+    out += clk(40000, 50000, 1000) + clk(ENGINE_CLK_10KHZ, MEMORY_CLK_10KHZ, 1200)
+    def nc(cls, caps):
+        return struct.pack('<HBBIBHII', cls, 0, 0, caps, 0, 0, 0, 0) + bytes(5)
+    out += nc(0x0009, 15 << 3) + nc(0x0105, 15 << 3)                           # BOOT|UI_BATTERY ; UI_PERFORMANCE|3DPERF, 16 lanes
+    assert len(out) + 4 == total, (len(out) + 4, total)
+    return dtable(5, 1, out)
 
 
 def d_vram_info():
@@ -1161,9 +1194,9 @@ def d_supported_devices():
     n = 16
     conn = [b'\0\0'] * n
     # asConnInfo: ucConnectorInfo (hi nibble type, lo nibble DAC), ucI2cId
-    conn[DEV_IDX['CRT1']] = bytes([(2 << 4) | 0, 0x10])      # DVI-I, DAC A, DDC1
-    conn[DEV_IDX['DFP1']] = bytes([(2 << 4) | 0, 0x10])
-    conn[DEV_IDX['CRT2']] = bytes([(1 << 4) | 1, 0x11])      # VGA, DAC B, DDC2
+    conn[DEV_IDX['CRT1']] = bytes([(2 << 4) | 0, ddc_id(0)])      # DVI-I, DAC A, DDC1
+    conn[DEV_IDX['DFP1']] = bytes([(2 << 4) | 0, ddc_id(0)])
+    conn[DEV_IDX['CRT2']] = bytes([(1 << 4) | 1, ddc_id(1)])      # VGA, DAC B, DDC2
     dev = ATOM_DEVICE_CRT1 | ATOM_DEVICE_DFP1 | ATOM_DEVICE_CRT2
     body = struct.pack('<H', dev) + b''.join(conn) + bytes([0xff] * n)
     return dtable(2, 1, body)
@@ -1204,8 +1237,8 @@ def d_object_header():
                bytes([len(dst)]) + b''.join(struct.pack('<H', d) for d in dst)
     recs = {}
     sd = {}
-    recs[CON_DVI] = i2c_rec(0x10) + hpd_rec(0x0b) + devtag_rec([ATOM_DEVICE_CRT1, ATOM_DEVICE_DFP1]) + end
-    recs[CON_VGA] = i2c_rec(0x11) + devtag_rec([ATOM_DEVICE_CRT2]) + end
+    recs[CON_DVI] = i2c_rec(ddc_id(0)) + hpd_rec(0x0b) + devtag_rec([ATOM_DEVICE_CRT1, ATOM_DEVICE_DFP1]) + end
+    recs[CON_VGA] = i2c_rec(ddc_id(1)) + devtag_rec([ATOM_DEVICE_CRT2]) + end
     for e in (ENC_DAC1, ENC_DAC2, ENC_TMDS1):
         recs[e] = end
     sd[CON_DVI] = srcdst([ENC_DAC1, ENC_TMDS1], [])

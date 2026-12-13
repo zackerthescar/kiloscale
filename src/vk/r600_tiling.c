@@ -144,18 +144,88 @@ uint64_t r600_surface_size(const r600vk_config *cfg, const r600vk_surface *s)
     return h * s->pitch_px * s->bpp;
 }
 
+/* Micro-tile pixel offset tables (index = (y&7)*8 + (x&7)) in bytes. */
+static void micro_table(uint32_t bpp, bool depth, uint32_t tab[64])
+{
+    for (uint32_t y = 0; y < 8; y++) {
+        for (uint32_t x = 0; x < 8; x++) {
+            tab[y * 8 + x] = pixel_in_micro(x, y, bpp * 8, depth) * bpp;
+        }
+    }
+}
+
+static inline void px_copy(uint8_t *dst, const uint8_t *src, uint32_t bpp)
+{
+    switch (bpp) {
+    case 1: *dst = *src; break;
+    case 2: memcpy(dst, src, 2); break;
+    case 4: memcpy(dst, src, 4); break;
+    case 8: memcpy(dst, src, 8); break;
+    default: memcpy(dst, src, bpp); break;
+    }
+}
+
 static void copy_pixels(const r600vk_config *cfg, const r600vk_surface *s, uint8_t *surf,
                         uint8_t *lin, uint32_t lpitch, bool to_surf)
 {
-    for (uint32_t y = 0; y < s->height; y++) {
-        for (uint32_t x = 0; x < s->width; x++) {
-            uint8_t *a = surf + r600_surface_offset(cfg, s, x, y);
-            uint8_t *b = lin + (uint64_t)y * lpitch + (uint64_t)x * s->bpp;
+    uint32_t np, nb, gs, bpp = s->bpp, tab[64];
+    bool depth = s->flags & R600VK_SURF_DEPTH;
+
+    cfg_defaults(cfg, &np, &nb, &gs);
+    if (s->array_mode != R600_ARRAY_1D_TILED_THIN1 && s->array_mode != R600_ARRAY_2D_TILED_THIN1) {
+        uint64_t pitch = s->pitch_px ? s->pitch_px : s->width;
+
+        for (uint32_t y = 0; y < s->height; y++) {
+            uint8_t *a = surf + y * pitch * bpp, *b = lin + (uint64_t)y * lpitch;
 
             if (to_surf) {
-                memcpy(a, b, s->bpp);
+                memcpy(a, b, (uint64_t)s->width * bpp);
             } else {
-                memcpy(b, a, s->bpp);
+                memcpy(b, a, (uint64_t)s->width * bpp);
+            }
+        }
+        return;
+    }
+    micro_table(bpp, depth, tab);
+    {
+        uint32_t tile_bytes = 64 * bpp;
+        uint32_t pib = log2u(gs), npb = log2u(np), nbb = log2u(nb);
+        uint32_t mt_pitch = 8 * np, mt_height = 8 * nb;
+        uint32_t per_row = s->pitch_px / mt_pitch;
+        bool two_d = s->array_mode == R600_ARRAY_2D_TILED_THIN1;
+
+        for (uint32_t ty = 0; ty * 8 < s->height; ty++) {
+            for (uint32_t tx = 0; tx * 8 < s->width; tx++) {
+                uint32_t x0 = tx * 8, y0 = ty * 8;
+                uint64_t total0, pi_mask = ((uint64_t)1 << pib) - 1;
+                uint32_t pipe = 0, bank = 0;
+
+                if (two_d) {
+                    total0 = ((uint64_t)(y0 / mt_height) * per_row + x0 / mt_pitch) * tile_bytes;
+                    pipe = pipe_from_coord(x0, y0, np);
+                    bank = bank_from_coord(x0, y0, np, nb);
+                } else {
+                    total0 = ((uint64_t)ty * (s->pitch_px / 8) + tx) * tile_bytes;
+                }
+                for (uint32_t py = 0; py < 8 && y0 + py < s->height; py++) {
+                    for (uint32_t px = 0; px < 8 && x0 + px < s->width; px++) {
+                        uint64_t total = total0 + tab[py * 8 + px], o;
+                        uint8_t *a, *b = lin + (uint64_t)(y0 + py) * lpitch + (uint64_t)(x0 + px) * bpp;
+
+                        if (two_d) {
+                            o = (total & pi_mask) | (uint64_t)pipe << pib |
+                                (total >> pib) << (pib + npb + nbb) | (uint64_t)bank << (pib + npb);
+                        } else {
+                            o = total;
+                        }
+                        a = surf + o;
+                        if (to_surf) {
+                            px_copy(a, b, bpp);
+                        } else {
+                            px_copy(b, a, bpp);
+                        }
+                    }
+                }
             }
         }
     }

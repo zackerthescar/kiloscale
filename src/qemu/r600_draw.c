@@ -140,19 +140,41 @@ static void rv_push_dirty(R600State *s)
 }
 
 /*
- * Make all rendering visible in VRAM / to the guest: used before fences,
- * CP_DMA/DMA copies and scanout.
+ * Fence flush: GART-backed render targets must reach guest memory before the
+ * fence is visible; VRAM render targets stay lazy and are written back by
+ * r600_draw_flush_full() or by the display's scanout sync.
  */
-void r600_draw_flush(R600State *s)
+void r600_draw_flush_fence(R600State *s)
 {
     if (!s->rv || s->draws == s->draws_synced) {
         return;
     }
     qemu_mutex_lock(&s->rv_lock);
-    r600vk_wait_idle(s->rv);
-    r600vk_sync(s->rv, r600_fb_start(s), s->vram_size);
+    R600_DPRINTF(s, R600_DBG_RV, "rv fence sync begin\n");
+    r600vk_sync_gart(s->rv);
+    R600_DPRINTF(s, R600_DBG_RV, "rv fence sync end\n");
     s->draws_synced = s->draws;
+    qatomic_inc(&s->flush_serial);
     qemu_mutex_unlock(&s->rv_lock);
+}
+
+/* Everything rendered so far is in VRAM/guest memory (CP_DMA, DMA copies). */
+void r600_draw_flush_full(R600State *s)
+{
+    if (!s->rv) {
+        return;
+    }
+    qemu_mutex_lock(&s->rv_lock);
+    R600_DPRINTF(s, R600_DBG_RV, "rv wait_idle begin\n");
+    r600vk_wait_idle(s->rv);
+    s->draws_synced = s->draws;
+    qatomic_inc(&s->flush_serial);
+    qemu_mutex_unlock(&s->rv_lock);
+}
+
+void r600_draw_flush(R600State *s)
+{
+    r600_draw_flush_full(s);
 }
 
 static void snapshot_state(R600State *s, r600_draw *d, uint32_t kind,
@@ -241,11 +263,13 @@ static void do_draw(R600State *s, uint32_t opcode, const uint32_t *p,
 
     rv_push_dirty(s);
     qemu_mutex_lock(&s->rv_lock);
+    R600_DPRINTF(s, R600_DBG_RV, "rv draw begin prim=%u n=%u\n", d->prim_type, count);
     if (r600vk_draw(s->rv, d) < 0) {
         s->draws_rejected++;
         R600_DPRINTF(s, R600_DBG_CP, "renderer rejected draw (prim %u, %u idx)\n",
                      d->prim_type, count);
     }
+    R600_DPRINTF(s, R600_DBG_RV, "rv draw end\n");
     qemu_mutex_unlock(&s->rv_lock);
 }
 

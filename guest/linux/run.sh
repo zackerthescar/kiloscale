@@ -18,7 +18,7 @@ DEFMEM=4G; [ "$ARCH" = i686 ] && DEFMEM=2046M
 mkdir -p "$work"
 
 bundle=$work/linux-guest-$ARCH
-if [ ! -e "$bundle/kernel" ] || [ -n "${REBUILD:-}" ]; then
+if [ ! -e "$bundle/kernel" ] || [ -z "${NOBUILD:-}" ]; then  # nix build is a no-op when up to date
     echo "building guest ($ARCH)..." >&2
     nix build -f "$here/default.nix" --argstr arch "$ARCH" --out-link "$bundle"
 fi
@@ -43,6 +43,8 @@ cmdline=$(cat "$bundle/cmdline")
 [ "${BLACKLIST:-1}" = 1 ] && cmdline="$cmdline modprobe.blacklist=radeon"  # tests modprobe it by hand
 [ -n "${TEST:-}" ] && cmdline="$cmdline kilo.test=/repo/${TEST#$root/}"
 [ -n "${R600:-}" ] && cmdline="$cmdline kilo.r600=1"
+# PIGLIT_* env forwarded as kilo.env.NAME=value (spaces -> %)
+for v in $(compgen -v PIGLIT_); do cmdline="$cmdline kilo.env.$v=$(printf %s "${!v}" | tr " " "%")"; done
 cmdline="$cmdline radeon.uvd=0 ${CMDLINE_EXTRA:-}"
 
 args=(-machine "q35,accel=kvm:tcg" -cpu host -m "${MEM:-$DEFMEM}" -smp "${SMP:-4}"
@@ -69,6 +71,9 @@ else
     args+=(-vga std)
 fi
 if [ -n "${TEST:-}" ]; then args+=(-serial "file:$serial"); else args+=(-serial mon:stdio); fi
+# QEMU_D="unimp,guest_errors" -> qemu -d flags logged to results/qemu.log; R600_DUMP=1 -> R600_SHADER_DUMP=results/shaders
+[ -n "${QEMU_D:-}" ] && args+=(-d "$QEMU_D" -D "$results/qemu.log")
+if [ -n "${R600_DUMP:-}" ]; then mkdir -p "$results/shaders"; export R600_SHADER_DUMP=$results/shaders; fi
 # shellcheck disable=SC2206
 args+=(${EXTRA_QEMU:-})
 
@@ -83,7 +88,7 @@ mkdir -p "$run/vfs" "$run/shared" "$run/xchg"
 export NIX_VIRTIOFS_DIR=$run/vfs
 timeout "${TIMEOUT:-300}" "$bundle/bin/run-virtiofsd-qemu" \
     --virtiofs-paths "nix-store:/nix/store:always:readonly" "results:$results:auto:readwrite" "repo:$root:auto:readonly" "shared:$run/shared:auto:readwrite" "xchg:$run/xchg:auto:readwrite" \
-    -- "$QEMU" "${args[@]}" || echo "qemu exited rc=$?" >&2
+    -- "$QEMU" "${args[@]}" 2>"$results/host-stderr.log" || echo "qemu exited rc=$?" >&2
 if [ -n "${TEST:-}" ]; then
     [ -e "$results/DONE" ] && echo "test finished OK: $results" >&2 || { echo "test did NOT complete; see $serial" >&2; exit 1; }
 fi

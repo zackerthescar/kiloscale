@@ -42,7 +42,9 @@ int main(int argc, char **argv)
         memset(&key, 0, sizeof(key));
         memset(&out, 0, sizeof(out));
         key.chip = (rnd() & 1) ? R600_CHIP_RV770 : R600_CHIP_RV630;
-        key.stage = (rnd() & 1) ? R600ISA_STAGE_VS : R600ISA_STAGE_PS;
+        key.stage = (R600ISA_STAGE_VS + (rnd() % 4 == 0 ? 1 : 0) * 0) ? (r600isa_stage)(rnd() % 4) : R600ISA_STAGE_PS;
+        key.gs_in_prim = rnd() % 8; key.gs_out_prim = rnd() % 5; key.gs_max_vertices = rnd() % 70;
+        for (k = 0; k < 16; k++) key.vtx_fmt[k] = rnd();
         key.spi_ps_in_control_0 = rnd() & 0x7ff;
         key.spi_ps_in_control_1 = rnd();
         for (k = 0; k < R600ISA_MAX_TEX; k++) key.tex[k].dim = rnd() % 10;
@@ -59,6 +61,7 @@ int main(int argc, char **argv)
         for (k = 0; k < R600ISA_MAX_VS_OUT; k++) key.vs_param_loc[k] = rnd();
         for (k = 0; k < 8; k++) key.color_export_type[k] = rnd() % 3;
         r600isa_mem_reader_init(&rd, prog, n, fs, 128);
+        r600isa_mem_reader_set_copy(&rd, fs, 128);
         rc = r600isa_translate(&key, &rd.base, &out);
         if (rc == 0) {
             ok++;

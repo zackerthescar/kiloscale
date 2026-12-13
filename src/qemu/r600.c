@@ -92,6 +92,20 @@ uint32_t r600_reg_read(R600State *s, uint32_t off)
     case 0x3c:      /* PCIE_PORT_DATA */
         val = s->pcie_port[s->pcie_port_index & 0xff];
         break;
+    case 0xa8:      /* ROM_INDEX (byte offset) */
+        val = s->rom_index;
+        break;
+    case 0xac:      /* ROM_DATA: dword at ROM_INDEX, auto-increment */
+        val = 0;
+        if (s->rom_data && s->rom_index + 4 <= s->rom_size) {
+            val = ldl_le_p(s->rom_data + s->rom_index);
+        } else if (s->rom_data && s->rom_index < s->rom_size) {
+            for (uint32_t i = 0; s->rom_index + i < s->rom_size; i++) {
+                val |= (uint32_t)s->rom_data[s->rom_index + i] << (8 * i);
+            }
+        }
+        s->rom_index += 4;
+        break;
     case 0x100:     /* RCU_INDEX */
         val = s->rcu_index;
         break;
@@ -162,6 +176,11 @@ void r600_reg_write(R600State *s, uint32_t off, uint32_t val)
     case 0x3c:
         s->pcie_port[s->pcie_port_index & 0xff] = val;
         break;
+    case 0xa8:
+        s->rom_index = val;
+        break;
+    case 0xac:
+        break;      /* ROM_DATA is read-only */
     case 0x100:
         s->rcu_index = val;
         break;
@@ -319,6 +338,8 @@ static void r600_reset_regs(R600State *s)
     memset(s->regs, 0, sizeof(s->regs));
     memset(s->unk_logged, 0, sizeof(s->unk_logged));
     s->mm_index = 0;
+    s->rom_index = 0;
+    s->hwi2c_wmax = -1;
     s->pcie_port_index = 0;
     s->rcu_index = 0;
     memset(s->pcie_port, 0, sizeof(s->pcie_port));
@@ -396,6 +417,14 @@ static void r600_realize(PCIDevice *pdev, Error **errp)
         return;
     }
 
+    if (pdev->romfile) {
+        gsize len = 0;
+
+        if (g_file_get_contents(pdev->romfile, (gchar **)&s->rom_data, &len,
+                                NULL)) {
+            s->rom_size = len;
+        }
+    }
     s->irq_bh = qemu_bh_new(r600_irq_bh, s);
     r600_ih_init(s);
     r600_draw_init(s);
@@ -416,6 +445,7 @@ static void r600_exit(PCIDevice *pdev)
     r600_draw_exit(s);
     msi_uninit(pdev);
     qemu_bh_delete(s->irq_bh);
+    g_free(s->rom_data);
 }
 
 static const Property r600_props[] = {

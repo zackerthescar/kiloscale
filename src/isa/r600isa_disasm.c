@@ -256,7 +256,8 @@ static const char *const fmt_names[] = {
     "4_4_4_4", "5_5_5_1", "32", "32_FLOAT", "16_16", "16_16_FLOAT", "8_24", "8_24_FLOAT", "24_8",
     "24_8_FLOAT", "10_11_11", "10_11_11_FLOAT", "11_11_10", "11_11_10_FLOAT", "2_10_10_10", "8_8_8_8",
     "10_10_10_2", "X24_8_32_FLOAT", "32_32", "32_32_FLOAT", "16_16_16_16", "16_16_16_16_FLOAT",
-    "RESERVED_33", "32_32_32_32", "32_32_32_32_FLOAT",
+    "RESERVED_33", "32_32_32_32", "32_32_32_32_FLOAT", "1", "?", "GB_GR", "BG_RG", "32_AS_8", "32_AS_8_8",
+    "5_9_9_9_SHAREDEXP", "8_8_8", "16_16_16", "16_16_16_FLOAT", "32_32_32", "32_32_32_FLOAT",
 };
 
 static void disasm_fetch_clause(sbuf *s, r600_chip chip, const r600isa_reader *rd, r600isa_prog_id prog,
@@ -285,7 +286,7 @@ static void disasm_fetch_clause(sbuf *s, r600_chip chip, const r600isa_reader *r
             if (v.use_const_fields) {
                 sb_printf(s, " USE_CONST_FIELDS");
             } else {
-                sb_printf(s, " FMT(%s %s %s%s)", v.data_format < 36 ? fmt_names[v.data_format] : "?",
+                sb_printf(s, " FMT(%s %s %s%s)", v.data_format < 49 ? fmt_names[v.data_format] : "?",
                           v.num_format == 0 ? "NORM" : v.num_format == 1 ? "INT" : "SCALED",
                           v.format_comp ? "SIGNED" : "UNSIGNED", v.srf_mode ? " ZERO_CLAMP_MINUS_ONE" : "");
             }

@@ -150,6 +150,9 @@ void r600vk_dirty(r600vk *rv, uint64_t gpu_addr, uint64_t len);
 int r600vk_sync(r600vk *rv, uint64_t gpu_addr, uint64_t len);
 int r600vk_flush(r600vk *rv);
 int r600vk_wait_idle(r600vk *rv);
+/* Write back only GART/system-memory backed dirty surfaces (cheap fence path; VRAM surfaces are
+ * written back on demand by r600vk_sync/scanout/copy). */
+int r600vk_sync_gart(r600vk *rv);
 
 /* ---- DMA / blit helpers (all addresses are GPU VAs; ranges in VRAM or GART) ---- */
 int r600vk_copy(r600vk *rv, uint64_t dst, uint64_t src, uint64_t len);
@@ -182,6 +185,10 @@ int r600vk_blit(r600vk *rv, const r600vk_surface *dst, int32_t dx, int32_t dy,
  */
 int r600vk_scanout(r600vk *rv, const r600vk_surface *s, uint32_t fmt_bpp_bits,
                    uint8_t *out, uint32_t out_pitch);
+
+/* Debug: write a surface as a binary PPM (via the scanout path).  Set R600VK_TRACE=1 in the
+ * environment to log every draw (targets, formats, shader addresses, result). */
+int r600vk_dump_ppm(r600vk *rv, const char *path, const r600vk_surface *s, uint32_t fmt_bpp_bits);
 
 /* Pure software helpers (also used by tests): address of pixel (x,y) in a tiled/linear surface. */
 uint64_t r600_surface_offset(const r600vk_config *cfg, const r600vk_surface *s, uint32_t x, uint32_t y);

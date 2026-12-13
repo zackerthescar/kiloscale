@@ -216,7 +216,7 @@ static void cp_event_write_eop(CpExec *x, const uint32_t *p, uint32_t cnt)
     if (cnt < 5) {
         return;
     }
-    r600_draw_flush(s);
+    r600_draw_flush_fence(s);
     addr = gpu64(p[1] & ~3u, p[2]);
     data_sel = p[2] >> 29;
     int_sel = (p[2] >> 24) & 3;
@@ -387,7 +387,7 @@ static void cp_exec_pkt3(CpExec *x, uint32_t op, const uint32_t *p,
         }
         break;
     case R6_PACKET3_SURFACE_SYNC:
-        r600_draw_flush(s);
+        r600_draw_flush_fence(s);
         break;
     case R6_PACKET3_CP_DMA:
         if (cnt >= 5) {

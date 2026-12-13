@@ -21,8 +21,8 @@ typedef struct vkrun_tex {
 } vkrun_tex;
 
 typedef struct vkrun_draw {
-    const uint32_t *vs, *ps;
-    size_t nvs, nps;
+    const uint32_t *vs, *ps, *gs;     /* gs optional */
+    size_t nvs, nps, ngs;
     const r600isa_binding *binds;     /* PS binding table */
     unsigned nbinds;
     const vkrun_tex *tex;             /* indexed by PS hw_slot (texture resource id) */

@@ -156,11 +156,25 @@ static int surf_upload(r600vk *rv, rv_surf *s, const uint8_t *src_override, bool
     image_barrier(rv, s, from);
     if (!no_upload) {
         const uint8_t *src = src_override ? src_override : (const uint8_t *)rv->host.vram + k->off;
+        uint8_t *gbuf = NULL;
 
         if (rv_staging_reserve(rv, lin * 3 + 4096)) {
             return -1;
         }
+        if (s->gart_addr) {
+            gbuf = calloc(1, s->size);
+            if (!gbuf) {
+                return -1;
+            }
+            if (!rv->host.read_gpu_mem ||
+                !rv->host.read_gpu_mem(rv->host.opaque, s->gart_addr, gbuf, s->size)) {
+                rv_log(rv, 1, "GART surface %#" PRIx64 " unreadable", s->gart_addr);
+                memset(gbuf, 0, s->size);
+            }
+            src = gbuf;
+        }
         r600_surface_untile(&rv->cfg, &d, src, rv->st_ptr, k->pitch_px * k->bpp);
+        free(gbuf);
         if (k->pack == RV_PACK_D24S8) {
             uint32_t *w = (uint32_t *)rv->st_ptr;
             uint32_t *dp = (uint32_t *)(rv->st_ptr + lin);
@@ -248,7 +262,24 @@ int rv_surf_writeback(r600vk *rv, rv_surf *s)
             w[i] = (dp[i] & 0xffffffu) | ((uint32_t)sp[i] << 24);
         }
     }
-    r600_surface_tile(&rv->cfg, &d, (uint8_t *)rv->host.vram + k->off, rv->st_ptr, k->pitch_px * k->bpp);
+    if (s->gart_addr) {
+        uint8_t *gbuf = calloc(1, s->size);
+
+        if (!gbuf) {
+            return -1;
+        }
+        if (rv->host.read_gpu_mem) {
+            rv->host.read_gpu_mem(rv->host.opaque, s->gart_addr, gbuf, s->size);    /* keep padding bytes */
+        }
+        r600_surface_tile(&rv->cfg, &d, gbuf, rv->st_ptr, k->pitch_px * k->bpp);
+        if (rv->host.write_gpu_mem) {
+            rv->host.write_gpu_mem(rv->host.opaque, s->gart_addr, gbuf, s->size);
+        }
+        free(gbuf);
+        s->valid = false;           /* guest memory may be modified behind our back: re-read next use */
+    } else {
+        r600_surface_tile(&rv->cfg, &d, (uint8_t *)rv->host.vram + k->off, rv->st_ptr, k->pitch_px * k->bpp);
+    }
     s->gpu_dirty = false;
     rv->n_writebacks++;
     return 0;
@@ -282,7 +313,7 @@ rv_surf *rv_surf_acquire(r600vk *rv, const rv_surf_req *req)
     rv_surf *s = NULL, *lru = NULL;
     uint64_t bytes = rv_surf_bytes(rv, &req->key);
 
-    if (!req->src_override && req->key.off + bytes > rv->host.vram_size) {
+    if (!req->src_override && !req->gart_addr && req->key.off + bytes > rv->host.vram_size) {
         rv_log(rv, 0, "surface %#" PRIx64 "+%#" PRIx64 " exceeds VRAM", req->key.off, bytes);
         return NULL;
     }
@@ -314,6 +345,7 @@ rv_surf *rv_surf_acquire(r600vk *rv, const rv_surf_req *req)
         s->used = true;
         s->key = req->key;
         s->size = bytes;
+        s->gart_addr = req->gart_addr;
         if (create_image(rv, s)) {
             rv_surf_free(rv, s);
             return NULL;

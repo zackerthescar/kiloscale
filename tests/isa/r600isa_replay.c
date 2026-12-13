@@ -65,12 +65,16 @@ int main(int argc, char **argv)
         }
         r600isa_dump_reader(&d, &rd);
         if (disasm) {
-            printf("=== %s (%s, chip %d, %u+%u dw)\n", argv[i], d.key.stage == R600ISA_STAGE_PS ? "PS" : "VS", d.key.chip,
+            printf("=== %s (%s, chip %d, %u+%u dw)\n", argv[i], d.key.stage == R600ISA_STAGE_PS ? "PS" : d.key.stage == R600ISA_STAGE_VS ? "VS" : d.key.stage == R600ISA_STAGE_ES ? "ES" : "GS", d.key.chip,
                    d.main_ndw, d.fs_ndw);
             r600isa_disasm_file(d.key.chip, &rd.base, R600ISA_PROG_MAIN, stdout);
             if (d.fs_ndw) {
                 printf("--- fetch shader\n");
                 r600isa_disasm_file(d.key.chip, &rd.base, R600ISA_PROG_FETCH, stdout);
+            }
+            if (d.copy_ndw) {
+                printf("--- GS copy shader\n");
+                r600isa_disasm_file(d.key.chip, &rd.base, R600ISA_PROG_COPY, stdout);
             }
         }
         memset(&out, 0, sizeof(out));

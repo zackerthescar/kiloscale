@@ -28,6 +28,13 @@ static int check(const r600vk_config *cfg, uint32_t mode, uint32_t bpp, uint32_t
         lin[i] = rand();
     }
     r600_surface_tile(cfg, &s, surf, lin, w * bpp);
+    for (uint32_t y = 0; y < h; y++) {
+        for (uint32_t x = 0; x < w; x++) {
+            if (memcmp(surf + r600_surface_offset(cfg, &s, x, y), lin + ((uint64_t)y * w + x) * bpp, bpp)) {
+                bad++;
+            }
+        }
+    }
     r600_surface_untile(cfg, &s, surf, back, w * bpp);
     if (memcmp(lin, back, (uint64_t)w * h * bpp)) {
         bad++;

@@ -13,6 +13,7 @@
 #include "vkrun.h"
 
 static vkrun *g_vk;
+static r600_chip g_chip = R600_CHIP_R600;
 static int g_fail, g_pass;
 static r600isa_output g_vs, g_vs_vte;
 static const unsigned SEL_XYZW[4] = { 0, 1, 2, 3 };
@@ -20,7 +21,7 @@ static const unsigned SEL_XYZW[4] = { 0, 1, 2, 3 };
 static void init_key(r600isa_key *k, r600isa_stage st)
 {
     memset(k, 0, sizeof(*k));
-    k->chip = R600_CHIP_R600;
+    k->chip = g_chip;
     k->stage = st;
     k->vs_loc_identity = true;
     k->pa_cl_clip_cntl = 1u << 19;     /* DX clip space: no z conversion */
@@ -1309,7 +1310,7 @@ static void vtx_run(const char *name, const vspec sp[4], const uint8_t *vdata, c
     job.width = job.height = 1; job.nrt = 4; job.di = di; job.nvertices = 3; job.out = out;
     if (vkrun_draw(g_vk, &job)) { printf("FAIL %s: draw\n", name); g_fail++; return; }
     for (k = 0; k < 16; k++) {
-        if (!(fabsf(expect[k] - out[k]) <= 2e-5f * (1.0f + fabsf(expect[k])))) ok = false;
+        if (memcmp(&expect[k], &out[k], 4) && !(fabsf(expect[k] - out[k]) <= 2e-5f * (1.0f + fabsf(expect[k])))) ok = false;
     }
     if (ok) { printf("ok   %s\n", name); g_pass++; }
     else {
@@ -1354,6 +1355,37 @@ static void test_vtx_formats(void)
     ex[8] = 1.0f; ex[9] = 1.0f; ex[10] = 0.0f; ex[11] = 1.0f;
     ex[12] = 1.0f; ex[13] = 2.0f; ex[14] = 0.5f; ex[15] = 1.0f;
     vtx_run("vertex formats: endian 8IN32 f32x4, 2_10_10_10n, 5_6_5n, 11_11_10f", s1, v, ex, 0);
+    {
+        static const vspec s3[4] = {
+            { 0, 48, 2, 1, 0, { 0, 1, 2, 3 } },       /* 32_32_32_FLOAT (w -> 1.0) */
+            { 12, 47, 1, 1, 0, { 0, 1, 2, 3 } },      /* 32_32_32 INT signed (w -> 1) */
+            { 24, 44, 0, 0, 0, { 0, 1, 2, 3 } },      /* 8_8_8 UNORM */
+            { 0, 46, 2, 1, 0, { 0, 1, 2, 5 } },       /* 16_16_16_FLOAT: halves of 0x3c00.. */
+        };
+        uint8_t v3[32];
+        float e3[16], f3[3] = { 0.5f, -1.5f, 8.0f };
+        int32_t i3[3] = { -7, 99, 1000 };
+        uint32_t ui;
+        uint16_t hh[3] = { 0x3c00, 0x4000, 0xc000 };      /* 1, 2, -2 */
+        memset(v3, 0, 32);
+        memcpy(v3, f3, 12); memcpy(v3 + 12, i3, 12);
+        v3[24] = 255; v3[25] = 51; v3[26] = 0;
+        e3[0] = 0.5f; e3[1] = -1.5f; e3[2] = 8.0f; e3[3] = 1.0f;
+        ui = (uint32_t)-7; memcpy(&e3[4], &ui, 4); ui = 99; memcpy(&e3[5], &ui, 4); ui = 1000; memcpy(&e3[6], &ui, 4);
+        ui = 1; memcpy(&e3[7], &ui, 4);
+        e3[8] = 1.0f; e3[9] = 51 / 255.0f; e3[10] = 0.0f; e3[11] = 1.0f;
+        /* 4th attribute reads the float words at offset 0 as halves: 0x0000, 0x3f00 -> 0, 1.75 ... compute below */
+        e3[12] = 0.0f; e3[13] = 0.0f; e3[14] = 0.0f; e3[15] = 1.0f;
+        {
+            uint16_t *hp = (uint16_t *)v3;
+            (void)hh;
+            /* floats 0.5f = 0x3f000000 -> halves 0x0000, 0x3f00 */
+            e3[12] = 0.0f;
+            { uint16_t h = hp[1]; /* 0x3f00 */ (void)h; e3[13] = 1.75f; }
+            { uint16_t h2 = hp[2]; /* low half of -1.5f = 0x0000 .. */ (void)h2; e3[14] = 0.0f; }
+        }
+        vtx_run("vertex formats: 32_32_32 float/int, 8_8_8, 16_16_16 float", s3, v3, e3, 0);
+    }
     {
         /* USE_CONST_FIELDS: all four fetches take the format of resource 0 from the key: 8_8_8_8 UNORM */
         static const vspec s2[4] = {
@@ -1466,17 +1498,222 @@ static void test_streamout(void)
 }
 #endif
 
-int main(void)
+/* R700-only encoding difference: shifts (and other trans-only R600 ops) are legal in the vector slots, so one group
+ * can hold LSHR_INT in x and a transcendental in t */
+static void test_r700_slots(void)
 {
-    g_vk = vkrun_create();
-    if (!g_vk) {
-        printf("no usable Vulkan 1.3 device; skipping\n");
-        return 77;
+    asm_prog *p = new_prog();
+    r600_drawinfo *di = new_di();
+    a_alu g[5];
+    tcase t;
+    float e[4];
+    uint32_t ei;
+
+    g[0] = A2(0x71, 0, 0, S(A_C(0), 0), SLIT(2, 0));      /* LSHR_INT R0.x = C0.x >> 2 (x slot) */
+    g[1] = A2(0x72, 0, 1, S(A_C(0), 1), SLIT(3, 0));      /* LSHL_INT R0.y = C0.y << 3 (y slot) */
+    g[2] = A1(0x66, 0, 3, S(A_C(0), 2));                  /* RECIP_IEEE R0.w (t slot) */
+    asm_group(p, g, 3);
+    g[0] = A1(0x19, 0, 2, S(A_0, 0));
+    asm_group(p, g, 1);
+    asm_cf_alu_end(p, 8, 0, p->nclause / 2);
+    exp_ps(p, 0, 0, 1);
+    asm_finish(p, NULL, 0);
+    PSCI(di, 0, 100, 3, 0, 0);
+    { float f = 4.0f; memcpy(&di->stage[R600_STAGE_PS].cfile[0][2], &f, 4); }
+    ei = 25; memcpy(&e[0], &ei, 4);
+    ei = 24; memcpy(&e[1], &ei, 4);
+    e[2] = 0.0f; e[3] = 0.25f;
+    memset(&t, 0, sizeof(t));
+    init_key(&t.key, R600ISA_STAGE_PS);
+    t.name = "R700 slot rules: LSHR/LSHL in vector slots + RECIP in t";
+    t.p = p; t.di = di; t.expect = e;
+    run_case(&t);
+    free(p); free(di);
+}
+
+/* ---- geometry shader (ES -> ESGS ring -> GS -> GSVS ring -> copy shader) ---- */
+static uint32_t ring_fetch_w0(unsigned src_gpr, unsigned src_chan)
+{
+    return 0 | (2u << 5) | (17u << 8) | (src_gpr << 16) | (src_chan << 24) | (15u << 26);   /* NO_INDEX_OFFSET, GS ring buffer */
+}
+
+static void test_geometry_shader(void)
+{
+    asm_prog es, gs, copy, *pp = new_prog();
+    r600isa_key key;
+    r600isa_output eo, go, po;
+    r600isa_mem_reader rd;
+    r600_drawinfo *di = new_di();
+    a_alu g[5];
+    unsigned k, v, s;
+    float out[4];
+    vkrun_job job;
+    static const unsigned xyzw[4] = { 0, 1, 2, 3 };
+    static const unsigned d4[4] = { 0, 1, 2, 3 };
+    uint32_t off;
+    uint32_t cop[64];
+    float p0[4] = { 1, 2, 3, 4 }, p1[4] = { 5, 6, 7, 8 }, p2[4] = { 9, 10, 11, 12 };
+    float expect[4];
+    bool ok = true;
+
+    memset(&es, 0, sizeof(es)); memset(&gs, 0, sizeof(gs)); memset(&copy, 0, sizeof(copy));
+    memset(&eo, 0, sizeof(eo)); memset(&go, 0, sizeof(go)); memset(&po, 0, sizeof(po));
+
+    /* ES: R1 = C[8+vid] (position), R2 = C[16+vid]; MEM_RING slot0 <- R1, slot1 <- R2 */
+    g[0] = ANW(A1(0x18, 0, 0, S(A_R(0), 0)));
+    asm_group(&es, g, 1);
+    for (k = 0; k < 4; k++) g[k] = A1(0x19, 1, k, SREL(A_C(8), k));
+    asm_group(&es, g, 4);
+    for (k = 0; k < 4; k++) g[k] = A1(0x19, 2, k, SREL(A_C(16), k));
+    asm_group(&es, g, 4);
+    asm_cf_alu(&es, 8, 0, es.nclause / 2, 0, 0, 0);
+    asm_cf(&es, 0 | (0u << 13) | (1u << 15), (0xFu << 12) | (0x26u << 23) | (1u << 31));          /* MEM_RING slot 0 (array_base 0 dwords) */
+    asm_cf(&es, 4 | (0u << 13) | (2u << 15), (0xFu << 12) | (0x26u << 23) | (1u << 21) | (1u << 31));  /* slot 1, EOP */
+    asm_finish(&es, NULL, 0);
+
+    /* GS: ring fetch slot0/1 of vertices 0,1,2 (offset regs R0.x, R0.y, R0.w) into R2/R3, R4/R5, R6/R7 */
+    asm_cf(&gs, 0, (0x02u << 23) | (5u << 10) | (1u << 31));    /* VTX clause with 6 fetches (patched addr) */
+    s = gs.ncf;
+    /* ALU: R3 += C0 ; R5 += C0 ; R7 += C0 */
+    g[0] = A2(0x00, 3, 0, S(A_R(3), 0), S(A_C(0), 0));
+    g[1] = A2(0x00, 3, 1, S(A_R(3), 1), S(A_C(0), 1));
+    g[2] = A2(0x00, 3, 2, S(A_R(3), 2), S(A_C(0), 2));
+    g[3] = A2(0x00, 3, 3, S(A_R(3), 3), S(A_C(0), 3));
+    asm_group(&gs, g, 4);
+    asm_cf_alu(&gs, 8, 0, gs.nclause / 2, 0, 0, 0);
+    for (v = 0; v < 3; v++) {
+        unsigned pr = 2 + v * 2;
+        asm_cf(&gs, 0 | (1u << 13) | (pr << 15) | (7u << 23) | (3u << 30), (0xFu << 12) | (0x26u << 23) | (1u << 31));     /* WRITE_IND slot0 */
+        asm_cf(&gs, 4 | (1u << 13) | ((pr + 1) << 15) | (7u << 23) | (3u << 30), (0xFu << 12) | (0x26u << 23) | (1u << 31)); /* slot1 */
+        asm_cf_flow(&gs, 0x15, 0, 0, 0, 0, 0);                 /* EMIT_VERTEX */
     }
-    printf("device: %s\n", vkrun_device_name(g_vk));
+    asm_cf_flow(&gs, 0x17, 0, 0, 0, 0, 0);                    /* CUT_VERTEX */
+    asm_cf(&gs, 0, (1u << 21) | (1u << 31));                  /* NOP, EOP */
+    asm_finish(&gs, NULL, 0);
+    {
+        /* clause of 6 ring fetches after the program, 16-byte aligned */
+        unsigned base = gs.ndw;
+        uint32_t *w;
+        static const unsigned vsrc[3][2] = { { 0, 0 }, { 0, 1 }, { 0, 3 } };
+        if (base & 3) base += 4 - (base & 3);
+        w = &gs.dw[base];
+        for (v = 0; v < 3; v++) {
+            unsigned sl;
+            for (sl = 0; sl < 2; sl++) {
+                w[0] = ring_fetch_w0(vsrc[v][0], vsrc[v][1]);
+                w[1] = vtx_w1(2 + v * 2 + sl, d4, 35, 2, 1);
+                w[2] = sl * 16 | (1 << 19);
+                w[3] = 0;
+                w += 4;
+            }
+        }
+        gs.ndw = base + 24;
+        gs.dw[0] = base / 2;
+    }
+    (void)s;
+
+    /* copy shader: fetch slot0 -> R1, slot1 -> R2 (vertex id in R0.x), export POS R1, PARAM0 R2 */
+    memset(cop, 0, sizeof(cop));
+    cop[0] = 4; cop[1] = (0x02u << 23) | (1u << 10) | (1u << 31);                 /* VTX clause at dword 8, 2 fetches */
+    cop[2] = 0 | (EXP_POS << 13) | (1u << 15) | 60;       /* POS 60 <- R1 */
+    cop[2] = 60 | (EXP_POS << 13) | (1u << 15);
+    cop[3] = 0 | (1 << 3) | (2 << 6) | (3 << 9) | (0u << 17) | (CFI_EXPORT << 23) | (1u << 31);
+    cop[4] = 0 | (EXP_PARAM << 13) | (2u << 15);
+    cop[5] = 0 | (1 << 3) | (2 << 6) | (3 << 9) | (CFI_EXPORT_DONE << 23) | (1u << 21) | (1u << 31);
+    /* fetches must come after the 3 CFs (dword 6): put them at dword 8 */
+    cop[8] = (17u << 8) | (15u << 26) | (2u << 5);
+    cop[9] = vtx_w1(1, d4, 35, 2, 1); cop[10] = 0 | (1 << 19);
+    cop[12] = cop[8]; cop[13] = vtx_w1(2, d4, 35, 2, 1); cop[14] = 16 | (1 << 19);
+
+    /* PS: flat input 0 -> MRT0 */
+    asm_cf_export(pp, EXP_PIXEL, 0, 0, xyzw, 1, CFI_EXPORT_DONE, 1);
+    asm_finish(pp, NULL, 0);
+
+    init_key(&key, R600ISA_STAGE_ES);
+    r600isa_mem_reader_init(&rd, es.dw, es.ndw, NULL, 0);
+    if (r600isa_translate(&key, &rd.base, &eo)) { printf("FAIL geometry shader: ES: %s\n", eo.log); g_fail++; return; }
+    init_key(&key, R600ISA_STAGE_GS);
+    key.gs_in_prim = 3; key.gs_out_prim = 2; key.gs_max_vertices = 3;
+    r600isa_mem_reader_init(&rd, gs.dw, gs.ndw, NULL, 0);
+    r600isa_mem_reader_set_copy(&rd, cop, 16);
+    if (r600isa_translate(&key, &rd.base, &go)) { printf("FAIL geometry shader: GS: %s\n", go.log); g_fail++; return; }
+    init_key(&key, R600ISA_STAGE_PS);
+    key.spi_ps_in_control_0 = 1;
+    key.spi_ps_input_cntl[0] = 0 | (1u << 10);
+    r600isa_mem_reader_init(&rd, pp->dw, pp->ndw, NULL, 0);
+    if (r600isa_translate(&key, &rd.base, &po)) { printf("FAIL geometry shader: PS: %s\n", po.log); g_fail++; return; }
+    di_set_tri(di);
+    memcpy(di->stage[R600_STAGE_VS].cfile[16], p0, 16);
+    memcpy(di->stage[R600_STAGE_VS].cfile[17], p1, 16);
+    memcpy(di->stage[R600_STAGE_VS].cfile[18], p2, 16);
+    { float add[4] = { 100, 200, 300, 400 }; memcpy(di->stage[R600_STAGE_GS].cfile[0], add, 16); }
+    memset(&job, 0, sizeof(job));
+    job.vs = eo.words; job.nvs = eo.nwords; job.gs = go.words; job.ngs = go.nwords;
+    job.ps = po.words; job.nps = po.nwords;
+    job.width = job.height = 1; job.nrt = 1; job.di = di; job.nvertices = 3; job.out = out;
+    if (vkrun_draw(g_vk, &job)) { printf("FAIL geometry shader: draw\n"); g_fail++; return; }
+    for (k = 0; k < 4; k++) {
+        expect[k] = p0[k] + (k + 1) * 100.0f;
+        if (!(fabsf(expect[k] - out[k]) <= 1e-5f)) ok = false;
+    }
+    if (ok) { printf("ok   geometry shader: ES ring writes, GS ring fetch/emit, copy shader exports\n"); g_pass++; }
+    else {
+        printf("FAIL geometry shader: expected %g %g %g %g got %g %g %g %g\n", expect[0], expect[1], expect[2], expect[3],
+               out[0], out[1], out[2], out[3]);
+        g_fail++;
+    }
+    off = 0; (void)off; (void)d4;
+    r600isa_output_free(&eo); r600isa_output_free(&go); r600isa_output_free(&po);
+    free(di); free(pp);
+}
+
+static void test_cb_fetch(void)
+{
+    asm_prog *p = new_prog();
+    r600_drawinfo *di = new_di();
+    a_alu g[5];
+    tcase t;
+    float e[4];
+    float *cbm;
+    uint64_t addr = vkrun_alloc(g_vk, 4096, (void **)&cbm);
+    unsigned k, s, off;
+    uint32_t w0, w1, w2;
+    static const unsigned d4[4] = { 0, 1, 2, 3 };
+
+    for (k = 0; k < 1024; k++) cbm[k] = k;
+    di->stage[R600_STAGE_PS].kcache[1].addr = addr;
+    di->stage[R600_STAGE_PS].kcache[1].size = 4096;
+    g[0] = A1(0x19, 1, 0, SLIT(5, 0));                       /* R1.x = index 5 (integer) */
+    asm_group(p, g, 1);
+    asm_cf_alu_end(p, 8, 0, p->nclause / 2);
+    s = p->ncf;
+    asm_cf(p, 0, (0x02u << 23) | (1u << 31));                /* VTX clause, 1 fetch */
+    exp_ps(p, 0, 0, 1);
+    asm_finish(p, NULL, 0);
+    off = p->ndw;
+    if (off & 3) off += 4 - (off & 3);
+    w0 = (2u << 5) | (1u << 8) | (1u << 16) | (0u << 24) | (15u << 26);     /* NO_INDEX_OFFSET, buffer 1, R1.x */
+    w1 = vtx_w1(0, d4, 35, 2, 1);
+    w2 = 32 | (1 << 19);                                    /* offset 32 bytes = +2 vec4 */
+    p->dw[off] = w0; p->dw[off + 1] = w1; p->dw[off + 2] = w2; p->dw[off + 3] = 0;
+    p->ndw = off + 4;
+    p->dw[s * 2] = off / 2;
+    for (k = 0; k < 4; k++) e[k] = (5 + 2) * 4 + k;
+    memset(&t, 0, sizeof(t));
+    init_key(&t.key, R600ISA_STAGE_PS);
+    t.name = "constant-buffer VFETCH (relative constant addressing)";
+    t.p = p; t.di = di; t.expect = e;
+    run_case(&t);
+    free(p); free(di);
+}
+
+static void run_all(void)
+{
     if (build_vs()) {
-        return 1;
+        g_fail++;
+        return;
     }
+    if (g_chip == R600_CHIP_RV770) test_r700_slots();
     test_arith();
     test_pv_trans();
     test_dot4();
@@ -1510,9 +1747,31 @@ int main(void)
     test_vte();
     test_shadow();
     test_lit();
+    test_geometry_shader();
+    test_cb_fetch();
 #if R600_DRAWINFO_VERSION >= 3
     test_streamout();
 #endif
+}
+
+int main(void)
+{
+    static const r600_chip chips[] = { R600_CHIP_R600, R600_CHIP_RV630, R600_CHIP_RV770 };
+    unsigned i;
+
+    g_vk = vkrun_create();
+    if (!g_vk) {
+        printf("no usable Vulkan 1.3 device; skipping\n");
+        return 77;
+    }
+    printf("device: %s\n", vkrun_device_name(g_vk));
+    for (i = 0; i < sizeof(chips) / sizeof(chips[0]); i++) {
+        g_chip = chips[i];
+        printf("--- chip %d\n", (int)g_chip);
+        r600isa_output_free(&g_vs);
+        r600isa_output_free(&g_vs_vte);
+        run_all();
+    }
     printf("%d passed, %d failed\n", g_pass, g_fail);
     vkrun_destroy(g_vk);
     return g_fail ? 1 : 0;

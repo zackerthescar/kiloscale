@@ -31,6 +31,7 @@ extern "C" {
 typedef enum r600isa_prog_id {
     R600ISA_PROG_MAIN = 0,      /* shader at SQ_PGM_START_{PS,VS,GS,ES} */
     R600ISA_PROG_FETCH = 1,     /* fetch shader at SQ_PGM_START_FS (called by CF_CALL_FS) */
+    R600ISA_PROG_COPY = 2,      /* GS only: the GS copy shader (a VS-type program at SQ_PGM_START_VS while a GS is active) */
 } r600isa_prog_id;
 
 /* CF opcode values.  Generic CF ops use the hardware value (R600/R700); ALU CF ops are
@@ -221,10 +222,11 @@ typedef struct r600isa_reader {
 /* Convenience reader over in-memory arrays (main / fetch program). fetch may be NULL. */
 typedef struct r600isa_mem_reader {
     r600isa_reader base;
-    const uint32_t *dw[2]; uint32_t ndw[2];
+    const uint32_t *dw[3]; uint32_t ndw[3];
 } r600isa_mem_reader;
 void r600isa_mem_reader_init(r600isa_mem_reader *r, const uint32_t *main_dw, uint32_t main_ndw,
                              const uint32_t *fs_dw, uint32_t fs_ndw);
+void r600isa_mem_reader_set_copy(r600isa_mem_reader *r, const uint32_t *dw, uint32_t ndw);
 
 /* Decode one CF instruction (2 dwords at CF index `cf_index`). 0 on success. */
 int r600isa_decode_cf(r600_chip chip, const uint32_t w[2], uint32_t cf_index, r600isa_cf *out);
@@ -248,6 +250,7 @@ char *r600isa_disasm(r600_chip chip, const r600isa_reader *rd, r600isa_prog_id p
 
 typedef enum r600isa_stage {
     R600ISA_STAGE_PS = 0, R600ISA_STAGE_VS = 1, R600ISA_STAGE_GS = 2,   /* matches R600_STAGE_* in r600_drawinfo.h */
+    R600ISA_STAGE_ES = 3,       /* vertex-type program feeding a GS (SQ_PGM_START_ES); uses DrawInfo stage VS constants */
 } r600isa_stage;
 
 typedef enum r600isa_tex_dim {
@@ -263,7 +266,7 @@ typedef struct r600isa_tex_key {
     bool depth;             /* depth/shadow format: sample with depth compare allowed */
 } r600isa_tex_key;
 
-#define R600ISA_MAX_TEX      32     /* resource ids 0..31 usable by one shader */
+#define R600ISA_MAX_TEX      64     /* stage-relative resource ids 0..63 (Mesa: constant buffers 0..17, textures 18+) */
 #define R600ISA_MAX_PS_IN    32
 #define R600ISA_MAX_VS_OUT   32
 
@@ -304,6 +307,10 @@ typedef struct r600isa_key {
      * vertex resource slot (buffer_id - 160): [5:0] data_format [7:6] num_format [8] comp signed [9] srf_mode [11:10] endian.
      * 0 = unknown (fallback: 4 x float32). The shader depends on it, so it is part of the cache key. */
     uint32_t vtx_fmt[16];
+    /* GS: primitive types and limits (VGT_GS_*): in 0 points, 1 lines, 2 lines_adj, 3 triangles, 4 triangles_adj;
+     * out 0 points, 1 line strip, 2 triangle strip */
+    uint8_t gs_in_prim, gs_out_prim;
+    uint16_t gs_max_vertices;
     /* Resources */
     r600isa_tex_key tex[R600ISA_MAX_TEX];
     /* Misc */
@@ -350,8 +357,9 @@ typedef struct r600isa_output {
     bool uses_vertex_id;
     bool uses_instance_id;
     uint32_t ngpr;                  /* GPRs the translated program uses */
+    uint32_t gs_input_slots;        /* GS: ESGS ring slots (ES output Locations) read by the GS */
     uint32_t vs_input_mask;         /* VS: vertex buffer resources (buffer_id-160) read by fetch shader */
-    uint32_t tex_used_mask;         /* resource ids sampled */
+    uint64_t tex_used_mask;         /* resource ids sampled */
     char log[512];                  /* warnings / error text */
 } r600isa_output;
 
@@ -367,13 +375,17 @@ void r600isa_output_free(r600isa_output *out);
 /* Canonical serialization of a key: stage-irrelevant fields are zeroed, so equal translations have equal words.
  * `w` must hold R600ISA_KEY_WORDS words. */
 #define R600ISA_KEY_WORDS 192
-#define R600ISA_KEY_VERSION 1
+#define R600ISA_KEY_VERSION 3
 size_t r600isa_key_pack(const r600isa_key *key, uint32_t *w);
 int r600isa_key_unpack(r600isa_key *key, const uint32_t *w, size_t nwords);
 
 /* Shader-cache hash over (key, program dwords). `main_dw`/`fs_dw` may be NULL. */
 uint64_t r600isa_cache_hash(const r600isa_key *key, const uint32_t *main_dw, uint32_t main_ndw,
                             const uint32_t *fs_dw, uint32_t fs_ndw);
+
+/* Same for a GS: key + GS program + GS copy shader. */
+uint64_t r600isa_cache_hash_gs(const r600isa_key *key, const uint32_t *gs_dw, uint32_t gs_ndw,
+                               const uint32_t *copy_dw, uint32_t copy_ndw);
 
 /* Number of dwords of program `prog` referenced by the reachable CF graph (CF words, clauses, subroutines);
  * 0 if unreadable. */
@@ -382,10 +394,13 @@ uint32_t r600isa_program_extent(r600_chip chip, const r600isa_reader *rd, r600is
 /* Dump file = magic, version, key words, main program, fetch program. */
 uint8_t *r600isa_dump_serialize(const r600isa_key *key, const uint32_t *main_dw, uint32_t main_ndw,
                                 const uint32_t *fs_dw, uint32_t fs_ndw, size_t *size_out);   /* free() */
+uint8_t *r600isa_dump_serialize3(const r600isa_key *key, const uint32_t *main_dw, uint32_t main_ndw,
+                                 const uint32_t *fs_dw, uint32_t fs_ndw, const uint32_t *copy_dw, uint32_t copy_ndw,
+                                 size_t *size_out);
 typedef struct r600isa_dump {
     r600isa_key key;
-    const uint32_t *main_dw, *fs_dw;    /* point into the buffer passed to r600isa_dump_parse */
-    uint32_t main_ndw, fs_ndw;
+    const uint32_t *main_dw, *fs_dw, *copy_dw;    /* point into the buffer passed to r600isa_dump_parse */
+    uint32_t main_ndw, fs_ndw, copy_ndw;
 } r600isa_dump;
 int r600isa_dump_parse(const uint8_t *buf, size_t size, r600isa_dump *out);
 /* Reader over a parsed dump (valid while `d` and its buffer are alive). */

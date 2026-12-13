@@ -20,6 +20,7 @@
 #include "r600isa_spvb.h"
 #include "r600_drawinfo.h"
 
+#define R600ISA_GS_RING_BUFFER 17   /* R600_GS_RING_CONST_BUFFER: constant buffers 0..14, 15 info, 16 LDS info, 17 GS ring */
 #define ARRAY_LEN(a) (sizeof(a) / sizeof((a)[0]))
 #define MAX_DEPTH   40
 #define MAX_LOOPS   8
@@ -75,7 +76,7 @@ typedef struct tctx {
     const r600isa_reader *rd;
     r600isa_output *out;
     r600_chip chip;
-    bool is_vs, is_ps;
+    bool is_vs, is_ps, is_es, is_gs;
     bool failed;
     char err[256];
     /* types */
@@ -128,6 +129,15 @@ typedef struct tctx {
     uint32_t grad_h[4], grad_v[4];   /* SET_GRADIENTS_H/V values (float ids) */
     bool have_grad;
     uint32_t t_ptr_fn_f32;
+    /* geometry shader (R6xx ESGS/GSVS rings emulated with Vulkan VS+GS) */
+    uint32_t v_gs_in[32];           /* Input arrays: ring slot -> vec4[nverts] */
+    uint32_t v_in_primid, v_ring;
+    unsigned gs_nverts, ring_nslots;
+    struct gs_cexp {
+        unsigned type, base;
+        struct { uint8_t kind, slot, comp; } comp[4];     /* kind: 0 masked, 1 ring slot/comp, 2 const 0, 3 const 1 */
+    } gexp[64];
+    unsigned ngexp;
     /* clip-space z conversion */
     bool gl_clip;
 } tctx;
@@ -429,7 +439,7 @@ static uint32_t load_u32_at(tctx *c, uint32_t addr64)
 
 static uint32_t stage_idx(tctx *c)
 {
-    return c->is_ps ? R600_STAGE_PS : R600_STAGE_VS;
+    return c->is_ps ? R600_STAGE_PS : c->is_gs ? R600_STAGE_GS : R600_STAGE_VS;
 }
 
 /* constant-file read: idx is a u32 id (constant or dynamic) */
@@ -1221,6 +1231,8 @@ static uint32_t small_float(tctx *c, uint32_t raw, unsigned mb)
     return u_of(c, r);
 }
 
+static void gs_ring_fetch(tctx *c, const r600isa_vtx *v, uint32_t cond);
+
 static void emit_vtx(tctx *c, const r600isa_vtx *vin, uint32_t cond)
 {
     r600isa_vtx vcopy = *vin;
@@ -1234,6 +1246,36 @@ static void emit_vtx(tctx *c, const r600isa_vtx *vin, uint32_t cond)
     uint32_t zero = c->c_u32_0;
     uint32_t one_f = const_u32(c, 0x3f800000);
 
+    if (c->is_gs && v->fetch_type == 2 && v->buffer_id == R600ISA_GS_RING_BUFFER) {
+        gs_ring_fetch(c, v, cond);
+        return;
+    }
+    if (v->fetch_type == 2 && v->buffer_id < 16) {
+        /* constant-buffer fetch (relative addressing of constant buffers): vec4 at index GPR[src].x + offset/16 */
+        unsigned k;
+        uint32_t cidx = uop2(c, SPV_OP_IAdd, read_gpr(c, v->src_gpr, v->src_sel_x & 3, v->src_rel, 0),
+                             const_u32(c, v->offset / 16));
+        uint32_t cv[4];
+
+        if (v->buffer_id >= 15) {
+            warn(c, "fetch from driver constant buffer %u not supported", v->buffer_id);
+            return;
+        }
+        for (k = 0; k < 4; k++) {
+            cv[k] = kcache_load(c, v->buffer_id, cidx, k);
+        }
+        for (k = 0; k < 4; k++) {
+            unsigned sel = v->dst_sel[k];
+            uint32_t val;
+
+            if (sel == 7) {
+                continue;
+            }
+            val = sel < 4 ? cv[sel] : sel == 4 ? c->c_u32_0 : const_u32(c, 0x3f800000);
+            write_gpr_cond(c, v->dst_gpr, k, v->dst_rel, 0, val, cond);
+        }
+        return;
+    }
     if (v->op != 0) {
         warn(c, "SEMFETCH not supported");
         return;
@@ -1263,6 +1305,11 @@ static void emit_vtx(tctx *c, const r600isa_vtx *vin, uint32_t cond)
     case FMT_16_FLOAT: ncomp = 1; bits = 16; is_float = true; break;
     case FMT_16_16_FLOAT: ncomp = 2; bits = 16; is_float = true; break;
     case FMT_16_16_16_16_FLOAT: ncomp = 4; bits = 16; is_float = true; break;
+    case 44: ncomp = 3; bits = 8; break;                          /* 8_8_8 */
+    case 45: ncomp = 3; bits = 16; break;                         /* 16_16_16 */
+    case 46: ncomp = 3; bits = 16; is_float = true; break;        /* 16_16_16_FLOAT */
+    case 47: ncomp = 3; bits = 32; break;                         /* 32_32_32 */
+    case 48: ncomp = 3; bits = 32; is_float = true; break;        /* 32_32_32_FLOAT */
     case FMT_32: ncomp = 1; bits = 32; break;
     case FMT_32_32: ncomp = 2; bits = 32; break;
     case FMT_32_32_32_32: ncomp = 4; bits = 32; break;
@@ -1459,7 +1506,7 @@ static uint32_t ty_ivec(tctx *c, unsigned n) { return n == 1 ? c->t_i32 : n == 2
 
 static void emit_tex(tctx *c, const r600isa_tex *t, uint32_t cond)
 {
-    unsigned rid = t->resource_id, kidx = rid >= 160 ? rid - 160 : rid;
+    unsigned rid = t->resource_id, kidx = (rid >= R600ISA_MAX_TEX && rid >= 160) ? rid - 160 : rid;
     r600isa_tex_key tk = { 0 };
     uint32_t src[4], res[4];
     unsigned k, op = t->op;
@@ -1494,7 +1541,7 @@ static void emit_tex(tctx *c, const r600isa_tex *t, uint32_t cond)
     if (op == TEX_GRAD_H || op == TEX_GRAD_V) {
         for (k = 0; k < 4; k++) {
             uint32_t f = f_of(c, src[k]);
-            res[k] = c->is_vs ? c->c_u32_0 : u_of(c, R_(c, op == TEX_GRAD_H ? SPV_OP_DPdx : SPV_OP_DPdy, c->t_f32, f));
+            res[k] = (c->is_vs || c->is_gs) ? c->c_u32_0 : u_of(c, R_(c, op == TEX_GRAD_H ? SPV_OP_DPdx : SPV_OP_DPdy, c->t_f32, f));
         }
         wrote_res = true;
     } else if (tk.dim == R600ISA_DIM_NONE || tk.dim == R600ISA_DIM_BUFFER || tk.dim == R600ISA_DIM_2D_MSAA) {
@@ -1646,13 +1693,13 @@ static void emit_tex(tctx *c, const r600isa_tex *t, uint32_t cond)
             if (mode == 3 || mode == 1) {
                 opmask |= SPV_IMG_LOD;
                 opargs[nop++] = lodv;
-            } else if (mode == 2 && c->is_vs) {
+            } else if (mode == 2 && (c->is_vs || c->is_gs)) {
                 opmask |= SPV_IMG_LOD;       /* no derivatives in the vertex stage: lod = bias */
                 opargs[nop++] = biasv;
             } else if (mode == 2) {
                 opmask |= SPV_IMG_BIAS;
                 opargs[nop++] = biasv;
-            } else if (mode == 0 && c->is_vs) {
+            } else if (mode == 0 && (c->is_vs || c->is_gs)) {
                 opmask |= SPV_IMG_LOD;
                 opargs[nop++] = c->c_f32_0;
             } else if (mode >= 4) {
@@ -1697,7 +1744,7 @@ static void emit_tex(tctx *c, const r600isa_tex *t, uint32_t cond)
                 uint32_t opc;
                 bool explicit_lod;
 
-                if (c->is_vs && !(opmask & (SPV_IMG_LOD | SPV_IMG_GRAD))) {
+                if ((c->is_vs || c->is_gs) && !(opmask & (SPV_IMG_LOD | SPV_IMG_GRAD))) {
                     /* no implicit derivatives in the vertex stage */
                     uint32_t cop[6], nc2 = 0, j;
                     if (opmask & SPV_IMG_CONSTOFFSET) {
@@ -1759,7 +1806,7 @@ write:
         write_gpr_cond(c, t->dst_gpr, k, t->dst_rel, 0, val, cond);
     }
     if (kidx < R600ISA_MAX_TEX) {
-        c->out->tex_used_mask |= 1u << kidx;
+        c->out->tex_used_mask |= 1ull << kidx;
     }
 }
 
@@ -1833,13 +1880,87 @@ static uint32_t off_f(tctx *c, unsigned i)
     return f_of(c, load_u32_at(c, a));
 }
 
+static void export_values(tctx *c, unsigned exp_type, unsigned base, const uint32_t *vals, const bool *wr, uint32_t cond)
+{
+    unsigned k;
+
+    if (exp_type == R600ISA_EXP_PIXEL) {
+        if (!c->is_ps) return;
+        if (base < 8 && c->v_color[base]) {
+            uint32_t et = c->key->color_export_type[base] == 1 ? c->t_i32 :
+                          c->key->color_export_type[base] == 2 ? c->t_u32 : c->t_f32;
+            uint32_t fv[4];
+            for (k = 0; k < 4; k++) fv[k] = et == c->t_f32 ? f_of(c, vals[k]) : vals[k];
+            store_vec4_masked(c, c->v_color[base], c->t_color_vec[base], et, fv, wr, cond, et != c->t_f32);
+            if (et == c->t_i32) { /* bitcast to signed done lazily below */ }
+        } else if (base == 61 && c->v_depth) {
+            uint32_t d = f_of(c, vals[0]);
+            uint32_t old = load(c, c->t_f32, c->v_depth);
+            store(c, c->v_depth, cond == c->c_true ? d : R_(c, SPV_OP_Select, c->t_f32, cond, d, old));
+        }
+    } else if (exp_type == R600ISA_EXP_POS) {
+        if (!c->is_vs && !c->is_gs) return;
+        if (base == 60) {
+            uint32_t fv[4];
+            uint32_t p = R_(c, SPV_OP_AccessChain, ptr_out(c, c->t_v4f), c->v_out_pos, const_u32(c, 0));
+            for (k = 0; k < 4; k++) fv[k] = f_of(c, vals[k]);
+            if ((c->key->pa_cl_vte_cntl & 0x700) && wr[0] && wr[1] && wr[2] && wr[3]) {
+                /* pre-divided position outputs (see r600isa_key.pa_cl_vte_cntl) */
+                uint32_t wv = fv[3];
+                if (c->key->pa_cl_vte_cntl & (1u << 10)) {
+                    wv = fop2(c, SPV_OP_FDiv, c->c_f32_1, fv[3]);
+                }
+                if (c->key->pa_cl_vte_cntl & (1u << 8)) {
+                    uint32_t xs = off_f(c, 0), xo = off_f(c, 1), ys = off_f(c, 2), yo = off_f(c, 3);
+                    fv[0] = fop2(c, SPV_OP_FMul, fop2(c, SPV_OP_FDiv, fop2(c, SPV_OP_FSub, fv[0], xo), xs), wv);
+                    fv[1] = fop2(c, SPV_OP_FMul, fop2(c, SPV_OP_FDiv, fop2(c, SPV_OP_FSub, fv[1], yo), ys), wv);
+                }
+                if (c->key->pa_cl_vte_cntl & (1u << 9)) {
+                    uint32_t zs = off_f(c, 4), zo = off_f(c, 5);
+                    fv[2] = fop2(c, SPV_OP_FMul, fop2(c, SPV_OP_FDiv, fop2(c, SPV_OP_FSub, fv[2], zo), zs), wv);
+                }
+                fv[3] = wv;
+            }
+            if (c->gl_clip && wr[2] && wr[3]) {
+                uint32_t s = fop2(c, SPV_OP_FAdd, fv[2], fv[3]);
+                fv[2] = fop2(c, SPV_OP_FMul, s, const_f32(c, 0.5f));
+            }
+            store_vec4_masked(c, p, c->t_v4f, c->t_f32, fv, wr, cond, false);
+        } else if (base == 61) {
+            if (c->key->pa_cl_vs_out_cntl & (1u << 16)) {
+                uint32_t p = R_(c, SPV_OP_AccessChain, ptr_out(c, c->t_f32), c->v_out_pos, const_u32(c, 1));
+                uint32_t d = f_of(c, vals[0]);
+                uint32_t old = load(c, c->t_f32, p);
+                store(c, p, cond == c->c_true ? d : R_(c, SPV_OP_Select, c->t_f32, cond, d, old));
+                c->out->writes_point_size = true;
+            }
+        } else if ((base == 62 || base == 63) && c->out->writes_clip_dist) {
+            unsigned first = (base - 62) * 4;
+            for (k = 0; k < 4; k++) {
+                unsigned ci = first + k;
+                uint32_t p, d, old;
+                if (!wr[k] || ci >= 8 || !(c->key->pa_cl_vs_out_cntl & (1u << ci))) return;
+                p = R_(c, SPV_OP_AccessChain, ptr_out(c, c->t_f32), c->v_out_pos, const_u32(c, 2), const_u32(c, ci));
+                d = f_of(c, vals[k]);
+                old = load(c, c->t_f32, p);
+                store(c, p, cond == c->c_true ? d : R_(c, SPV_OP_Select, c->t_f32, cond, d, old));
+            }
+        }
+    } else if (exp_type == R600ISA_EXP_PARAM) {
+        uint32_t fv[4];
+        if ((!c->is_vs && !c->is_gs) || base >= R600ISA_MAX_VS_OUT || !c->v_param[base]) return;
+        for (k = 0; k < 4; k++) fv[k] = f_of(c, vals[k]);
+        store_vec4_masked(c, c->v_param[base], c->t_v4f, c->t_f32, fv, wr, cond, false);
+    }
+}
+
 static void emit_export(tctx *c, const r600isa_cf *cf)
 {
     uint32_t cond = act_load(c);
     unsigned b;
 
     for (b = 0; b < cf->burst_count; b++) {
-        unsigned gpr = cf->rw_gpr + b, base = cf->array_base + b, k;
+        unsigned gpr = cf->rw_gpr + b, k;
         uint32_t vals[4];
         bool wr[4];
 
@@ -1851,74 +1972,7 @@ static void emit_export(tctx *c, const r600isa_cf *cf)
             else if (sel == 5) vals[k] = const_u32(c, 0x3f800000);
             else vals[k] = c->c_u32_0;
         }
-        if (cf->exp_type == R600ISA_EXP_PIXEL) {
-            if (!c->is_ps) continue;
-            if (base < 8 && c->v_color[base]) {
-                uint32_t et = c->key->color_export_type[base] == 1 ? c->t_i32 :
-                              c->key->color_export_type[base] == 2 ? c->t_u32 : c->t_f32;
-                uint32_t fv[4];
-                for (k = 0; k < 4; k++) fv[k] = et == c->t_f32 ? f_of(c, vals[k]) : vals[k];
-                store_vec4_masked(c, c->v_color[base], c->t_color_vec[base], et, fv, wr, cond, et != c->t_f32);
-                if (et == c->t_i32) { /* bitcast to signed done lazily below */ }
-            } else if (base == 61 && c->v_depth) {
-                uint32_t d = f_of(c, vals[0]);
-                uint32_t old = load(c, c->t_f32, c->v_depth);
-                store(c, c->v_depth, cond == c->c_true ? d : R_(c, SPV_OP_Select, c->t_f32, cond, d, old));
-            }
-        } else if (cf->exp_type == R600ISA_EXP_POS) {
-            if (!c->is_vs) continue;
-            if (base == 60) {
-                uint32_t fv[4];
-                uint32_t p = R_(c, SPV_OP_AccessChain, ptr_out(c, c->t_v4f), c->v_out_pos, const_u32(c, 0));
-                for (k = 0; k < 4; k++) fv[k] = f_of(c, vals[k]);
-                if ((c->key->pa_cl_vte_cntl & 0x700) && wr[0] && wr[1] && wr[2] && wr[3]) {
-                    /* pre-divided position outputs (see r600isa_key.pa_cl_vte_cntl) */
-                    uint32_t wv = fv[3];
-                    if (c->key->pa_cl_vte_cntl & (1u << 10)) {
-                        wv = fop2(c, SPV_OP_FDiv, c->c_f32_1, fv[3]);
-                    }
-                    if (c->key->pa_cl_vte_cntl & (1u << 8)) {
-                        uint32_t xs = off_f(c, 0), xo = off_f(c, 1), ys = off_f(c, 2), yo = off_f(c, 3);
-                        fv[0] = fop2(c, SPV_OP_FMul, fop2(c, SPV_OP_FDiv, fop2(c, SPV_OP_FSub, fv[0], xo), xs), wv);
-                        fv[1] = fop2(c, SPV_OP_FMul, fop2(c, SPV_OP_FDiv, fop2(c, SPV_OP_FSub, fv[1], yo), ys), wv);
-                    }
-                    if (c->key->pa_cl_vte_cntl & (1u << 9)) {
-                        uint32_t zs = off_f(c, 4), zo = off_f(c, 5);
-                        fv[2] = fop2(c, SPV_OP_FMul, fop2(c, SPV_OP_FDiv, fop2(c, SPV_OP_FSub, fv[2], zo), zs), wv);
-                    }
-                    fv[3] = wv;
-                }
-                if (c->gl_clip && wr[2] && wr[3]) {
-                    uint32_t s = fop2(c, SPV_OP_FAdd, fv[2], fv[3]);
-                    fv[2] = fop2(c, SPV_OP_FMul, s, const_f32(c, 0.5f));
-                }
-                store_vec4_masked(c, p, c->t_v4f, c->t_f32, fv, wr, cond, false);
-            } else if (base == 61) {
-                if (c->key->pa_cl_vs_out_cntl & (1u << 16)) {
-                    uint32_t p = R_(c, SPV_OP_AccessChain, ptr_out(c, c->t_f32), c->v_out_pos, const_u32(c, 1));
-                    uint32_t d = f_of(c, vals[0]);
-                    uint32_t old = load(c, c->t_f32, p);
-                    store(c, p, cond == c->c_true ? d : R_(c, SPV_OP_Select, c->t_f32, cond, d, old));
-                    c->out->writes_point_size = true;
-                }
-            } else if ((base == 62 || base == 63) && c->out->writes_clip_dist) {
-                unsigned first = (base - 62) * 4;
-                for (k = 0; k < 4; k++) {
-                    unsigned ci = first + k;
-                    uint32_t p, d, old;
-                    if (!wr[k] || ci >= 8 || !(c->key->pa_cl_vs_out_cntl & (1u << ci))) continue;
-                    p = R_(c, SPV_OP_AccessChain, ptr_out(c, c->t_f32), c->v_out_pos, const_u32(c, 2), const_u32(c, ci));
-                    d = f_of(c, vals[k]);
-                    old = load(c, c->t_f32, p);
-                    store(c, p, cond == c->c_true ? d : R_(c, SPV_OP_Select, c->t_f32, cond, d, old));
-                }
-            }
-        } else if (cf->exp_type == R600ISA_EXP_PARAM) {
-            uint32_t fv[4];
-            if (!c->is_vs || base >= R600ISA_MAX_VS_OUT || !c->v_param[base]) continue;
-            for (k = 0; k < 4; k++) fv[k] = f_of(c, vals[k]);
-            store_vec4_masked(c, c->v_param[base], c->t_v4f, c->t_f32, fv, wr, cond, false);
-        }
+        export_values(c, cf->exp_type, cf->array_base + b, vals, wr, cond);
     }
 }
 
@@ -1982,6 +2036,200 @@ static void emit_stream_out(tctx *c, const r600isa_cf *cf)
     warn(c, "stream-out (%s) needs R600_DRAWINFO_VERSION >= 3; ignored", r600isa_cf_op_name(cf->op));
 }
 #endif
+
+
+/* ------------------------------------------------------------------------------------------
+ * Geometry shaders / ES: ESGS and GSVS rings are emulated (ES -> Vulkan VS outputs, GS -> geometry shader)
+ * ---------------------------------------------------------------------------------------- */
+
+/* Interpret the GS copy shader: VTX fetches from the GSVS ring (slot = offset / 16) followed by exports. */
+static void scan_copy_shader(tctx *c)
+{
+    struct { uint8_t kind, slot, comp; } m[128][4];
+    uint32_t pc;
+    r600isa_output *o = c->out;
+
+    memset(m, 0, sizeof(m));
+    c->ngexp = 0;
+    for (pc = 0; pc < 1024; pc++) {
+        const uint32_t *w = c->rd->read(c->rd->user, R600ISA_PROG_COPY, pc * 2, 2);
+        r600isa_cf cf;
+        unsigned i, k;
+
+        if (!w) {
+            break;
+        }
+        r600isa_decode_cf(c->chip, w, pc, &cf);
+        if (cf.cls == R600ISA_CFC_FETCH) {
+            for (i = 0; i < cf.count; i++) {
+                const uint32_t *fw = c->rd->read(c->rd->user, R600ISA_PROG_COPY, cf.addr * 2 + i * 4, 4);
+                r600isa_vtx v;
+                if (!fw) {
+                    fail(c, "cannot read copy shader fetch clause");
+                    return;
+                }
+                r600isa_decode_vtx(c->chip, fw, &v);
+                if (v.op != 0 || v.dst_gpr >= 128) {
+                    continue;
+                }
+                for (k = 0; k < 4; k++) {
+                    unsigned s = v.dst_sel[k];
+                    if (s < 4) { m[v.dst_gpr][k].kind = 1; m[v.dst_gpr][k].slot = v.offset / 16; m[v.dst_gpr][k].comp = s; }
+                    else if (s == 4) { m[v.dst_gpr][k].kind = 2; }
+                    else if (s == 5) { m[v.dst_gpr][k].kind = 3; }
+                }
+                if ((unsigned)(v.offset / 16 + 1) > (unsigned)c->ring_nslots) c->ring_nslots = v.offset / 16 + 1;
+            }
+        } else if (cf.cls == R600ISA_CFC_EXPORT) {
+            for (i = 0; i < cf.burst_count; i++) {
+                unsigned gpr = cf.rw_gpr + i;
+                struct gs_cexp *e;
+                if (gpr >= 128 || c->ngexp >= 64) {
+                    continue;
+                }
+                e = &c->gexp[c->ngexp++];
+                e->type = cf.exp_type;
+                e->base = cf.array_base + i;
+                for (k = 0; k < 4; k++) {
+                    unsigned s = cf.sel[k];
+                    e->comp[k].kind = 0;
+                    if (s < 4) {
+                        e->comp[k].kind = m[gpr][s].kind;
+                        e->comp[k].slot = m[gpr][s].slot;
+                        e->comp[k].comp = m[gpr][s].comp;
+                    } else if (s == 4) {
+                        e->comp[k].kind = 2;
+                    } else if (s == 5) {
+                        e->comp[k].kind = 3;
+                    }
+                }
+                if (e->type == R600ISA_EXP_POS) {
+                    if (e->base == 60) o->writes_position = true;
+                    if (e->base == 61 && (c->key->pa_cl_vs_out_cntl & (1u << 16))) o->writes_point_size = true;
+                    if ((e->base == 62 || e->base == 63) && (c->key->pa_cl_vs_out_cntl & (0xffu << ((e->base - 62) * 4)))) {
+                        o->writes_clip_dist = true;
+                    }
+                } else if (e->type == R600ISA_EXP_PARAM && e->base < R600ISA_MAX_VS_OUT) {
+                    o->vs_param_mask |= 1u << e->base;
+                }
+            }
+        } else if (cf.cls == R600ISA_CFC_MEM) {
+            warn(c, "GS copy shader stream-out (%s) ignored", r600isa_cf_op_name(cf.op));
+        }
+        if (cf.eop && cf.cls != R600ISA_CFC_LOOP) {
+            break;
+        }
+    }
+    if (!c->ngexp) {
+        warn(c, "GS copy shader has no exports");
+    }
+}
+
+static void gs_ring_fetch(tctx *c, const r600isa_vtx *v, uint32_t cond)
+{
+    unsigned slot = v->offset / 16, k;
+    uint32_t vidx, p, val4;
+
+    if (slot >= 32 || !c->v_gs_in[slot]) {
+        warn(c, "GS ring fetch of unknown slot %u", slot);
+        return;
+    }
+    vidx = read_gpr(c, v->src_gpr, v->src_sel_x & 3, v->src_rel, 0);
+    vidx = glsl2(c, c->t_u32, GLSL_UMin, vidx, const_u32(c, c->gs_nverts - 1));
+    p = R_(c, SPV_OP_AccessChain, ty_ptr(c, SPV_SC_Input, c->t_v4f), c->v_gs_in[slot], vidx);
+    val4 = load(c, c->t_v4f, p);
+    for (k = 0; k < 4; k++) {
+        unsigned sel = v->dst_sel[k];
+        uint32_t val;
+
+        if (sel == 7) {
+            continue;
+        }
+        val = sel < 4 ? u_of(c, R_(c, SPV_OP_CompositeExtract, c->t_f32, val4, sel)) :
+              sel == 4 ? c->c_u32_0 : const_u32(c, 0x3f800000);
+        write_gpr_cond(c, v->dst_gpr, k, v->dst_rel, 0, val, cond);
+    }
+}
+
+/* MEM_RING export: ES -> VS output at Location slot; GS -> staging array for the next EMIT_VERTEX */
+static void emit_mem_ring(tctx *c, const r600isa_cf *cf)
+{
+    uint32_t cond = act_load(c);
+    unsigned b, k;
+
+    for (b = 0; b < cf->burst_count; b++) {
+        unsigned slot = (cf->array_base + b * 4) / 4;
+
+        if (c->is_es) {
+            uint32_t vals[4];
+            bool wr[4];
+            if (slot >= R600ISA_MAX_VS_OUT || !c->v_param[slot]) {
+                continue;
+            }
+            for (k = 0; k < 4; k++) {
+                wr[k] = (cf->comp_mask >> k) & 1;
+                vals[k] = wr[k] ? f_of(c, read_gpr(c, cf->rw_gpr + b, k, false, 0)) : c->c_f32_0;
+            }
+            store_vec4_masked(c, c->v_param[slot], c->t_v4f, c->t_f32, vals, wr, cond, false);
+        } else if (c->is_gs) {
+            if (c->ring_nslots) {
+                slot %= c->ring_nslots;
+            }
+            for (k = 0; k < 4; k++) {
+                uint32_t p, val;
+                if (!((cf->comp_mask >> k) & 1) || slot >= c->ring_nslots) {
+                    continue;
+                }
+                p = R_(c, SPV_OP_AccessChain, c->t_ptr_fn_u32, c->v_ring, const_u32(c, slot * 4 + k));
+                val = read_gpr(c, cf->rw_gpr + b, k, false, 0);
+                if (cond != c->c_true) {
+                    val = R_(c, SPV_OP_Select, c->t_u32, cond, val, load(c, c->t_u32, p));
+                }
+                store(c, p, val);
+            }
+        }
+    }
+}
+
+static void emit_gs_vertex(tctx *c, bool emit, bool cut)
+{
+    uint32_t cond = act_load(c), t = spvb_id(&c->b), m = spvb_id(&c->b);
+    unsigned i, k;
+
+    sel_merge(c, m);
+    cond_branch(c, cond, t, m);
+    label(c, t);
+    if (emit) {
+        for (i = 0; i < c->ngexp; i++) {
+            const struct gs_cexp *e = &c->gexp[i];
+            uint32_t vals[4];
+            bool wr[4];
+
+            for (k = 0; k < 4; k++) {
+                wr[k] = e->comp[k].kind != 0;
+                switch (e->comp[k].kind) {
+                case 1: {
+                    uint32_t p = R_(c, SPV_OP_AccessChain, c->t_ptr_fn_u32, c->v_ring,
+                                    const_u32(c, e->comp[k].slot * 4 + e->comp[k].comp));
+                    vals[k] = load(c, c->t_u32, p);
+                    break;
+                }
+                case 3: vals[k] = const_u32(c, 0x3f800000); break;
+                default: vals[k] = c->c_u32_0; break;
+                }
+            }
+            export_values(c, e->type, e->base, vals, wr, c->c_true);
+        }
+        ensure_open(c);
+        SPVB_EMIT(&c->b, SPVB_SEC_BODY, SPV_OP_EmitVertex);
+    }
+    if (cut) {
+        ensure_open(c);
+        SPVB_EMIT(&c->b, SPVB_SEC_BODY, SPV_OP_EndPrimitive);
+    }
+    branch(c, m);
+    label(c, m);
+}
 
 /* ------------------------------------------------------------------------------------------
  * Control flow
@@ -2203,6 +2451,16 @@ static bool emit_cf_range(tctx *c, r600isa_prog_id prog, uint32_t pc, uint32_t l
         case R600ISA_CF_MEM_STREAM3:
             emit_stream_out(c, &cf);
             break;
+        case R600ISA_CF_MEM_RING:
+            emit_mem_ring(c, &cf);
+            break;
+        case R600ISA_CF_EMIT_VERTEX: case R600ISA_CF_EMIT_CUT_VERTEX: case R600ISA_CF_CUT_VERTEX:
+            if (!c->is_gs) {
+                fail(c, "EMIT/CUT_VERTEX outside a geometry shader");
+            } else if (cf.count == 0) {   /* stream 0 only (the count field selects the stream) */
+                emit_gs_vertex(c, cf.op != R600ISA_CF_CUT_VERTEX, cf.op != R600ISA_CF_EMIT_VERTEX);
+            }
+            break;
         case R600ISA_CF_NOP: case R600ISA_CF_WAIT_ACK: case R600ISA_CF_END_PROGRAM:
             break;
         case R600ISA_CF_PUSH:
@@ -2407,6 +2665,9 @@ static void scan_prog(tctx *c, scan_state *s, r600isa_prog_id prog)
                         r600isa_decode_vtx(c->chip, fw, &v);
                         scan_gpr(s, v.dst_gpr);
                         scan_gpr(s, v.src_gpr);
+                        if (c->is_gs && v.fetch_type == 2 && v.buffer_id == R600ISA_GS_RING_BUFFER && v.offset / 16 < 32) {
+                            c->out->gs_input_slots |= 1u << (v.offset / 16);
+                        }
                     } else {
                         r600isa_tex t;
                         r600isa_decode_tex(c->chip, fw, &t);
@@ -2442,6 +2703,13 @@ static void scan_prog(tctx *c, scan_state *s, r600isa_prog_id prog)
                 scan_gpr(s, cf.rw_gpr + cf.burst_count - 1);
                 if (cf.op >= R600ISA_CF_MEM_STREAM0 && cf.op <= R600ISA_CF_MEM_STREAM3) {
                     c->out->uses_stream_out = true;
+                } else if (cf.op == R600ISA_CF_MEM_RING && (c->is_es || c->is_gs)) {
+                    if (c->is_es) {
+                        for (i = 0; i < cf.burst_count; i++) {
+                            unsigned slot = (cf.array_base + i * 4) / 4;
+                            if (slot < R600ISA_MAX_VS_OUT) c->out->vs_param_mask |= 1u << slot;
+                        }
+                    }
                 } else {
                     warn(c, "memory export CF %s ignored", r600isa_cf_op_name(cf.op));
                 }
@@ -2582,7 +2850,7 @@ static void setup_stage_io(tctx *c)
     r600isa_output *o = c->out;
     unsigned i;
 
-    if (c->is_vs) {
+    if (c->is_vs || c->is_gs) {
         /* gl_PerVertex { vec4 Position; float PointSize; float ClipDistance[8]; } */
         uint32_t clip_t = new_array_type(c, c->t_f32, 8);
         uint32_t members[3] = { c->t_v4f, c->t_f32, clip_t };
@@ -2605,9 +2873,19 @@ static void setup_stage_io(tctx *c)
                 c->v_param[i] = out_var_vec4(c, c->t_v4f, i);
             }
         }
-        c->v_in_vid = in_builtin(c, c->t_u32, SPV_BI_VertexIndex);
-        c->v_in_iid = in_builtin(c, c->t_u32, SPV_BI_InstanceIndex);
-        o->uses_vertex_id = o->uses_instance_id = true;
+        if (c->is_gs) {
+            uint32_t arr = new_array_type(c, c->t_v4f, c->gs_nverts);
+            for (i = 0; i < 32; i++) {
+                if (o->gs_input_slots & (1u << i)) {
+                    c->v_gs_in[i] = in_var(c, arr, i);
+                }
+            }
+            c->v_in_primid = in_builtin(c, c->t_u32, SPV_BI_PrimitiveId);
+        } else {
+            c->v_in_vid = in_builtin(c, c->t_u32, SPV_BI_VertexIndex);
+            c->v_in_iid = in_builtin(c, c->t_u32, SPV_BI_InstanceIndex);
+            o->uses_vertex_id = o->uses_instance_id = true;
+        }
     } else {
         uint32_t in0 = c->key->spi_ps_in_control_0, in1 = c->key->spi_ps_in_control_1;
         unsigned ninterp = in0 & 0x3f;
@@ -2681,8 +2959,13 @@ static void preamble_init(tctx *c)
     /* DrawInfo base address from the push constant */
     pt = ty_ptr(c, SPV_SC_PushConstant, c->t_u64);
     c->di_base = load(c, c->t_u64, R_(c, SPV_OP_AccessChain, pt, c->v_pc, const_u32(c, 0)));
+    if (c->is_gs) {
+        uint32_t rt = new_array_type(c, c->t_u32, (c->ring_nslots ? c->ring_nslots : 1) * 4);
+        c->v_ring = new_fn_var(c, rt);
+        store(c, c->v_ring, const_null(c, rt));
+    }
 
-    if (c->is_vs) {
+    if (c->is_vs || c->is_gs) {
         uint32_t zero4 = const_vec4f(c, 0, 0, 0, 0);
         uint32_t pos = R_(c, SPV_OP_AccessChain, ptr_out(c, c->t_v4f), c->v_out_pos, const_u32(c, 0));
         uint32_t psz = R_(c, SPV_OP_AccessChain, ptr_out(c, c->t_f32), c->v_out_pos, const_u32(c, 1));
@@ -2697,8 +2980,19 @@ static void preamble_init(tctx *c)
         for (i = 0; i < R600ISA_MAX_VS_OUT; i++) {
             if (c->v_param[i]) store(c, c->v_param[i], zero4);
         }
-        store(c, gpr_ptr(c, cell_const(c, 0, 0)), load(c, c->t_u32, c->v_in_vid));
-        store(c, gpr_ptr(c, cell_const(c, 0, 3)), load(c, c->t_u32, c->v_in_iid));
+        if (c->is_gs) {
+            /* ESGS ring offsets in R0.x, R0.y, R0.w, R1.x, R1.y, R1.z are replaced by input-vertex indices 0..5;
+             * R0.z = primitive id */
+            static const unsigned regs[6][2] = { { 0, 0 }, { 0, 1 }, { 0, 3 }, { 1, 0 }, { 1, 1 }, { 1, 2 } };
+            unsigned vi;
+            for (vi = 0; vi < 6; vi++) {
+                store(c, gpr_ptr(c, cell_const(c, regs[vi][0], regs[vi][1])), const_u32(c, vi));
+            }
+            store(c, gpr_ptr(c, cell_const(c, 0, 2)), load(c, c->t_u32, c->v_in_primid));
+        } else {
+            store(c, gpr_ptr(c, cell_const(c, 0, 0)), load(c, c->t_u32, c->v_in_vid));
+            store(c, gpr_ptr(c, cell_const(c, 0, 3)), load(c, c->t_u32, c->v_in_iid));
+        }
     } else {
         uint32_t in0 = c->key->spi_ps_in_control_0, in1 = c->key->spi_ps_in_control_1;
         unsigned ninterp = in0 & 0x3f, k;
@@ -2783,13 +3077,19 @@ int r600isa_translate(const r600isa_key *key, const r600isa_reader *rd, r600isa_
     c->rd = rd;
     c->out = out;
     c->chip = key->chip;
-    c->is_vs = key->stage == R600ISA_STAGE_VS;
+    c->is_vs = key->stage == R600ISA_STAGE_VS || key->stage == R600ISA_STAGE_ES;
+    c->is_es = key->stage == R600ISA_STAGE_ES;
+    c->is_gs = key->stage == R600ISA_STAGE_GS;
     c->is_ps = key->stage == R600ISA_STAGE_PS;
     c->gl_clip = !(key->pa_cl_clip_cntl & (1u << 19));
     c->next_binding = key->first_binding;
-    if (!c->is_vs && !c->is_ps) {
-        fail(c, "geometry shaders are not supported yet");
+    if (!c->is_vs && !c->is_ps && !c->is_gs) {
+        fail(c, "bad shader stage %d", key->stage);
         goto done;
+    }
+    if (c->is_gs) {
+        static const unsigned nv[5] = { 1, 2, 4, 3, 6 };
+        c->gs_nverts = nv[key->gs_in_prim > 4 ? 3 : key->gs_in_prim];
     }
     setup_types(c);
     sc->maxgpr = 0;
@@ -2807,8 +3107,15 @@ int r600isa_translate(const r600isa_key *key, const r600isa_reader *rd, r600isa_
         if ((in0 & (1u << 8)) && (int)(((in0 >> 10) & 0x1f) + 1) > c->ngpr) c->ngpr = ((in0 >> 10) & 0x1f) + 1;
         if ((in1 & (1u << 8)) && (int)(((in1 >> 12) & 0x1f) + 1) > c->ngpr) c->ngpr = ((in1 >> 12) & 0x1f) + 1;
     }
+    if (c->is_gs && c->ngpr < 2) c->ngpr = 2;
     if (c->ngpr > 124) c->ngpr = 124;
     out->ngpr = c->ngpr;
+    if (c->is_gs) {
+        scan_copy_shader(c);
+        if (c->failed) {
+            goto done;
+        }
+    }
 
     /* push constant block: { uint64 draw_info } */
     {
@@ -2865,11 +3172,14 @@ int r600isa_translate(const r600isa_key *key, const r600isa_reader *rd, r600isa_
     if (out->writes_clip_dist) {
         SPVB_EMIT(&c->b, SPVB_SEC_CAPS, SPV_OP_Capability, SPV_CAP_ClipDistance);
     }
+    if (c->is_gs) {
+        SPVB_EMIT(&c->b, SPVB_SEC_CAPS, SPV_OP_Capability, SPV_CAP_Geometry);
+    }
     if (out->uses_kill && c->is_ps) {
         SPVB_EMIT(&c->b, SPVB_SEC_CAPS, SPV_OP_Capability, SPV_CAP_DemoteToHelperInvocation);
     }
     SPVB_EMIT(&c->b, SPVB_SEC_MEM, SPV_OP_MemoryModel, SPV_ADDR_PHYS64, SPV_MEM_GLSL450);
-    entry_model = c->is_vs ? SPV_EM_Vertex : SPV_EM_Fragment;
+    entry_model = c->is_gs ? SPV_EM_Geometry : c->is_vs ? SPV_EM_Vertex : SPV_EM_Fragment;
     {
         uint32_t ew[4 + MAX_IFACE];
         int i, n = 0;
@@ -2883,6 +3193,16 @@ int r600isa_translate(const r600isa_key *key, const r600isa_reader *rd, r600isa_
     }
     /* R600 ALUs are IEEE-754 (inf/NaN/signed zero) except the legacy MUL rules which are explicit */
     SPVB_EMIT(&c->b, SPVB_SEC_MODE, SPV_OP_ExecutionMode, fn_main, SPV_MODE_SignedZeroInfNanPreserve, 32);
+    if (c->is_gs) {
+        static const unsigned in_modes[5] = { SPV_MODE_InputPoints, SPV_MODE_InputLines, SPV_MODE_InputLinesAdjacency,
+                                              SPV_MODE_Triangles, SPV_MODE_InputTrianglesAdjacency };
+        static const unsigned out_modes[3] = { SPV_MODE_OutputPoints, SPV_MODE_OutputLineStrip, SPV_MODE_OutputTriangleStrip };
+        SPVB_EMIT(&c->b, SPVB_SEC_MODE, SPV_OP_ExecutionMode, fn_main, in_modes[key->gs_in_prim > 4 ? 3 : key->gs_in_prim]);
+        SPVB_EMIT(&c->b, SPVB_SEC_MODE, SPV_OP_ExecutionMode, fn_main, out_modes[key->gs_out_prim > 2 ? 2 : key->gs_out_prim]);
+        SPVB_EMIT(&c->b, SPVB_SEC_MODE, SPV_OP_ExecutionMode, fn_main, SPV_MODE_OutputVertices,
+                  key->gs_max_vertices ? key->gs_max_vertices : 1);
+        SPVB_EMIT(&c->b, SPVB_SEC_MODE, SPV_OP_ExecutionMode, fn_main, SPV_MODE_Invocations, 1);
+    }
     if (c->is_ps) {
         SPVB_EMIT(&c->b, SPVB_SEC_MODE, SPV_OP_ExecutionMode, fn_main, SPV_MODE_OriginUpperLeft);
         if (c->v_depth) {

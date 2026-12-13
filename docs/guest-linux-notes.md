@@ -43,3 +43,12 @@ Cmdline also has `drm.debug=0x1e log_buf_len=16M radeon.modeset=1`.
 
 ## Parallel runs / screenshots
 run.sh picks a free SSH port (printed; saved to results/ssh-port) unless SSH_PORT is set; run/result dirs carry the pid. Guest tests request a screendump by `touch /results/<n>.req`; qmp-screendump.py (started by run.sh) writes results/<n>.ppm and <n>.done. tests/gl.sh uses it (kmscube, cage+glxgears). Build i686 with `nice -n19 nix build ...`.
+
+## piglit
+`TEST=guest/linux/tests/piglit.sh [R600=1] [PIGLIT_TESTS="regex regex"] [PIGLIT_PROFILE=quick] [PIGLIT_PLATFORM=gbm|glx|...] [PIGLIT_TEST_TIMEOUT=60] [PIGLIT_TIMEOUT=1500] [PIGLIT_JOBS=1] guest/linux/run.sh`
+(PIGLIT_* env is forwarded to the guest via kilo.env.* cmdline args). Runs under cage/Xwayland (glx) by default. Test names use `@`
+as separator (`spec@ext_framebuffer_object@fbo-clear`); `/` in your patterns is converted; patterns are unanchored regexes.
+Output: results/<run>/piglit-summary.txt (counts, then FAIL/CRASH/TIMEOUT/WARN/INCOMPLETE names, also from partial runs),
+piglit-results/, piglit-log.txt, piglit-env.txt (renderer). Default list = quick sanity (glsl vs/fs basics, GL 1.50 geometry basics,
+fbo clear/blit/3d, texture rg/swizzle). run.sh now always runs `nix build` (no-op when current); NOBUILD=1 skips it.
+vulkan-cts exists in nixpkgs but GL deqp (glcts) does not; not added.

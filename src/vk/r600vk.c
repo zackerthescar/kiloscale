@@ -341,6 +341,7 @@ r600vk *r600vk_create(const r600vk_host_iface *host, const r600vk_config *cfg)
         return NULL;
     }
     rv->host = *host;
+    rv->trace = getenv("R600VK_TRACE") != NULL;
     if (cfg) {
         rv->cfg = *cfg;
     } else {

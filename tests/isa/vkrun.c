@@ -13,7 +13,7 @@ struct vkrun {
     VkCommandPool pool;
     VkPhysicalDeviceMemoryProperties mp;
     char name[256];
-    struct { VkBuffer b; VkDeviceMemory m; } allocs[64];
+    struct { VkBuffer b; VkDeviceMemory m; } allocs[4096];
     unsigned nallocs;
 };
 
@@ -78,9 +78,10 @@ vkrun *vkrun_create(void)
             free(v);
             return NULL;
         }
-        { VkBool32 vps = f2.features.vertexPipelineStoresAndAtomics;
+        { VkBool32 vps = f2.features.vertexPipelineStoresAndAtomics, gsf = f2.features.geometryShader;
           memset(&f2.features, 0, sizeof(f2.features));
-          f2.features.vertexPipelineStoresAndAtomics = vps; }
+          f2.features.vertexPipelineStoresAndAtomics = vps;
+          f2.features.geometryShader = gsf; }
         f2.features.shaderInt64 = VK_TRUE;
         memset(&f12, 0, sizeof(f12));
         f12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
@@ -134,7 +135,7 @@ uint64_t vkrun_alloc(vkrun *v, size_t size, void **ptr)
 {
     VkBufferDeviceAddressInfo ai = { VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO };
 
-    if (v->nallocs >= 64) return 0;
+    if (v->nallocs >= 4096) return 0;
     if (make_buffer(v, size, VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                     &v->allocs[v->nallocs].b, &v->allocs[v->nallocs].m, ptr)) return 0;
     memset(*ptr, 0, size);
@@ -240,7 +241,7 @@ static int make_image(vkrun *v, unsigned w, unsigned h, VkImageUsageFlags usage,
 int vkrun_draw(vkrun *v, vkrun_job *d)
 {
     VkDevice dev = v->dev;
-    VkShaderModule vsm, psm;
+    VkShaderModule vsm, psm, gsm = VK_NULL_HANDLE;
     VkDescriptorSetLayout dsl;
     VkPipelineLayout pl;
     VkPipeline pipe;
@@ -270,6 +271,11 @@ int vkrun_draw(vkrun *v, vkrun_job *d)
         si.codeSize = d->nps * 4;
         si.pCode = d->ps;
         CKI(vkCreateShaderModule(dev, &si, NULL, &psm));
+        if (d->gs) {
+            si.codeSize = d->ngs * 4;
+            si.pCode = d->gs;
+            CKI(vkCreateShaderModule(dev, &si, NULL, &gsm));
+        }
     }
     di_addr = vkrun_alloc(v, sizeof(r600_drawinfo), &dip);
     if (!di_addr) return -1;
@@ -279,20 +285,21 @@ int vkrun_draw(vkrun *v, vkrun_job *d)
         lb[i].binding = d->binds[i].binding;
         lb[i].descriptorType = d->binds[i].kind == R600ISA_BIND_TEXTURE ? VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE : VK_DESCRIPTOR_TYPE_SAMPLER;
         lb[i].descriptorCount = 1;
-        lb[i].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_VERTEX_BIT;
+        lb[i].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_GEOMETRY_BIT;
         lb[i].pImmutableSamplers = NULL;
     }
     {
         VkDescriptorSetLayoutCreateInfo li = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, NULL, 0, nb, lb };
-        VkPushConstantRange pcr = { VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 8 };
+        VkPushConstantRange pcr = { VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_GEOMETRY_BIT, 0, 8 };
         VkPipelineLayoutCreateInfo pli = { VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, NULL, 0, 1, &dsl, 1, &pcr };
         CKI(vkCreateDescriptorSetLayout(dev, &li, NULL, &dsl));
         CKI(vkCreatePipelineLayout(dev, &pli, NULL, &pl));
     }
     {
-        VkPipelineShaderStageCreateInfo st[2] = {
+        VkPipelineShaderStageCreateInfo st[3] = {
             { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_VERTEX_BIT, vsm, "main" },
-            { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_FRAGMENT_BIT, psm, "main" } };
+            { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_FRAGMENT_BIT, psm, "main" },
+            { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_GEOMETRY_BIT, gsm, "main" } };
         VkPipelineVertexInputStateCreateInfo vin = { VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO };
         VkPipelineInputAssemblyStateCreateInfo ia = { VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO, NULL, 0,
                                                       VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST };
@@ -306,7 +313,7 @@ int vkrun_draw(vkrun *v, vkrun_job *d)
         VkPipelineColorBlendStateCreateInfo cbs = { VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO, NULL, 0, 0, 0, nrt, cba };
         VkFormat fmts[4] = { VK_FORMAT_R32G32B32A32_SFLOAT, VK_FORMAT_R32G32B32A32_SFLOAT, VK_FORMAT_R32G32B32A32_SFLOAT, VK_FORMAT_R32G32B32A32_SFLOAT };
         VkPipelineRenderingCreateInfo ri = { VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO, NULL, 0, nrt, fmts };
-        VkGraphicsPipelineCreateInfo gp = { VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, &ri, 0, 2, st, &vin, &ia, NULL, &vps, &rs, &ms,
+        VkGraphicsPipelineCreateInfo gp = { VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, &ri, 0, d->gs ? 3 : 2, st, &vin, &ia, NULL, &vps, &rs, &ms,
                                             NULL, &cbs, NULL, pl };
         for (i = 0; i < 4; i++) { memset(&cba[i], 0, sizeof(cba[i])); cba[i].colorWriteMask = 0xf; }
         CKI(vkCreateGraphicsPipelines(dev, NULL, 1, &gp, NULL, &pipe));
@@ -414,7 +421,7 @@ int vkrun_draw(vkrun *v, vkrun_job *d)
         vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
         (void)vp; (void)sc;
         if (nb) vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pl, 0, 1, &dset, 0, NULL);
-        vkCmdPushConstants(cb, pl, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 8, &di_addr);
+        vkCmdPushConstants(cb, pl, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_GEOMETRY_BIT, 0, 8, &di_addr);
         vkCmdDraw(cb, d->nvertices ? d->nvertices : 3, 1, 0, 0);
         vkCmdEndRendering(cb);
         for (i = 0; i < nrt; i++) {
@@ -441,5 +448,6 @@ int vkrun_draw(vkrun *v, vkrun_job *d)
     vkDestroySampler(dev, samp, NULL);
     vkDestroyShaderModule(dev, vsm, NULL);
     vkDestroyShaderModule(dev, psm, NULL);
+    if (gsm) vkDestroyShaderModule(dev, gsm, NULL);
     return 0;
 }

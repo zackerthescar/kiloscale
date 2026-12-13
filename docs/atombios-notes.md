@@ -82,10 +82,10 @@ Tables the Linux driver never uses on R6xx (VRAM_BlockVenderDetection, MC traini
 | Table | Rev | Content |
 |---|---|---|
 | FirmwareInfo | 1.4 | sclk 800 MHz, mclk 1100 MHz (10 kHz units 80000/110000), refclk 27 MHz (usReferenceClock=2700), PLL limits (pixel PLL in 2-40 MHz, out 648-1333 MHz, max pixel clock 400 MHz) |
-| GPIO_I2C_Info | 1.2 | 4 DDC lines = `DC_GPIO_DDC1..4` (0x7e30+0x10*n): MASK +0, A +4, EN +8, Y +0xc; clk bit 0, data bit 8; ids 0x10..0x13 (HW_Capable cleared) |
+| GPIO_I2C_Info | 1.2 | 4 DDC lines: line0 0x7e40, line1 0x7e50, line2 0x7e60, line3 0x7e00 (MASK +0, A +4, EN +8, Y +0xc; clk bit 0, data bit 8); ucAccess ids 0x11..0x14 (id-1 = Apple HW-I2C line, see docs/mac-driver-notes.md; HW_Capable bit clear so radeon bit-bangs) |
 | GPIO_Pin_LUT | 1.1 | id 0x0b = HPD1 (`DC_GPIO_HPD_A` 0x7e94 bit 0), id 0x0c = HPD2 (bit 8) |
 | VRAM_UsageByFirmware | 1.3 | 64 KiB at top of VRAM |
-| PowerPlayInfo | 2.1 | one driver-default state: 800/1100 MHz, 16 lanes |
+| PowerPlayInfo | 5.1 | ATOM_PPLIB_POWERPLAYTABLE2, fixed-size state array (Apple PP library + radeon parse_power_table_4_5): boot/battery state 400/500 MHz and performance state 800/1100 MHz, 16 lanes |
 | VRAM_Info | 1.3 | one GDDR3-coded module with a 5-entry timing block (informational) |
 | SupportedDevicesInfo | 2.1 | CRT1 + DFP1 on a DVI-I (DAC A, DDC1), CRT2 on VGA (DAC B, DDC2) |
 | Object_Header | 1.2 | connectors: 0x3101 SINGLE_LINK_DVI_I (DDC id 0x10, HPD gpio 0x0b, devices CRT1+DFP1), 0x3105 VGA (DDC 0x11, CRT2); encoders KLDSCP_DAC1 0x2115, KLDSCP_TMDS1 0x2113, KLDSCP_DAC2 0x2116; 3 display paths. crev>=2 is required by radeon |
@@ -94,7 +94,7 @@ Tables the Linux driver never uses on R6xx (VRAM_BlockVenderDetection, MC traini
 ## What the device agent must implement for Linux radeon to light up
 
 1. `atom_asic_init` (ASIC_Init) works against a plain register file: the PLL "status" regs may read 0.
-2. DDC: emulate the `DC_GPIO_DDCn_{MASK,A,EN,Y}` quad (radeon bit-bangs I2C via these; clk bit 0, data bit 8).
+2. DDC: emulate the `DC_GPIO_DDC` blocks (0x7e40/0x7e50/0x7e60/0x7e00; MASK/A/EN/Y; radeon bit-bangs I2C via these; clk bit 0, data bit 8). macOS instead uses the HW I2C engine and the ROM_INDEX/ROM_DATA regs: see docs/mac-driver-notes.md.
 3. HPD: `DC_GPIO_HPD_A`(0x7e94) bit0/bit8 reads the plug state.
 4. DAC load sense: comparator output regs (see DAC_LoadDetection) for VGA detection when DDC fails.
 5. Display: everything radeon / Mac sets through these tables lands in `D1/D2CRTC_*`, `D1/D2GRPH_*`, `DACx_*`, `TMDSA_*`,

@@ -44,7 +44,7 @@
 
   environment.variables.MESA_DEBUG = "";
   environment.systemPackages = with pkgs; [
-    pciutils usbutils libdrm mesa-demos kmscube vulkan-tools
+    piglit pciutils usbutils libdrm mesa-demos kmscube vulkan-tools
     strace file less vim tmux htop radeontop
     libgbm weston cage xorg-server xinit xterm
     kmod util-linux iproute2 python3 edid-decode ethtool
@@ -54,7 +54,7 @@
   systemd.services.kilo-test = {
     wantedBy = [ "multi-user.target" ];
     after = [ "sshd.service" "network.target" "systemd-udev-settle.service" ];
-    path = with pkgs; [ bash coreutils gnused procps kmscube cage vulkan-tools xorg-server kmod pciutils util-linux gnugrep systemd mesa-demos libdrm ];
+    path = with pkgs; [ bash coreutils gnused gnugrep procps piglit python3 mesa-demos kmscube cage vulkan-tools xorg-server kmod pciutils util-linux gnugrep systemd mesa-demos libdrm ];
     serviceConfig = { Type = "oneshot"; StandardOutput = "journal+console"; StandardError = "journal+console"; };
     script = ''
       t=$(tr ' ' '\n' </proc/cmdline | sed -n 's/^kilo.test=//p')

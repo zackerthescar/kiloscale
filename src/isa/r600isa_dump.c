@@ -40,7 +40,8 @@ size_t r600isa_key_pack(const r600isa_key *k, uint32_t *w)
     }
     w[n++] = (k->ps_depth_export_allowed ? 1u : 0) | (k->robust_buffers ? 2u : 0) | (k->dual_source ? 4u : 0);
     for (i = 0; i < 8; i++) w[n++] = k->reserved[i];
-    for (i = 0; i < 16; i++) w[n++] = vs ? k->vtx_fmt[i] : 0;
+    for (i = 0; i < 16; i++) w[n++] = (vs || k->stage == R600ISA_STAGE_ES) ? k->vtx_fmt[i] : 0;
+    w[n++] = k->stage == R600ISA_STAGE_GS ? (k->gs_in_prim | ((uint32_t)k->gs_out_prim << 8) | ((uint32_t)k->gs_max_vertices << 16)) : 0;
     return n;
 }
 
@@ -89,8 +90,12 @@ int r600isa_key_unpack(r600isa_key *k, const uint32_t *w, size_t nwords)
     k->robust_buffers = (t >> 1) & 1;
     k->dual_source = (t >> 2) & 1;
     for (i = 0; i < 8; i++) k->reserved[i] = w[n++];
-    if (nwords >= n + 16) {
+    if (nwords >= n + 17) {
         for (i = 0; i < 16; i++) k->vtx_fmt[i] = w[n++];
+        t = w[n++];
+        k->gs_in_prim = t & 0xff;
+        k->gs_out_prim = (t >> 8) & 0xff;
+        k->gs_max_vertices = t >> 16;
     }
     return 0;
 }
@@ -123,6 +128,16 @@ uint64_t r600isa_cache_hash(const r600isa_key *key, const uint32_t *main_dw, uin
     if (main_dw) h = fnv_words(h, main_dw, main_ndw);
     if (fs_dw) h = fnv_words(h, fs_dw, fs_ndw);
     return h;
+}
+
+uint64_t r600isa_cache_hash_gs(const r600isa_key *key, const uint32_t *gs_dw, uint32_t gs_ndw,
+                               const uint32_t *copy_dw, uint32_t copy_ndw)
+{
+    uint64_t h = r600isa_cache_hash(key, gs_dw, gs_ndw, NULL, 0);
+    uint32_t n = copy_ndw;
+
+    h = fnv_words(h, &n, 1);
+    return copy_dw ? fnv_words(h, copy_dw, copy_ndw) : h;
 }
 
 uint32_t r600isa_program_extent(r600_chip chip, const r600isa_reader *rd, r600isa_prog_id prog)
@@ -180,9 +195,16 @@ uint32_t r600isa_program_extent(r600_chip chip, const r600isa_reader *rd, r600is
 uint8_t *r600isa_dump_serialize(const r600isa_key *key, const uint32_t *main_dw, uint32_t main_ndw,
                                 const uint32_t *fs_dw, uint32_t fs_ndw, size_t *size_out)
 {
+    return r600isa_dump_serialize3(key, main_dw, main_ndw, fs_dw, fs_ndw, NULL, 0, size_out);
+}
+
+uint8_t *r600isa_dump_serialize3(const r600isa_key *key, const uint32_t *main_dw, uint32_t main_ndw,
+                                 const uint32_t *fs_dw, uint32_t fs_ndw, const uint32_t *copy_dw, uint32_t copy_ndw,
+                                 size_t *size_out)
+{
     uint32_t kw[R600ISA_KEY_WORDS];
     size_t nk = r600isa_key_pack(key, kw);
-    size_t total = (6 + nk + main_ndw + fs_ndw) * 4;
+    size_t total = (6 + nk + main_ndw + fs_ndw + copy_ndw) * 4;
     uint32_t *o = malloc(total);
 
     if (!o) {
@@ -193,10 +215,11 @@ uint8_t *r600isa_dump_serialize(const r600isa_key *key, const uint32_t *main_dw,
     o[2] = (uint32_t)nk;
     o[3] = main_ndw;
     o[4] = fs_ndw;
-    o[5] = 0;
+    o[5] = copy_ndw;
     memcpy(o + 6, kw, nk * 4);
     if (main_ndw) memcpy(o + 6 + nk, main_dw, main_ndw * 4);
     if (fs_ndw) memcpy(o + 6 + nk + main_ndw, fs_dw, fs_ndw * 4);
+    if (copy_ndw) memcpy(o + 6 + nk + main_ndw + fs_ndw, copy_dw, copy_ndw * 4);
     *size_out = total;
     return (uint8_t *)o;
 }
@@ -209,7 +232,7 @@ int r600isa_dump_parse(const uint8_t *buf, size_t size, r600isa_dump *out)
     if (size < 24 || ((uintptr_t)buf & 3) || w[0] != DUMP_MAGIC || w[1] != R600ISA_KEY_VERSION) {
         return -1;
     }
-    need = 6ull + w[2] + (uint64_t)w[3] + w[4];
+    need = 6ull + w[2] + (uint64_t)w[3] + w[4] + w[5];
     if (need * 4 != size || w[2] > R600ISA_KEY_WORDS) {
         return -1;
     }
@@ -218,20 +241,25 @@ int r600isa_dump_parse(const uint8_t *buf, size_t size, r600isa_dump *out)
     }
     out->main_ndw = w[3];
     out->fs_ndw = w[4];
+    out->copy_ndw = w[5];
     out->main_dw = w + 6 + w[2];
     out->fs_dw = w + 6 + w[2] + w[3];
+    out->copy_dw = w + 6 + w[2] + w[3] + w[4];
     return 0;
 }
 
 void r600isa_dump_reader(const r600isa_dump *d, r600isa_mem_reader *rd)
 {
     r600isa_mem_reader_init(rd, d->main_dw, d->main_ndw, d->fs_ndw ? d->fs_dw : NULL, d->fs_ndw);
+    if (d->copy_ndw) {
+        r600isa_mem_reader_set_copy(rd, d->copy_dw, d->copy_ndw);
+    }
 }
 
 int r600isa_dump_to_dir(const char *dir, const r600isa_key *key, const r600isa_reader *rd)
 {
-    uint32_t mn = r600isa_program_extent(key->chip, rd, R600ISA_PROG_MAIN), fn = 0;
-    const uint32_t *md, *fd = NULL;
+    uint32_t mn = r600isa_program_extent(key->chip, rd, R600ISA_PROG_MAIN), fn = 0, cn = 0;
+    const uint32_t *md, *fd = NULL, *cd = NULL;
     uint8_t *buf;
     size_t size;
     char path[1024];
@@ -259,16 +287,26 @@ int r600isa_dump_to_dir(const char *dir, const r600isa_key *key, const r600isa_r
         fd = rd->read(rd->user, R600ISA_PROG_FETCH, 0, fn);
         if (!fd) fn = 0;
     }
+    if (key->stage == R600ISA_STAGE_GS) {
+        cn = r600isa_program_extent(key->chip, rd, R600ISA_PROG_COPY);
+        if (cn) {
+            cd = rd->read(rd->user, R600ISA_PROG_COPY, 0, cn);
+            if (!cd) cn = 0;
+        }
+    }
     h = r600isa_cache_hash(key, md, mn, fd, fn);
+    if (key->stage == R600ISA_STAGE_GS) {
+        h = r600isa_cache_hash_gs(key, md, mn, cd, cn);
+    }
     snprintf(path, sizeof(path), "%s/%s_%016llx.r6sd", dir,
-             key->stage == R600ISA_STAGE_PS ? "ps" : key->stage == R600ISA_STAGE_VS ? "vs" : "gs",
+             key->stage == R600ISA_STAGE_PS ? "ps" : key->stage == R600ISA_STAGE_VS ? "vs" : key->stage == R600ISA_STAGE_ES ? "es" : "gs",
              (unsigned long long)h);
     f = fopen(path, "rb");
     if (f) {
         fclose(f);
         return 0;
     }
-    buf = r600isa_dump_serialize(key, md, mn, fd, fn, &size);
+    buf = r600isa_dump_serialize3(key, md, mn, fd, fn, cd, cn, &size);
     if (!buf) {
         return -1;
     }

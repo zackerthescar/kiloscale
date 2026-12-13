@@ -83,7 +83,7 @@ int r600isa_decode_cf(r600_chip chip, const uint32_t w[2], uint32_t cf_index, r6
         c->kcache[0].addr = FIELD(w1, 2, 8);
         c->kcache[1].addr = FIELD(w1, 10, 8);
         c->count = FIELD(w1, 18, 7) + 1;
-        c->uses_waterfall = FIELD(w1, 25, 1);
+        c->uses_waterfall = !r600isa_chip_is_r700(chip) && FIELD(w1, 25, 1);
         switch (c->op) {
         case R600ISA_CF_ALU: case R600ISA_CF_ALU_PUSH_BEFORE: case R600ISA_CF_ALU_POP_AFTER:
         case R600ISA_CF_ALU_POP2_AFTER: case R600ISA_CF_ALU_CONTINUE: case R600ISA_CF_ALU_BREAK:
@@ -373,7 +373,7 @@ static const uint32_t *mem_read(void *user, r600isa_prog_id prog, uint32_t off, 
 {
     r600isa_mem_reader *r = user;
 
-    if (prog > R600ISA_PROG_FETCH || !r->dw[prog] || (uint64_t)off + n > r->ndw[prog]) {
+    if (prog > R600ISA_PROG_COPY || !r->dw[prog] || (uint64_t)off + n > r->ndw[prog]) {
         return NULL;
     }
     return r->dw[prog] + off;
@@ -384,6 +384,13 @@ void r600isa_mem_reader_init(r600isa_mem_reader *r, const uint32_t *main_dw, uin
 {
     r->dw[0] = main_dw; r->ndw[0] = main_ndw;
     r->dw[1] = fs_dw; r->ndw[1] = fs_ndw;
+    r->dw[2] = NULL; r->ndw[2] = 0;
     r->base.read = mem_read;
     r->base.user = r;
+}
+
+void r600isa_mem_reader_set_copy(r600isa_mem_reader *r, const uint32_t *dw, uint32_t ndw)
+{
+    r->dw[2] = dw;
+    r->ndw[2] = ndw;
 }

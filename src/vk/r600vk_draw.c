@@ -59,6 +59,11 @@
 #define R_PA_SU_POLY_OFFSET_FRONT_SCALE 0x28e00u
 #define R_PA_SU_POLY_OFFSET_FRONT_OFFSET 0x28e04u
 #define R_VGT_PRIMITIVE_TYPE  0x8958u
+#define R_VGT_GS_MODE         0x28a40u
+#define R_VGT_GS_OUT_PRIM_TYPE 0x28a6cu
+#define R_VGT_GS_MAX_VERT_OUT 0x28b38u
+#define R_SQ_PGM_START_ES     0x28880u
+#define R_SQ_PGM_START_GS     0x2886cu
 #define R_VGT_STRMOUT_EN      0x28ab0u
 #define R_VGT_STRMOUT_SIZE_0  0x28ad0u     /* +0 size, +4 stride, +8 base, +12 offset; 16 per buffer */
 #define R_VGT_STRMOUT_BUFFER_EN 0x28b20u
@@ -85,6 +90,7 @@ bool rv_read_gpu(r600vk *rv, uint64_t gpu_addr, void *dst, uint64_t len)
         memcpy(dst, (uint8_t *)rv->host.vram + off, len);
         return true;
     }
+    rv_flush_range(rv, rv->host.vram_size + gpu_addr, len);
     return rv->host.read_gpu_mem && rv->host.read_gpu_mem(rv->host.opaque, gpu_addr, dst, len);
 }
 
@@ -92,7 +98,7 @@ bool rv_read_gpu(r600vk *rv, uint64_t gpu_addr, void *dst, uint64_t len)
 
 typedef struct reader_ctx {
     r600vk *rv;
-    uint64_t base[2];
+    uint64_t base[3];
     struct rv_read *reads;
     uint32_t n, cap;
     bool failed;
@@ -136,7 +142,7 @@ static void shader_free(r600vk *rv, rv_shader *s)
     memset(s, 0, sizeof(*s));
 }
 
-static bool shader_valid(r600vk *rv, const rv_shader *s, const uint64_t base[2])
+static bool shader_valid(r600vk *rv, const rv_shader *s, const uint64_t base[3])
 {
     for (uint32_t i = 0; i < s->nreads; i++) {
         const struct rv_read *r = &s->reads[i];
@@ -159,9 +165,10 @@ static bool shader_valid(r600vk *rv, const rv_shader *s, const uint64_t base[2])
     return true;
 }
 
-static rv_shader *shader_get(r600vk *rv, const r600isa_key *key, uint64_t main_addr, uint64_t fs_addr)
+static rv_shader *shader_get(r600vk *rv, const r600isa_key *key, uint64_t main_addr, uint64_t fs_addr,
+                             uint64_t copy_addr)
 {
-    uint64_t base[2] = { main_addr, fs_addr };
+    uint64_t base[3] = { main_addr, fs_addr, copy_addr };
     rv_shader *slot = NULL, *lru = NULL;
 
     for (int i = 0; i < RV_MAX_SHADERS; i++) {
@@ -174,7 +181,7 @@ static rv_shader *shader_get(r600vk *rv, const r600isa_key *key, uint64_t main_a
         if (!lru || s->stamp < lru->stamp) {
             lru = s;
         }
-        if (s->addr == main_addr && s->fs_addr == fs_addr && !memcmp(&s->key, key, sizeof(*key))) {
+        if (s->addr == main_addr && s->fs_addr == fs_addr && s->copy_addr == copy_addr && !memcmp(&s->key, key, sizeof(*key))) {
             if (shader_valid(rv, s, base)) {
                 s->stamp = ++rv->stamp;
                 return s->out.words ? s : NULL;
@@ -189,7 +196,7 @@ static rv_shader *shader_get(r600vk *rv, const r600isa_key *key, uint64_t main_a
         shader_free(rv, slot);
     }
     {
-        reader_ctx rc = { .rv = rv, .base = { main_addr, fs_addr } };
+        reader_ctx rc = { .rv = rv, .base = { main_addr, fs_addr, copy_addr } };
         r600isa_reader rd = { .read = shader_read, .user = &rc };
         int ret;
 
@@ -198,7 +205,15 @@ static rv_shader *shader_get(r600vk *rv, const r600isa_key *key, uint64_t main_a
         slot->key = *key;
         slot->addr = main_addr;
         slot->fs_addr = fs_addr;
+        slot->copy_addr = copy_addr;
         ret = r600isa_translate(key, &rd, &slot->out);
+        {
+            const char *dd = getenv("R600_SHADER_DUMP");
+
+            if (dd) {
+                r600isa_dump_to_dir(dd, key, &rd);
+            }
+        }
         slot->reads = rc.reads;
         slot->nreads = rc.n;
         slot->stamp = ++rv->stamp;
@@ -297,16 +312,23 @@ typedef struct prim_info {
     VkPrimitiveTopology topo;
     bool rect;          /* RECTLIST: geometry-shader emulation */
     int expand;         /* 0 native, 1 quads, 2 quad strip, 3 line loop */
+    bool adj;           /* adjacency topology (needs a GS) */
+    uint8_t gs_in;      /* GS input primitive class: 0 points 1 lines 2 lines_adj 3 triangles 4 triangles_adj */
 } prim_info;
 
 static bool prim_decode(uint32_t pt, prim_info *p)
 {
     memset(p, 0, sizeof(*p));
+    p->gs_in = 3;
     switch (pt) {
-    case R600_PT_POINTLIST: p->topo = VK_PRIMITIVE_TOPOLOGY_POINT_LIST; break;
-    case R600_PT_LINELIST: p->topo = VK_PRIMITIVE_TOPOLOGY_LINE_LIST; break;
-    case R600_PT_LINESTRIP: p->topo = VK_PRIMITIVE_TOPOLOGY_LINE_STRIP; break;
-    case R600_PT_TRILIST: p->topo = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST; break;
+    case R600_PT_POINTLIST: p->topo = VK_PRIMITIVE_TOPOLOGY_POINT_LIST; p->gs_in = 0; break;
+    case R600_PT_LINELIST: p->topo = VK_PRIMITIVE_TOPOLOGY_LINE_LIST; p->gs_in = 1; break;
+    case R600_PT_LINESTRIP: p->topo = VK_PRIMITIVE_TOPOLOGY_LINE_STRIP; p->gs_in = 1; break;
+    case R600_PT_LINELIST_ADJ: p->topo = VK_PRIMITIVE_TOPOLOGY_LINE_LIST_WITH_ADJACENCY; p->adj = true; p->gs_in = 2; break;
+    case R600_PT_LINESTRIP_ADJ: p->topo = VK_PRIMITIVE_TOPOLOGY_LINE_STRIP_WITH_ADJACENCY; p->adj = true; p->gs_in = 2; break;
+    case R600_PT_TRILIST_ADJ: p->topo = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST_WITH_ADJACENCY; p->adj = true; p->gs_in = 4; break;
+    case R600_PT_TRISTRIP_ADJ: p->topo = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP_WITH_ADJACENCY; p->adj = true; p->gs_in = 4; break;
+    case R600_PT_TRILIST: p->topo = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST; p->gs_in = 3; break;
     case R600_PT_TRIFAN: case R600_PT_POLYGON: p->topo = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN; break;
     case R600_PT_TRISTRIP: p->topo = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP; break;
     case R600_PT_RECTLIST: p->topo = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST; p->rect = true; break;
@@ -446,7 +468,8 @@ static VkStencilOp stencil_op(uint32_t v)
 
 static const uint8_t rop_lut[16] = { 0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15 };
 
-static rv_pipe *pipe_get(r600vk *rv, const rv_pipe_key *key, rv_shader *vs, rv_shader *ps, bool dual)
+static rv_pipe *pipe_get(r600vk *rv, const rv_pipe_key *key, rv_shader *vs, rv_shader *ps, rv_shader *gs,
+                         bool dual)
 {
     rv_pipe *slot = NULL, *lru = NULL;
     VkDescriptorSetLayoutBinding lb[2 * R600ISA_MAX_BINDINGS];
@@ -521,10 +544,10 @@ static rv_pipe *pipe_get(r600vk *rv, const rv_pipe_key *key, rv_shader *vs, rv_s
     st[nst++] = (VkPipelineShaderStageCreateInfo){
         .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_VERTEX_BIT,
         .module = vs->module, .pName = "main" };
-    if (key->use_gs) {
+    if (key->use_gs || gs) {
         st[nst++] = (VkPipelineShaderStageCreateInfo){
             .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_GEOMETRY_BIT,
-            .module = rv->rect_gs, .pName = "main" };
+            .module = gs ? gs->module : rv->rect_gs, .pName = "main" };
     }
     if (!key->discard) {
         st[nst++] = (VkPipelineShaderStageCreateInfo){
@@ -730,9 +753,12 @@ static uint64_t resolve_buffer(r600vk *rv, uint64_t gpu_addr, uint64_t size, uin
 
 static void fill_stage_drawinfo(r600vk *rv, const r600_draw *d, r600_drawinfo_stage *st, int stage)
 {
-    uint32_t cache_reg = stage == R600_STAGE_PS ? R_SQ_ALU_CONST_CACHE_PS_0 : R_SQ_ALU_CONST_CACHE_VS_0;
-    uint32_t size_reg = stage == R600_STAGE_PS ? R_SQ_ALU_CONST_BUFFER_SIZE_PS_0 : R_SQ_ALU_CONST_BUFFER_SIZE_VS_0;
-    uint32_t first = stage == R600_STAGE_PS ? R600_RES_PS_FIRST : R600_RES_VS_FIRST;
+    uint32_t cache_reg = stage == R600_STAGE_PS ? R_SQ_ALU_CONST_CACHE_PS_0 :
+                         stage == R600_STAGE_GS ? 0x289c0u : R_SQ_ALU_CONST_CACHE_VS_0;
+    uint32_t size_reg = stage == R600_STAGE_PS ? R_SQ_ALU_CONST_BUFFER_SIZE_PS_0 :
+                        stage == R600_STAGE_GS ? 0x281c0u : R_SQ_ALU_CONST_BUFFER_SIZE_VS_0;
+    uint32_t first = stage == R600_STAGE_PS ? R600_RES_PS_FIRST :
+                     stage == R600_STAGE_GS ? R600_RES_GS_FIRST : R600_RES_VS_FIRST;
 
     if (stage <= R600_STAGE_VS) {
         memcpy(st->cfile, d->alu_const[stage], sizeof(st->cfile));
@@ -853,28 +879,23 @@ static int get_texture(r600vk *rv, const r600_draw *d, uint32_t res_id, rv_surf 
     if (rv_vram_off(rv, base, &off, NULL)) {
         rq.key.off = off;
     } else {
-        uint64_t sz = rv_surf_bytes(rv, &rq.key);
-        uint8_t *buf = malloc(sz);
-
-        if (!buf || !rv->host.read_gpu_mem || !rv->host.read_gpu_mem(rv->host.opaque, base, buf, sz)) {
-            free(buf);
+        if (!rv->host.read_gpu_mem) {
             return -1;
         }
         rq.key.off = rv->host.vram_size + base;
-        rq.src_override = buf;
+        rq.gart_addr = base;
         *tmp = true;
         *out = rv_surf_acquire(rv, &rq);
-        if (*out) {
-            (*out)->valid = false;      /* guest memory can change unseen: always re-upload */
+        if (*out && !(*out)->gpu_dirty) {
+            (*out)->valid = false;      /* guest memory can change unseen: re-read on next use */
         }
-        free(buf);
         return *out ? 0 : -1;
     }
     *out = rv_surf_acquire(rv, &rq);
     return *out ? 0 : -1;
 }
 
-int r600vk_draw(r600vk *rv, const r600_draw *d)
+static int draw_impl(r600vk *rv, const r600_draw *d)
 {
     prim_info pi;
     rv_surf *rt[8] = { 0 }, *zs = NULL;
@@ -883,7 +904,7 @@ int r600vk_draw(r600vk *rv, const r600_draw *d)
     uint32_t ccc = DCTX(d, R_CB_COLOR_CONTROL);
     uint32_t fbw = UINT32_MAX, fbh = UINT32_MAX;
     r600isa_key vk_key, ps_key;
-    rv_shader *vs, *ps;
+    rv_shader *vs, *ps, *gs = NULL;
     rv_pipe_key pk;
     rv_pipe *pipe;
     r600_drawinfo *di;
@@ -940,9 +961,15 @@ int r600vk_draw(r600vk *rv, const r600_draw *d)
                    FLD(info, 16, 2));
             return -3;
         }
+        uint64_t gart = 0;
+
         if (!rv_vram_off(rv, base, &off, NULL)) {
-            rv_log(rv, 1, "render target %d at %#" PRIx64 " not in VRAM", i, base);
-            return -3;
+            if (!rv->host.read_gpu_mem || !rv->host.write_gpu_mem) {
+                rv_log(rv, 1, "render target %d at %#" PRIx64 " not in VRAM", i, base);
+                return -3;
+            }
+            off = rv->host.vram_size + base;
+            gart = base;
         }
         pitch = (FLD(size, 0, 10) + 1) * 8;
         slice = (FLD(size, 10, 20) + 1) * 64;
@@ -952,6 +979,7 @@ int r600vk_draw(r600vk *rv, const r600_draw *d)
                                 .array_mode = FLD(info, 8, 4), .vkfmt = rtf[i].vk, .pack = RV_PACK_RAW,
                                 .swz = { 0, 0, 0, 0 } };
         rq.for_write = true;
+        rq.gart_addr = gart;
         rt[i] = rv_surf_acquire(rv, &rq);
         if (!rt[i]) {
             return -3;
@@ -981,8 +1009,15 @@ int r600vk_draw(r600vk *rv, const r600_draw *d)
         rv_fmt df;
         uint64_t off;
 
-        if ((dctl & 7) && FLD(dinfo, 0, 3) && rv_depth_format(rv, FLD(dinfo, 0, 3), &df) &&
-            rv_vram_off(rv, dbase, &off, NULL)) {
+        uint64_t dgart = 0;
+        bool dok = (dctl & 7) && FLD(dinfo, 0, 3) && rv_depth_format(rv, FLD(dinfo, 0, 3), &df);
+
+        if (dok && !rv_vram_off(rv, dbase, &off, NULL)) {
+            off = rv->host.vram_size + dbase;
+            dgart = rv->host.read_gpu_mem ? dbase : 0;
+            dok = dgart != 0;
+        }
+        if (dok) {
             uint32_t pitch = (FLD(dsize, 0, 10) + 1) * 8;
             uint32_t h = (FLD(dsize, 10, 20) + 1) * 64 / pitch;
             rv_surf_req rq;
@@ -992,6 +1027,7 @@ int r600vk_draw(r600vk *rv, const r600_draw *d)
                                     .array_mode = FLD(dinfo, 15, 4), .flags = R600VK_SURF_DEPTH,
                                     .vkfmt = df.vk, .pack = df.pack };
             rq.for_write = true;
+            rq.gart_addr = dgart;
             zs = rv_surf_acquire(rv, &rq);
             if (zs) {
                 pk.depth_fmt = df.vk;
@@ -1062,9 +1098,35 @@ int r600vk_draw(r600vk *rv, const r600_draw *d)
     fill_tex_keys(&ps_key, d, R600_RES_PS_FIRST);
     (void)ps_key.sx_alpha_test_control;
 
-    vs = shader_get(rv, &vk_key, (uint64_t)DCTX(d, R_SQ_PGM_START_VS) << 8,
-                    (uint64_t)DCTX(d, R_SQ_PGM_START_FS) << 8);
-    ps = discard ? NULL : shader_get(rv, &ps_key, (uint64_t)DCTX(d, R_SQ_PGM_START_PS) << 8, 0);
+    {
+        bool gs_on = FLD(DCTX(d, R_VGT_GS_MODE), 0, 2) != 0;
+
+        if (gs_on) {
+            r600isa_key gk = vk_key;
+            uint32_t outp = FLD(DCTX(d, R_VGT_GS_OUT_PRIM_TYPE), 0, 6);
+
+            vk_key.stage = R600ISA_STAGE_ES;
+            gk.stage = R600ISA_STAGE_GS;
+            gk.gs_in_prim = pi.gs_in;
+            gk.gs_out_prim = outp == 0 ? 0 : outp == 1 ? 1 : 2;
+            gk.gs_max_vertices = FLD(DCTX(d, R_VGT_GS_MAX_VERT_OUT), 0, 11);
+            gs = shader_get(rv, &gk, (uint64_t)DCTX(d, R_SQ_PGM_START_GS) << 8, 0,
+                            (uint64_t)DCTX(d, R_SQ_PGM_START_VS) << 8);
+            vs = shader_get(rv, &vk_key, (uint64_t)DCTX(d, R_SQ_PGM_START_ES) << 8,
+                            (uint64_t)DCTX(d, R_SQ_PGM_START_FS) << 8, 0);
+            if (!gs) {
+                return -4;
+            }
+        } else {
+            if (pi.adj) {
+                rv_log(rv, 1, "adjacency primitive %u without a GS", d->prim_type);
+                return -2;
+            }
+            vs = shader_get(rv, &vk_key, (uint64_t)DCTX(d, R_SQ_PGM_START_VS) << 8,
+                            (uint64_t)DCTX(d, R_SQ_PGM_START_FS) << 8, 0);
+        }
+    }
+    ps = discard ? NULL : shader_get(rv, &ps_key, (uint64_t)DCTX(d, R_SQ_PGM_START_PS) << 8, 0, 0);
     if (!vs || (!ps && !discard)) {
         return -4;
     }
@@ -1079,6 +1141,7 @@ int r600vk_draw(r600vk *rv, const r600_draw *d)
         pk.topology = pi.topo;
         pk.use_gs = pi.rect;
         pk.vs_id = vs->id;
+        pk.gs_id = gs ? gs->id : 0;
         pk.ps_id = ps ? ps->id : 0;
         pk.discard = discard;
         for (uint32_t i = 0; i < nrt; i++) {
@@ -1097,7 +1160,7 @@ int r600vk_draw(r600vk *rv, const r600_draw *d)
         pk.depth_clamp = (clipc & (1u << 26)) && (clipc & (1u << 27));
         pk.depth_bias_en = (sc_mode & (3u << 11)) != 0;
     }
-    pipe = pipe_get(rv, &pk, vs, ps, false);
+    pipe = pipe_get(rv, &pk, vs, ps, gs, false);
     if (!pipe) {
         return -5;
     }
@@ -1160,6 +1223,9 @@ int r600vk_draw(r600vk *rv, const r600_draw *d)
         }
         fill_stage_drawinfo(rv, d, &di->stage[R600_STAGE_PS], R600_STAGE_PS);
         fill_stage_drawinfo(rv, d, &di->stage[R600_STAGE_VS], R600_STAGE_VS);
+        if (gs) {
+            fill_stage_drawinfo(rv, d, &di->stage[R600_STAGE_GS], R600_STAGE_GS);
+        }
         for (int i = 0; i < 4; i++) {
             uint32_t rb = R_VGT_STRMOUT_SIZE_0 + 16 * i;
             uint64_t base = (uint64_t)DCTX(d, rb + 8) << 8;
@@ -1383,4 +1449,25 @@ int r600vk_draw(r600vk *rv, const r600_draw *d)
         rv->n_draws++;
     }
     return ret;
+}
+
+int r600vk_draw(r600vk *rv, const r600_draw *d)
+{
+    int rc = draw_impl(rv, d);
+
+    if (rv->trace && d->struct_size == sizeof(*d)) {
+        uint32_t info = DCTX(d, R_CB_COLOR0_INFO), size = DCTX(d, R_CB_COLOR0_SIZE);
+        uint64_t base = (uint64_t)DCTX(d, R_CB_COLOR0_BASE) << 8;
+        uint64_t off = 0;
+        bool vr = rv_vram_off(rv, base, &off, NULL);
+
+        rv_log(rv, 2, "draw #%" PRIu64 " rc=%d prim=%u n=%u kind=%u inst=%u | cb0 gpu=%#" PRIx64 " %s=%#" PRIx64
+               " fmt=%u nt=%u swap=%u mode=%u pitch=%u h=%u mask=%#x | ps=%#x vs=%#x fs=%#x | z=%#x ctl=%#x",
+               rv->n_draws, rc, d->prim_type, d->num_indices, d->kind, d->num_instances, base,
+               vr ? "vram" : "gart", vr ? off : base, FLD(info, 2, 6), FLD(info, 12, 3), FLD(info, 16, 2),
+               FLD(info, 8, 4), (FLD(size, 0, 10) + 1) * 8, (FLD(size, 10, 20) + 1) * 64 / ((FLD(size, 0, 10) + 1) * 8),
+               DCTX(d, R_CB_TARGET_MASK), DCTX(d, R_SQ_PGM_START_PS) << 8, DCTX(d, R_SQ_PGM_START_VS) << 8,
+               DCTX(d, R_SQ_PGM_START_FS) << 8, DCTX(d, R_DB_DEPTH_INFO), DCTX(d, R_DB_DEPTH_CONTROL));
+    }
+    return rc;
 }

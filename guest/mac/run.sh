@@ -4,8 +4,11 @@
 #
 #   OSNAME=sl|lion         (set by wrappers)
 #   INSTALL=1              attach the installer disk(s)
-#   R600=1                 use our r600 device (.build/qemu-build binary) instead of -vga std
-#   ROMFILE=path           r600 option ROM (default: .build/atombios/r600-atombios.rom if present)
+#   R600=1                 r600 device only (no -vga std); R600=2: -vga std stays as boot console and
+#                          the r600 is a second GPU.  Both use the device agent's
+#                          .build/qemu-build/qemu-system-x86_64.
+#   ROMFILE=path           r600 option ROM (default: .build/r600.rom, from tools/atombios/mkatom.py)
+#   SSH_PORT=2222|2223     host port forwarded to guest :22 (sl|lion)
 #   ARCH=x86_64|i386       kernel arch (selects opencore-<os>[-arch32].img; default x86_64)
 #   MEM=4G SMP=2 DISK=path VNC=:7 (unix socket if VNC=unix) HEADLESS=1 (default)
 #   SNAP=name              start with -loadvm name (qcow2 internal snapshot)
@@ -23,14 +26,16 @@ VARS=$IMG/OVMF_VARS-$OSNAME.fd
 QMP=$IMG/$OSNAME.qmp
 OSK="ourhardworkbythesewordsguardedpleasedontsteal(c)AppleComputerInc"
 
-if [ "${R600:-0}" = 1 ]; then
+if [ "${R600:-0}" != 0 ]; then
     QEMU=${QEMU:-$ROOT/.build/qemu-build/qemu-system-x86_64}
     ESP=$IMG/opencore-$OSNAME-r600.img
+    R600ARG=--r600
 else
     QEMU=${QEMU:-qemu-system-x86_64}
     ESP=$IMG/opencore-$OSNAME.img
+    R600ARG=
 fi
-[ -f "$ESP" ] || python3 "$HERE/build-esp.py" --os "$OSNAME" $([ "${R600:-0}" = 1 ] && echo --r600) $([ "${ARCH:-x86_64}" = i386 ] && echo --arch32)
+[ -f "$ESP" ] && [ "${REBUILD_ESP:-1}" = 0 ] || python3 "$HERE/build-esp.py" --os "$OSNAME" ${R600ARG:-} $([ "${ARCH:-x86_64}" = i386 ] && echo --arch32)
 [ -f "$DISK" ] || qemu-img create -f qcow2 "$DISK" 60G
 [ -f "$VARS" ] || cp "$OVMF_FD/OVMF_VARS.fd" "$VARS" && chmod u+w "$VARS"
 
@@ -48,7 +53,7 @@ args=(
   -drive if=none,id=hd0,format=qcow2,file="$DISK",discard=unmap
   -device ide-hd,drive=hd0,bus=ide.1,bootindex=1
   -device usb-ehci,id=ehci -device usb-kbd,bus=ehci.0 -device usb-tablet,bus=ehci.0
-  -netdev user,id=n0 -device e1000-82545em,netdev=n0
+  -netdev user,id=n0,hostfwd=tcp:127.0.0.1:${SSH_PORT:-$([ "$OSNAME" = sl ] && echo 2222 || echo 2223)}-:22 -device e1000-82545em,netdev=n0
   -qmp unix:"$QMP",server,nowait
   -monitor none -serial "file:$IMG/$OSNAME.serial.log"
 )
@@ -62,10 +67,11 @@ if [ "${INSTALL:-0}" = 1 ]; then
                  -device ide-hd,drive=esd,bus=ide.3) ;;
   esac
 fi
-if [ "${R600:-0}" = 1 ]; then
-  ROMFILE=${ROMFILE:-$ROOT/.build/atombios/r600-atombios.rom}
-  r=(-device "r600,addr=0x4${ROMFILE:+,romfile=$ROMFILE}")
-  args+=(-vga none "${r[@]}")
+if [ "${R600:-0}" != 0 ]; then
+  ROMFILE=${ROMFILE:-$ROOT/.build/r600.rom}
+  [ -f "$ROMFILE" ] || ROMFILE=
+  args+=(-device "r600,addr=0x4${ROMFILE:+,romfile=$ROMFILE}")
+  [ "${R600}" = 2 ] && args+=(-vga std) || args+=(-vga none)
 else
   args+=(-vga std)
 fi
