@@ -48,6 +48,10 @@
 #define FB_BAR   0
 
 typedef struct { UINT32 w, h; } ModeDef;
+typedef struct {
+    UINT32 w, h;
+    UINT32 htot, hs, hsw, vtot, vs, vsw;    /* totals, sync start (from 0), sync width */
+} Timing;
 /* mode 0 is the boot default */
 static const ModeDef modes[] = {
     { 1024, 768 }, { 800, 600 }, { 1280, 800 }, { 1280, 1024 },
@@ -66,7 +70,7 @@ typedef struct {
     UINT8 *fb;
     UINT64 fb_phys, fb_size, mc_base;
     UINT32 nmodes;
-    UINT32 mode_idx[NMODES];
+    Timing mode[NMODES + 1];
 } R600Gop;
 #define R600GOP_MAGIC 0x504f4752
 
@@ -122,11 +126,12 @@ static UINT32 pitch_for(UINT32 w)
 
 /* ---- mode set ---------------------------------------------------------- */
 
-static void program_mode(R600Gop *g, UINT32 w, UINT32 h)
+static void program_mode(R600Gop *g, const Timing *t)
 {
+    UINT32 w = t->w, h = t->h;
     UINT32 pitch = pitch_for(w);
-    UINT32 htot = w + 160, vtot = h + 45;
-    UINT32 hs = w + 48, vs = h + 3;
+    UINT32 htot = t->htot, vtot = t->vtot;
+    UINT32 hs = t->hs, vs = t->vs;
     UINT32 fbloc = rd(g, MC_VM_FB_LOCATION);
     UINT64 addr;
 
@@ -141,11 +146,11 @@ static void program_mode(R600Gop *g, UINT32 w, UINT32 h)
 
     wr(g, D1CRTC_H_TOTAL, htot - 1);
     wr(g, D1CRTC_H_BLANK_START_END, (w) | ((htot - 1) << 16));
-    wr(g, D1CRTC_H_SYNC_A, (hs) | ((hs + 32) << 16));
+    wr(g, D1CRTC_H_SYNC_A, (hs) | ((hs + t->hsw) << 16));
     wr(g, D1CRTC_H_SYNC_A_CNTL, 0);
     wr(g, D1CRTC_V_TOTAL, vtot - 1);
     wr(g, D1CRTC_V_BLANK_START_END, (h) | ((vtot - 1) << 16));
-    wr(g, D1CRTC_V_SYNC_A, (vs) | ((vs + 5) << 16));
+    wr(g, D1CRTC_V_SYNC_A, (vs) | ((vs + t->vsw) << 16));
     wr(g, D1CRTC_V_SYNC_A_CNTL, 0);
 
     wr(g, D1GRPH_CONTROL, 2);              /* 32bpp ARGB8888, linear */
@@ -185,8 +190,8 @@ static EFI_STATUS EFIAPI gop_query_mode(EFI_GRAPHICS_OUTPUT_PROTOCOL *this,
         return st;
     }
     i->Version = 0;
-    i->HorizontalResolution = modes[g->mode_idx[n]].w;
-    i->VerticalResolution = modes[g->mode_idx[n]].h;
+    i->HorizontalResolution = g->mode[n].w;
+    i->VerticalResolution = g->mode[n].h;
     i->PixelFormat = PixelBlueGreenRedReserved8BitPerColor;
     i->PixelInformation.RedMask = 0;
     i->PixelInformation.GreenMask = 0;
@@ -218,9 +223,9 @@ static EFI_STATUS EFIAPI gop_set_mode(EFI_GRAPHICS_OUTPUT_PROTOCOL *this, UINT32
     if (n >= g->nmodes) {
         return EFI_UNSUPPORTED;
     }
-    w = modes[g->mode_idx[n]].w;
-    h = modes[g->mode_idx[n]].h;
-    program_mode(g, w, h);
+    w = g->mode[n].w;
+    h = g->mode[n].h;
+    program_mode(g, &g->mode[n]);
     g->gopmode.Mode = n;
     g->info.HorizontalResolution = w;
     g->info.VerticalResolution = h;
@@ -306,6 +311,128 @@ static EFI_STATUS EFIAPI gop_blt(EFI_GRAPHICS_OUTPUT_PROTOCOL *this,
     default:
         return EFI_INVALID_PARAMETER;
     }
+}
+
+/* ---- EDID over GPIO-bitbanged DDC ------------------------------------------ */
+
+static const UINT32 ddc_base[4] = { 0x7e40, 0x7e50, 0x7e60, 0x7e00 };
+
+static void ddc_set(R600Gop *g, UINT32 base, int scl, int sda)
+{
+    /* EN bit pulls the line low; releasing it lets it float high */
+    wr(g, base + 8, (scl ? 0 : 1u) | (sda ? 0 : 1u << 8));
+    BS->Stall(2);
+}
+
+static int ddc_sda(R600Gop *g, UINT32 base)
+{
+    return (rd(g, base + 0xc) >> 8) & 1;
+}
+
+static void ddc_start(R600Gop *g, UINT32 b)
+{
+    ddc_set(g, b, 1, 1);
+    ddc_set(g, b, 1, 0);
+    ddc_set(g, b, 0, 0);
+}
+
+static void ddc_stop(R600Gop *g, UINT32 b)
+{
+    ddc_set(g, b, 0, 0);
+    ddc_set(g, b, 1, 0);
+    ddc_set(g, b, 1, 1);
+}
+
+static int ddc_put(R600Gop *g, UINT32 b, UINT8 v)       /* returns ACK */
+{
+    int ack;
+
+    for (int i = 7; i >= 0; i--) {
+        ddc_set(g, b, 0, (v >> i) & 1);
+        ddc_set(g, b, 1, (v >> i) & 1);
+        ddc_set(g, b, 0, (v >> i) & 1);
+    }
+    ddc_set(g, b, 0, 1);
+    ddc_set(g, b, 1, 1);
+    ack = !ddc_sda(g, b);
+    ddc_set(g, b, 0, 1);
+    return ack;
+}
+
+static UINT8 ddc_get(R600Gop *g, UINT32 b, int ack)
+{
+    UINT8 v = 0;
+
+    for (int i = 0; i < 8; i++) {
+        ddc_set(g, b, 0, 1);
+        ddc_set(g, b, 1, 1);
+        v = (v << 1) | ddc_sda(g, b);
+        ddc_set(g, b, 0, 1);
+    }
+    ddc_set(g, b, 0, !ack);
+    ddc_set(g, b, 1, !ack);
+    ddc_set(g, b, 0, 1);
+    return v;
+}
+
+static BOOLEAN read_edid_line(R600Gop *g, UINT32 b, UINT8 *edid)
+{
+    BOOLEAN ok = FALSE;
+    UINT8 sum = 0;
+
+    wr(g, b + 0, 0x101);        /* MASK: CPU owns the pins */
+    wr(g, b + 4, 0);
+    ddc_start(g, b);
+    if (ddc_put(g, b, 0xa0) && ddc_put(g, b, 0)) {
+        ddc_start(g, b);
+        if (ddc_put(g, b, 0xa1)) {
+            for (int i = 0; i < 128; i++) {
+                edid[i] = ddc_get(g, b, i != 127);
+                sum += edid[i];
+            }
+            ok = sum == 0 && edid[0] == 0 && edid[1] == 0xff && edid[7] == 0;
+        }
+    }
+    ddc_stop(g, b);
+    ddc_set(g, b, 1, 1);
+    wr(g, b + 0, 0);
+    return ok;
+}
+
+static BOOLEAN read_edid_pref(R600Gop *g, Timing *t)
+{
+    UINT8 e[128];
+
+    for (int line = 0; line < 4; line++) {
+        if (read_edid_line(g, ddc_base[line], e)) {
+            UINT32 pclk = e[54] | (e[55] << 8);
+            UINT32 hb, vb, hso, hsw, vso, vsw;
+
+            if (!pclk) {
+                continue;
+            }
+            t->w = e[56] | ((e[58] & 0xf0) << 4);
+            t->h = e[59] | ((e[61] & 0xf0) << 4);
+            hb = e[57] | ((e[58] & 0x0f) << 8);
+            vb = e[60] | ((e[61] & 0x0f) << 8);
+            hso = e[62] | ((e[65] & 0xc0) << 2);
+            hsw = e[63] | ((e[65] & 0x30) << 4);
+            vso = (e[64] >> 4) | ((e[65] & 0x0c) << 2);
+            vsw = (e[64] & 0xf) | ((e[65] & 0x03) << 4);
+            t->htot = t->w + hb;
+            t->hs = t->w + hso;
+            t->hsw = hsw;
+            t->vtot = t->h + vb;
+            t->vs = t->h + vso;
+            t->vsw = vsw;
+            dbg_hex("EDID line", line);
+            dbg_hex("EDID pref w", t->w);
+            dbg_hex("EDID pref h", t->h);
+            return t->w >= 640 && t->h >= 480 && t->w <= 4096 && t->h <= 4096;
+        }
+    }
+    dbg("r600gop: no EDID\n");
+    return FALSE;
 }
 
 /* ---- driver binding ------------------------------------------------------ */
@@ -408,11 +535,32 @@ static EFI_STATUS EFIAPI db_start(EFI_DRIVER_BINDING_PROTOCOL *this,
     dbg_hex("VRAM bar", g->fb_phys);
     dbg_hex("VRAM len", vram_len);
 
-    for (UINT32 i = 0; i < NMODES; i++) {
-        UINT64 need = (UINT64)pitch_for(modes[i].w) * modes[i].h * 4;
+    {
+        Timing pref;
+        BOOLEAN have = read_edid_pref(g, &pref);
 
-        if (need <= vram_len) {
-            g->mode_idx[g->nmodes++] = i;
+        if (have && (UINT64)pitch_for(pref.w) * pref.h * 4 <= vram_len) {
+            g->mode[g->nmodes++] = pref;
+        }
+        for (UINT32 i = 0; i < NMODES; i++) {
+            UINT64 need = (UINT64)pitch_for(modes[i].w) * modes[i].h * 4;
+            BOOLEAN dup = FALSE;
+
+            for (UINT32 k = 0; k < g->nmodes; k++) {
+                dup |= g->mode[k].w == modes[i].w && g->mode[k].h == modes[i].h;
+            }
+            if (need <= vram_len && !dup) {
+                Timing *t = &g->mode[g->nmodes++];
+
+                t->w = modes[i].w;
+                t->h = modes[i].h;
+                t->htot = t->w + 160;
+                t->hs = t->w + 48;
+                t->hsw = 32;
+                t->vtot = t->h + 45;
+                t->vs = t->h + 3;
+                t->vsw = 5;
+            }
         }
     }
     g->gop.QueryMode = gop_query_mode;

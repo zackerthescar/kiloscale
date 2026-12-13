@@ -4,7 +4,7 @@
   maps BAR0 (VRAM, linear framebuffer at VRAM offset 0) and BAR2 (MMIO via PciIo->Mem), installs
   EFI_GRAPHICS_OUTPUT_PROTOCOL (BGRA8888 = D1GRPH 32bpp ARGB8888 depth=2). Modes (limited by VRAM):
   1024x768 (default, mode 0), 800x600, 1280x800, 1280x1024, 1920x1080, 1280x720, 1440x900,
-  1680x1050, 640x480. Fixed list, no EDID yet. SetMode programs D1CRTC timing, D1GRPH_*
+  1680x1050, 640x480. EDID block 0 is read by bit-banging GPIO DDC (lines 0x7e40/50/60/7e00, addr 0x50); its preferred detailed timing becomes mode 0 (QEMU's EDID: 1280x800), the fixed list follows. SetMode programs D1CRTC timing, D1GRPH_*
   (address = (MC_VM_FB_LOCATION & 0xffff) << 24, pitch = width aligned to 64 px), D1MODE_*
   viewport/desktop height, D1VGA off, DC_CRTC_MASTER_EN, D1CRTC_CONTROL|=1, unblank. Blt is CPU on BAR0.
   Debug: writes to I/O port 0x402 (`-debugcon file:x`).
@@ -13,6 +13,7 @@
   "last image" bit cleared (+ its checksum byte re-balanced).
 * `fixpe.py`: objcopy 2.46 leaves the PE reloc directory pointing at the wrong RVA (OVMF then applied
   garbage relocations); the driver self-relocates via gnu-efi crt0, so the directory is emptied.
+* `firmware/gop/build.sh` regenerates `.build/r600-full.rom` (mkatom.py + driver + mkrom.py).
 * Build: `make -C firmware/gop GNUEFI=$(nix build --no-link --print-out-paths nixpkgs#gnu-efi)`
   -> `.build/gop/r600gop.efi`; ROM: `python3 firmware/gop/mkrom.py --atombios <atom.rom> --efi <efi> -o r600.rom`.
   Nix: `firmware/gop/default.nix` (r600-gop) and `rom.nix` (r600-rom).

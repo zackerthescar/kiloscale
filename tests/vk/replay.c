@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <time.h>
 #include "r600vk.h"
 
 #define VRAM_SIZE (512ull << 20)
@@ -53,7 +54,7 @@ int main(int argc, char **argv)
     r600vk_host_iface h = { 0 };
     r600vk_config cfg = { .device_index = -1, .tiling_npipes = 2, .tiling_nbanks = 4, .tiling_group_size = 256 };
     r600vk *rv;
-    int rc;
+    int rc, loops = 1;
 
     if (argc < 2 || !(f = fopen(argv[1], "rb"))) {
         fprintf(stderr, "usage: %s cap.r6cap [out.ppm]\n", argv[0]);
@@ -107,11 +108,24 @@ int main(int argc, char **argv)
             d->context[(0x28208 - R600_CONTEXT_REG_BASE) / 4] = 0;
             d->context[(0x28240 - R600_CONTEXT_REG_BASE) / 4] = 0;
             d->context[(0x28244 - R600_CONTEXT_REG_BASE) / 4] = 0;
+        } else if (!strncmp(argv[i], "-n", 2)) {
+            loops = atoi(argv[i] + 2);
         } else if (!strcmp(argv[i], "-trilist")) {
             d->prim_type = R600_PT_TRILIST;
         }
     }
-    rc = r600vk_draw(rv, d);
+    {
+        struct timespec t0, t1;
+
+        clock_gettime(CLOCK_MONOTONIC, &t0);
+        for (int k = 0; k < loops; k++) {
+            rc = r600vk_draw(rv, d);
+        }
+        clock_gettime(CLOCK_MONOTONIC, &t1);
+        if (loops > 1) {
+            printf("%d draws: %.3f ms/draw\n", loops, ((t1.tv_sec - t0.tv_sec) * 1e3 + (t1.tv_nsec - t0.tv_nsec) / 1e6) / loops);
+        }
+    }
     printf("draw rc=%d\n", rc);
     {
         uint32_t size = d->context[(0x28060 - R600_CONTEXT_REG_BASE) / 4], info = d->context[(0x280a0 - R600_CONTEXT_REG_BASE) / 4];

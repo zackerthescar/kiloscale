@@ -8,7 +8,8 @@
 #   R600=1                 r600 device only (no -vga std); R600=2: -vga std stays as boot console and
 #                          the r600 is a second GPU.  Both use the device agent's
 #                          .build/qemu-build/qemu-system-x86_64.
-#   ROMFILE=path           r600 option ROM (default: .build/r600.rom, from tools/atombios/mkatom.py)
+#   ROMFILE=path           r600 option ROM (default R600=1: .build/r600-full.rom | .build/gop/r600.rom | .build/r600.rom;
+#                          R600=2: .build/r600.rom)
 #   SSH_PORT=2222|2223     host port forwarded to guest :22 (sl|lion)
 #   ARCH=x86_64|i386       kernel arch (selects opencore-<os>[-arch32].img; default x86_64)
 #   MEM=4G SMP=2 DISK=path VNC=:7 (unix socket if VNC=unix) HEADLESS=1 (default)
@@ -34,12 +35,19 @@ if [ "${R600:-0}" != 0 ]; then
     QEMU=${QEMU:-$ROOT/.build/qemu-build/qemu-system-x86_64}
     ESP=$IMG/opencore-$OSNAME-r600.img
     R600ARG=--r600
+    # default ROM: R600=1 -> combined AtomBIOS+UEFI GOP image (r600 console for OVMF/OpenCore/boot);
+    # R600=2 -> plain AtomBIOS (the -vga std device stays the console)
+    if [ -z "${ROMFILE:-}" ]; then
+        if [ "$R600" = 1 ]; then cands=("$ROOT/.build/r600-full.rom" "$ROOT/.build/gop/r600.rom" "$ROOT/.build/r600.rom")
+        else cands=("$ROOT/.build/r600.rom"); fi
+        for c in "${cands[@]}"; do [ -f "$c" ] && { ROMFILE=$c; break; }; done
+    fi
 else
     QEMU=${QEMU:-qemu-system-x86_64}
     ESP=$IMG/opencore-$OSNAME.img
     R600ARG=
 fi
-[ -f "$ESP" ] && [ "${REBUILD_ESP:-1}" = 0 ] || python3 "$HERE/build-esp.py" --os "$OSNAME" ${R600ARG:-} ${BOOT_ARGS:+--boot-args "$BOOT_ARGS"} --timeout "${PICKER_TIMEOUT:-$([ "${INSTALL:-0}" = 1 ] && echo 0 || echo 3)}" $([ "${ARCH:-x86_64}" = i386 ] && echo --arch32)
+[ -f "$ESP" ] && [ "${REBUILD_ESP:-1}" = 0 ] || python3 "$HERE/build-esp.py" --os "$OSNAME" ${R600ARG:+$R600ARG ${ROMFILE:+--rom $ROMFILE}} ${BOOT_ARGS:+--boot-args "$BOOT_ARGS"} --timeout "${PICKER_TIMEOUT:-$([ "${INSTALL:-0}" = 1 ] && echo 0 || echo 3)}" $([ "${ARCH:-x86_64}" = i386 ] && echo --arch32)
 [ -f "$DISK" ] || qemu-img create -f qcow2 "$DISK" 60G
 [ -f "$VARS" ] || cp "$OVMF_FD/OVMF_VARS.fd" "$VARS" && chmod u+w "$VARS"
 
@@ -72,8 +80,7 @@ if [ "${INSTALL:-0}" = 1 ]; then
   esac
 fi
 if [ "${R600:-0}" != 0 ]; then
-  ROMFILE=${ROMFILE:-$ROOT/.build/r600.rom}
-  [ -f "$ROMFILE" ] || ROMFILE=
+  [ -f "${ROMFILE:-}" ] || ROMFILE=
   args+=(-device "r600,addr=0x4${ROMFILE:+,romfile=$ROMFILE}")
   [ "${R600}" = 2 ] && args+=(-vga none -device VGA,addr=0x1) || args+=(-vga none)
 else

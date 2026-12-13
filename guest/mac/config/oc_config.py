@@ -45,7 +45,8 @@ def r600_device_properties(model="RV630", rom_path=None):
     # desktop with -device r600 + -vga std only with it).  Build: python3 tools/atombios/mkatom.py -o .build/r600.rom
     if rom_path:
         with open(rom_path, "rb") as f:
-            props[R600_PCI_PATH]["ATY,bin_image"] = f.read()
+            # a combined option ROM (AtomBIOS + UEFI GOP image): the AtomBIOS is the first 64 KiB
+            props[R600_PCI_PATH]["ATY,bin_image"] = f.read(64 * 1024)
     return props
 
 
