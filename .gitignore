@@ -1,0 +1,13 @@
+# large guest media and build output
+*.dmg
+*.iso
+*.img
+*.qcow2
+*.raw
+/.build/
+/build/
+/result*
+/guest/images/
+/guest/work/
+__pycache__/
+*.pyc
