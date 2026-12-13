@@ -196,6 +196,9 @@ uint32_t r600_reg_read(R600State *s, uint32_t off)
     case R6_DMA_STATUS_REG:
         val = r600_cp_reg_read(s, off);
         break;
+    case 0x7af8:    /* LVTMA_PWRSEQ_STATE: sequencer done (bit 4) once powered; no timeout in the kext */
+        val = r600_rd(s, off) | 0x10;
+        break;
     case 0x450:     /* P1PLL_CNTL / P2PLL_CNTL: PLLs always report lock (bits 21:20) */
     case 0x454:
         val = r600_rd(s, off) | 0x00300000;
@@ -425,6 +428,7 @@ static void r600_reset_regs(R600State *s)
     r600_wr(s, 0x444, 0x00000008); r600_wr(s, 0x454, 0x00000000);
     r600_wr(s, 0x46c, 0x00000008);
     r600_wr(s, 0x538, 0x00000000);
+    r600_wr(s, 0x04dc, 0x0000001b);   /* time base: low 6 bits are a divisor in the Mac LVTMA code */
     /* RV630: 4 pipes, 3 SIMDs, 2 render backends (fused-off units reported as
      * inactive/disabled bit masks, as on the real chip) */
     r600_wr(s, R6_GB_TILING_CONFIG, 0x00000004);          /* 4 pipes, 4 banks, 256 B */

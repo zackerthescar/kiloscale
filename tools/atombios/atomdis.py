@@ -10,6 +10,7 @@ stays inside the table, jump/case targets land on instruction boundaries), and w
 the data tables the same way drivers/gpu/drm/radeon/radeon_atombios.c does
 (FirmwareInfo, GPIO_I2C_Info, GPIO_Pin_LUT, Object_Header connectors/encoders).
 """
+import re as _re
 import struct
 import sys
 import os
@@ -136,6 +137,22 @@ def disasm(rom, base, out=None):
     for t in targets:
         if t not in starts and t != size:
             probs.append('jump target @%04X is not an instruction start' % t)
+    # Parameter/workspace sizing.  Header sizes are in BYTES (Apple's interpreter allocates ws+0x20
+    # bytes and indexes WS[n] at 4*n; PS is a dword-indexed window of 'ps' bytes) - an undersized
+    # header makes the Apple kext overflow a kalloc block (heap corruption).
+    mws = mps = -1
+    for _a, _t in lines:
+        for k, i in _re.findall(r'\b(WS|PS)\[0x([0-9A-Fa-f]+)\]', _t):
+            i = int(i, 16)
+            if k == 'WS' and i < 0x40:
+                mws = max(mws, i)
+            elif k == 'PS':
+                mps = max(mps, i)
+    if 4 * (mws + 1) > ws:
+        probs.append('WS header %d bytes < %d bytes needed (max WS index %d)' % (ws, 4 * (mws + 1), mws))
+    # (a table that call_table's another may address PS[] past its own window = the callee's args)
+    if mps >= 0 and 4 * (mps + 1) > ps and not any(t.startswith('call_table') for _, t in lines):
+        probs.append('PS header %d bytes < %d bytes needed (max PS index %d)' % (ps, 4 * (mps + 1), mps))
     return lines, probs, (size, frev, crev, ws, ps)
 
 

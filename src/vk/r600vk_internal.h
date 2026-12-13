@@ -32,6 +32,7 @@
 
 typedef enum rv_pack {
     RV_PACK_RAW = 0,        /* image bytes == surface bytes */
+    RV_PACK_Z24S8_TEX,      /* colour texture view of a Z24S8 depth surface: converted to R32G32_SFLOAT (z, s/255) */
     RV_PACK_D24S8,          /* hw 8_24 (S in top byte) <-> VK_FORMAT_D24_UNORM_S8_UINT, 2 planes */
 } rv_pack;
 
@@ -41,6 +42,7 @@ typedef struct rv_surf_key {
     uint64_t off;           /* byte offset in VRAM */
     uint32_t w, h, pitch_px, bpp, array_mode, flags;
     uint32_t vkfmt, pack;
+    uint32_t slice;         /* render targets: array slice / 3D depth slice selected by CB_COLOR_VIEW */
     uint32_t levels;        /* mip levels (0/1 = base only) */
     uint32_t mip_delta;     /* byte offset of level 1 relative to the base (SQ_TEX_RESOURCE MIP_ADDRESS - BASE_ADDRESS) */
     uint32_t perm;          /* RV_PERM_*: byte permutation between memory and the canonical Vulkan layout */

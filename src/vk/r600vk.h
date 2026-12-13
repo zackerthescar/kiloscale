@@ -228,6 +228,8 @@ uint64_t r600_surface_offset_slice(const r600vk_config *cfg, const r600vk_surfac
                                    uint32_t slice);
 void r600_surface_untile_slice(const r600vk_config *cfg, const r600vk_surface *s, const uint8_t *surf,
                                uint8_t *linear, uint32_t linear_pitch_bytes, uint32_t slice);
+void r600_surface_tile_slice(const r600vk_config *cfg, const r600vk_surface *s, uint8_t *surf,
+                             const uint8_t *linear, uint32_t linear_pitch_bytes, uint32_t slice);
 void r600_cfg_geometry(const r600vk_config *cfg, uint32_t *npipes, uint32_t *nbanks, uint32_t *group_bytes);
 /* Smallest allocation covering the surface for this mode (pitch/height already aligned by caller). */
 uint64_t r600_surface_size(const r600vk_config *cfg, const r600vk_surface *s);

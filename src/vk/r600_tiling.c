@@ -237,6 +237,12 @@ void r600_surface_untile_slice(const r600vk_config *cfg, const r600vk_surface *s
     copy_pixels(cfg, s, (uint8_t *)surf, linear, linear_pitch_bytes, false, slice);
 }
 
+void r600_surface_tile_slice(const r600vk_config *cfg, const r600vk_surface *s, uint8_t *surf,
+                             const uint8_t *linear, uint32_t linear_pitch_bytes, uint32_t slice)
+{
+    copy_pixels(cfg, s, surf, (uint8_t *)linear, linear_pitch_bytes, true, slice);
+}
+
 void r600_surface_tile(const r600vk_config *cfg, const r600vk_surface *s, uint8_t *surf,
                        const uint8_t *linear, uint32_t linear_pitch_bytes)
 {

@@ -1099,6 +1099,7 @@ static int draw_inner(r600vk *rv, const r600_draw *d)
         memset(&rq, 0, sizeof(rq));
         rq.key = (rv_surf_key){ .off = off, .w = pitch, .h = h, .pitch_px = pitch, .bpp = rtf[i].bpp,
                                 .array_mode = FLD(info, 8, 4), .vkfmt = rtf[i].vk, .pack = RV_PACK_RAW, .perm = rtf[i].perm,
+                                .slice = FLD(DCTX(d, 0x28080u + 4 * i), 0, 11),
                                 .swz = { 0, 0, 0, 0 } };
         rq.for_write = true;
         rq.gart_addr = gart;
@@ -1146,7 +1147,7 @@ static int draw_inner(r600vk *rv, const r600_draw *d)
 
             memset(&rq, 0, sizeof(rq));
             rq.key = (rv_surf_key){ .off = off, .w = pitch, .h = h, .pitch_px = pitch, .bpp = df.bpp,
-                                    .array_mode = FLD(dinfo, 15, 4), .flags = R600VK_SURF_DEPTH,
+                                    .array_mode = FLD(dinfo, 15, 4), .flags = R600VK_SURF_DEPTH, .slice = FLD(DCTX(d, R_DB_DEPTH_VIEW), 0, 11),
                                     .vkfmt = df.vk, .pack = df.pack };
             rq.for_write = true;
             rq.gart_addr = dgart;

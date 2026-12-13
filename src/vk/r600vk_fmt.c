@@ -116,6 +116,14 @@ bool rv_tex_format(uint32_t hw, uint32_t num_format, uint32_t comp_signed, bool 
 {
     uint32_t nt;
 
+    if (hw == 19) {            /* 24_8: depth in the low 24 bits (X), stencil in the top byte (Y) */
+        out->vk = VK_FORMAT_R32G32_SFLOAT;
+        out->bpp = 4;          /* memory bytes per pixel */
+        out->pack = RV_PACK_Z24S8_TEX;
+        out->perm = 0;
+        return true;
+    }
+
     if (num_format == 1) {
         nt = comp_signed ? NT_SINT : NT_UINT;
     } else if (hw == 6 || hw == 14 || hw == 16 || hw == 30 || hw == 32 || hw == 35) {

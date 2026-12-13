@@ -197,9 +197,12 @@ class Asm:
     def build(self):
         for at, label in self.fix:
             struct.pack_into('<H', self.code, at, self.labels[label])
-        ws = self.maxws + 1
+        # Header WS size is in BYTES (Apple's interpreter allocates ws+0x20 bytes and indexes WS[n]
+        # at ws_base + 4*n, so a dword count there overflows the kalloc block: heap corruption on
+        # SL/Lion).  Linux's atom.c does 4*ws bytes which is merely generous.
+        ws = 4 * (self.maxws + 1)
         size = 6 + len(self.code)
-        assert ws < 0x40 and self.ps < 0x80
+        assert ws <= 0xff and self.ps < 0x80
         return struct.pack('<HBBBB', size, self.frev, self.crev, ws, self.ps) + bytes(self.code)
 
 

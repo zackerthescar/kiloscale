@@ -156,7 +156,7 @@ uint64_t rv_surf_bytes(const r600vk *rv, const rv_surf_key *k)
         }
     }
 
-    return r600_surface_size(&rv->cfg, &d) * (k->layers ? k->layers : 1);
+    return r600_surface_size(&rv->cfg, &d) * (k->layers ? k->layers : (uint64_t)k->slice + 1);
 }
 
 static bool overlaps(const rv_surf *s, uint64_t off, uint64_t len)
@@ -309,7 +309,7 @@ static int surf_upload(r600vk *rv, rv_surf *s, const uint8_t *src_override, bool
         }
     }
     /* reserve staging first: may submit the open command buffer */
-    uint64_t need = lin * 3 + 4096, soff = 0;
+    uint64_t need = lin * 3 + 4096, soff = 0;    /* lin*3: Z24S8 planes / float2 conversion */
     rv_level lv[RV_MAX_LEVELS];
     int nlv = 0;
 
@@ -393,12 +393,22 @@ static int surf_upload(r600vk *rv, rv_surf *s, const uint8_t *src_override, bool
                                  is3d ? nl : 1 },
             };
 
-            if (nl > 1) {
+            if (k->pack == RV_PACK_Z24S8_TEX) {
+                const uint32_t *w = (const uint32_t *)st;
+                float *o = (float *)(st + lin);
+
+                rg.bufferOffset = soff + lin;
+                r600_surface_untile(&rv->cfg, &d, src, st, k->pitch_px * k->bpp);
+                for (uint64_t i = 0; i < npx; i++) {
+                    o[2 * i] = (w[i] & 0xffffffu) / 16777215.0f;
+                    o[2 * i + 1] = (w[i] >> 24) / 255.0f;
+                }
+            } else if (nl > 1) {
                 for (uint32_t sl = 0; sl < nl; sl++) {
                     r600_surface_untile_slice(&rv->cfg, &d, src, st + lin * sl, k->pitch_px * k->bpp, sl);
                 }
             } else {
-                r600_surface_untile(&rv->cfg, &d, src, st, k->pitch_px * k->bpp);
+                r600_surface_untile_slice(&rv->cfg, &d, src, st, k->pitch_px * k->bpp, k->slice);
                 apply_perm(st, npx, k->perm, true);
             }
             vkCmdCopyBufferToImage(rv->cb, rv->st_buf, s->image, VK_IMAGE_LAYOUT_GENERAL, 1, &rg);
@@ -485,14 +495,14 @@ int rv_surf_writeback(r600vk *rv, rv_surf *s)
             if (rv->host.read_gpu_mem) {
                 rv->host.read_gpu_mem(rv->host.opaque, s->gart_addr, gbuf, s->size);    /* keep padding bytes */
             }
-            r600_surface_tile(&rv->cfg, &d, gbuf, rb, k->pitch_px * k->bpp);
+            r600_surface_tile_slice(&rv->cfg, &d, gbuf, rb, k->pitch_px * k->bpp, k->slice);
             if (rv->host.write_gpu_mem) {
                 rv->host.write_gpu_mem(rv->host.opaque, s->gart_addr, gbuf, s->size);
             }
             free(gbuf);
             s->valid = false;           /* guest memory may be modified behind our back: re-read next use */
         } else {
-            r600_surface_tile(&rv->cfg, &d, (uint8_t *)rv->host.vram + k->off, rb, k->pitch_px * k->bpp);
+            r600_surface_tile_slice(&rv->cfg, &d, (uint8_t *)rv->host.vram + k->off, rb, k->pitch_px * k->bpp, k->slice);
         }
     }
     s->gpu_dirty = false;
