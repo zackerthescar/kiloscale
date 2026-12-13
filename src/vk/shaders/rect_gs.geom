@@ -56,9 +56,16 @@ void emit(int a, vec4 p, vec4 v0, vec4 v1, vec4 v2, vec4 v3, vec4 v4, vec4 v5, v
   EmitVertex();
 }
 void main() {
-  emit(0, gl_in[0].gl_Position, vi0[0], vi1[0], vi2[0], vi3[0], vi4[0], vi5[0], vi6[0], vi7[0], vi8[0], vi9[0], vi10[0], vi11[0], vi12[0], vi13[0], vi14[0], vi15[0]);
-  emit(0, gl_in[1].gl_Position, vi0[1], vi1[1], vi2[1], vi3[1], vi4[1], vi5[1], vi6[1], vi7[1], vi8[1], vi9[1], vi10[1], vi11[1], vi12[1], vi13[1], vi14[1], vi15[1]);
-  emit(0, gl_in[0].gl_Position + gl_in[2].gl_Position - gl_in[1].gl_Position, vi0[0] + vi0[2] - vi0[1], vi1[0] + vi1[2] - vi1[1], vi2[0] + vi2[2] - vi2[1], vi3[0] + vi3[2] - vi3[1], vi4[0] + vi4[2] - vi4[1], vi5[0] + vi5[2] - vi5[1], vi6[0] + vi6[2] - vi6[1], vi7[0] + vi7[2] - vi7[1], vi8[0] + vi8[2] - vi8[1], vi9[0] + vi9[2] - vi9[1], vi10[0] + vi10[2] - vi10[1], vi11[0] + vi11[2] - vi11[1], vi12[0] + vi12[2] - vi12[1], vi13[0] + vi13[2] - vi13[1], vi14[0] + vi14[2] - vi14[1], vi15[0] + vi15[2] - vi15[1]);
-  emit(0, gl_in[2].gl_Position, vi0[2], vi1[2], vi2[2], vi3[2], vi4[2], vi5[2], vi6[2], vi7[2], vi8[2], vi9[2], vi10[2], vi11[2], vi12[2], vi13[2], vi14[2], vi15[2]);
+  vec2 q0 = gl_in[0].gl_Position.xy / gl_in[0].gl_Position.w;
+  vec2 q1 = gl_in[1].gl_Position.xy / gl_in[1].gl_Position.w;
+  vec2 q2 = gl_in[2].gl_Position.xy / gl_in[2].gl_Position.w;
+  float d01 = dot(q1 - q0, q1 - q0), d12 = dot(q2 - q1, q2 - q1), d02 = dot(q2 - q0, q2 - q0);
+  int ip = 2, ia = 0, ib = 1;
+  if (d12 >= d01 && d12 >= d02) { ip = 0; ia = 1; ib = 2; }
+  else if (d02 >= d01 && d02 >= d12) { ip = 1; ia = 0; ib = 2; }
+  emit(0, gl_in[ia].gl_Position, vi0[ia], vi1[ia], vi2[ia], vi3[ia], vi4[ia], vi5[ia], vi6[ia], vi7[ia], vi8[ia], vi9[ia], vi10[ia], vi11[ia], vi12[ia], vi13[ia], vi14[ia], vi15[ia]);
+  emit(0, gl_in[ip].gl_Position, vi0[ip], vi1[ip], vi2[ip], vi3[ip], vi4[ip], vi5[ip], vi6[ip], vi7[ip], vi8[ip], vi9[ip], vi10[ip], vi11[ip], vi12[ip], vi13[ip], vi14[ip], vi15[ip]);
+  emit(0, gl_in[ia].gl_Position + gl_in[ib].gl_Position - gl_in[ip].gl_Position, vi0[ia] + vi0[ib] - vi0[ip], vi1[ia] + vi1[ib] - vi1[ip], vi2[ia] + vi2[ib] - vi2[ip], vi3[ia] + vi3[ib] - vi3[ip], vi4[ia] + vi4[ib] - vi4[ip], vi5[ia] + vi5[ib] - vi5[ip], vi6[ia] + vi6[ib] - vi6[ip], vi7[ia] + vi7[ib] - vi7[ip], vi8[ia] + vi8[ib] - vi8[ip], vi9[ia] + vi9[ib] - vi9[ip], vi10[ia] + vi10[ib] - vi10[ip], vi11[ia] + vi11[ib] - vi11[ip], vi12[ia] + vi12[ib] - vi12[ip], vi13[ia] + vi13[ib] - vi13[ip], vi14[ia] + vi14[ib] - vi14[ip], vi15[ia] + vi15[ib] - vi15[ip]);
+  emit(0, gl_in[ib].gl_Position, vi0[ib], vi1[ib], vi2[ib], vi3[ib], vi4[ib], vi5[ib], vi6[ib], vi7[ib], vi8[ib], vi9[ib], vi10[ib], vi11[ib], vi12[ib], vi13[ib], vi14[ib], vi15[ib]);
   EndPrimitive();
 }

@@ -20,17 +20,24 @@ for k in range(3):
 args = "gl_in[%d].gl_Position" 
 def call(idx):
     return "emit(0, " + idx[0] + "".join(", " + idx[1] % i for i in range(N)) + ");\n"
-def v(k):
-    return ("gl_in[%d].gl_Position" % k, "vi%%d[%d]" % k)
 def emit_call(pos, per):
     return "  emit(0, " + pos + "".join(", " + per(i) for i in range(N)) + ");\n"
-# RECTLIST: hardware derives the 4th vertex as v3 = v0 + v2 - v1 (v1 is the corner adjacent to both).
-# Strip order v0, v1, v3, v2 covers the parallelogram with the v1-v3 diagonal.
-src += emit_call("gl_in[0].gl_Position", lambda i: "vi%d[0]" % i)
-src += emit_call("gl_in[1].gl_Position", lambda i: "vi%d[1]" % i)
-src += emit_call("gl_in[0].gl_Position + gl_in[2].gl_Position - gl_in[1].gl_Position",
-                 lambda i: "vi%d[0] + vi%d[2] - vi%d[1]" % (i, i, i))
-src += emit_call("gl_in[2].gl_Position", lambda i: "vi%d[2]" % i)
+# RECTLIST: the hardware completes the three given corners to a rectangle.  The vertex orders differ between
+# drivers (EXA: (x1,y1),(x1,y2),(x2,y2); Mesa: (x1,y1),(x1,y2),(x2,y1)), so pick the pivot (the corner whose
+# edges are perpendicular) as the vertex opposite the longest side; v3 = a + b - pivot.
+src += """  vec2 q0 = gl_in[0].gl_Position.xy / gl_in[0].gl_Position.w;
+  vec2 q1 = gl_in[1].gl_Position.xy / gl_in[1].gl_Position.w;
+  vec2 q2 = gl_in[2].gl_Position.xy / gl_in[2].gl_Position.w;
+  float d01 = dot(q1 - q0, q1 - q0), d12 = dot(q2 - q1, q2 - q1), d02 = dot(q2 - q0, q2 - q0);
+  int ip = 2, ia = 0, ib = 1;
+  if (d12 >= d01 && d12 >= d02) { ip = 0; ia = 1; ib = 2; }
+  else if (d02 >= d01 && d02 >= d12) { ip = 1; ia = 0; ib = 2; }
+"""
+src += emit_call("gl_in[ia].gl_Position", lambda i: "vi%d[ia]" % i)
+src += emit_call("gl_in[ip].gl_Position", lambda i: "vi%d[ip]" % i)
+src += emit_call("gl_in[ia].gl_Position + gl_in[ib].gl_Position - gl_in[ip].gl_Position",
+                 lambda i: "vi%d[ia] + vi%d[ib] - vi%d[ip]" % (i, i, i))
+src += emit_call("gl_in[ib].gl_Position", lambda i: "vi%d[ib]" % i)
 src += "  EndPrimitive();\n}\n"
 open(os.path.join(here, "rect_gs.geom"), "w").write(src)
 subprocess.check_call(["glslangValidator", "-V", "--target-env", "vulkan1.3", "-o", "/tmp/rect_gs.spv",

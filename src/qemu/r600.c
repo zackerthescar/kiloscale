@@ -89,12 +89,25 @@ static const char *r600_regname(uint32_t off)
 static void r600_trace_reg(R600State *s, bool write, uint32_t off, uint32_t val)
 {
     if (s->trace_fp) {
-        uint64_t n = qatomic_fetch_inc(&s->trace_seq);
-
         qemu_mutex_lock(&s->trace_lock);
-        fprintf(s->trace_fp, "%" PRIu64 " %c 0x%05x %s 0x%08x %s\n", n,
-                write ? 'W' : 'R', off, r600_regname(off), val,
-                r600_in_cp ? "cp" : "cpu");
+        if (s->trace_rep_valid && s->trace_rep_off == off &&
+            s->trace_rep_val == val && s->trace_rep_write == write) {
+            s->trace_rep_count++;           /* poll loops: collapse repeats */
+            qemu_mutex_unlock(&s->trace_lock);
+            return;
+        }
+        if (s->trace_rep_count) {
+            fprintf(s->trace_fp, "   (previous access repeated %u more times)\n",
+                    s->trace_rep_count);
+            s->trace_rep_count = 0;
+        }
+        s->trace_rep_valid = true;
+        s->trace_rep_off = off;
+        s->trace_rep_val = val;
+        s->trace_rep_write = write;
+        fprintf(s->trace_fp, "%" PRIu64 " %c 0x%05x %s 0x%08x %s\n",
+                qatomic_fetch_inc(&s->trace_seq), write ? 'W' : 'R', off,
+                r600_regname(off), val, r600_in_cp ? "cp" : "cpu");
         qemu_mutex_unlock(&s->trace_lock);
     } else if (s->debug & R600_DBG_REG) {
         R600_DPRINTF(s, R600_DBG_REG, "%s 0x%05x %s = 0x%08x\n",
@@ -182,6 +195,10 @@ uint32_t r600_reg_read(R600State *s, uint32_t off)
     case R6_DMA_RB_RPTR:
     case R6_DMA_STATUS_REG:
         val = r600_cp_reg_read(s, off);
+        break;
+    case 0x450:     /* P1PLL_CNTL / P2PLL_CNTL: PLLs always report lock (bits 21:20) */
+    case 0x454:
+        val = r600_rd(s, off) | 0x00300000;
         break;
     default:
         val = r600_rd(s, off);
@@ -399,6 +416,15 @@ static void r600_reset_regs(R600State *s)
     r600_wr(s, R6_CP_ME_CNTL, 0x30000000);
     r600_wr(s, R6_CP_RB_CNTL, 0);
     r600_wr(s, R6_DMA_STATUS_REG, R6_DMA_IDLE);
+    /* display PLLs as left by a POSTed VBIOS (27 MHz ref, VCO 1080 MHz): the Mac
+     * display controller divides by these in getVClk() */
+    r600_wr(s, 0x404, 0x00000001); r600_wr(s, 0x430, 0x00280000);
+    r600_wr(s, 0x43c, 0x00000008); r600_wr(s, 0x450, 0x00000000);
+    r600_wr(s, 0x468, 0x00000008);
+    r600_wr(s, 0x414, 0x00000001); r600_wr(s, 0x434, 0x00280000);
+    r600_wr(s, 0x444, 0x00000008); r600_wr(s, 0x454, 0x00000000);
+    r600_wr(s, 0x46c, 0x00000008);
+    r600_wr(s, 0x538, 0x00000000);
     /* RV630: 4 pipes, 3 SIMDs, 2 render backends (fused-off units reported as
      * inactive/disabled bit masks, as on the real chip) */
     r600_wr(s, R6_GB_TILING_CONFIG, 0x00000004);          /* 4 pipes, 4 banks, 256 B */
@@ -426,6 +452,7 @@ static uint32_t r600_config_read(PCIDevice *pdev, uint32_t addr, int len)
 
     if (s->trace_fp) {
         qemu_mutex_lock(&s->trace_lock);
+        s->trace_rep_valid = false;
         fprintf(s->trace_fp, "%" PRIu64 " CR 0x%03x len%d 0x%08x\n",
                 qatomic_fetch_inc(&s->trace_seq), addr, len, v);
         qemu_mutex_unlock(&s->trace_lock);
@@ -440,6 +467,7 @@ static void r600_config_write(PCIDevice *pdev, uint32_t addr, uint32_t val,
 
     if (s->trace_fp) {
         qemu_mutex_lock(&s->trace_lock);
+        s->trace_rep_valid = false;
         fprintf(s->trace_fp, "%" PRIu64 " CW 0x%03x len%d 0x%08x\n",
                 qatomic_fetch_inc(&s->trace_seq), addr, len, val);
         qemu_mutex_unlock(&s->trace_lock);

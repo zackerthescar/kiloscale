@@ -1721,8 +1721,10 @@ int r600vk_draw(r600vk *rv, const r600_draw *d)
 {
     int rc;
 
+    rv->draw_seq++;
     if (rv->capture_dir && rv->capture_count < rv->capture_max && d->struct_size == sizeof(*d) &&
-        (d->num_indices >= 100 || rv->capture_count < 2)) {
+        (rv->capture_lo ? (rv->draw_seq >= rv->capture_lo && rv->draw_seq <= rv->capture_hi) :
+         (d->num_indices >= 100 || rv->capture_count < 2))) {
         capture_draw(rv, d);
     }
     rc = draw_impl(rv, d);

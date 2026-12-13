@@ -10,6 +10,7 @@
 #include "r600vk.h"
 
 #define VRAM_SIZE (512ull << 20)
+#define GART_BASE 0x10000000ull   /* addresses above are 'system memory' (not VRAM) like the device's GART window */
 
 static uint8_t *vram;
 struct blob { uint64_t addr, len; uint8_t *data; } blobs[4096];
@@ -18,7 +19,7 @@ static int nblobs;
 static bool g2v(void *o, uint64_t a, uint64_t *off, uint64_t *contig)
 {
     (void)o;
-    if (a >= VRAM_SIZE) {
+    if (a >= GART_BASE || a >= VRAM_SIZE) {
         return false;
     }
     *off = a;
@@ -42,7 +43,14 @@ static bool rd(void *o, uint64_t a, void *dst, uint64_t len)
 
 static bool wr(void *o, uint64_t a, const void *src, uint64_t len)
 {
-    (void)o; (void)a; (void)src; (void)len;
+    (void)o;
+    for (int i = nblobs - 1; i >= 0; i--) {
+        if (a >= blobs[i].addr && a + len <= blobs[i].addr + blobs[i].len) {
+            memcpy(blobs[i].data + (a - blobs[i].addr), src, len);
+            return true;
+        }
+    }
+    printf("replay: write to unmapped %#llx+%llu\n", (unsigned long long)a, (unsigned long long)len);
     return true;
 }
 
@@ -132,6 +140,21 @@ int main(int argc, char **argv)
         }
     }
     printf("draw rc=%d\n", rc);
+    r600vk_wait_idle(rv);
+    {
+        uint64_t cb = (uint64_t)d->context[(0x28040 - R600_CONTEXT_REG_BASE) / 4] << 8;
+        for (int i = 0; i < nblobs; i++) {
+            if (blobs[i].addr == cb) {
+                uint64_t nz = 0;
+
+                for (uint64_t k = 0; k < blobs[i].len; k++) {
+                    nz += blobs[i].data[k] != 0;
+                }
+                printf("RT blob %#llx: %llu nonzero bytes after wait_idle (first dword %08x)\n", (unsigned long long)cb,
+                       (unsigned long long)nz, *(uint32_t *)blobs[i].data);
+            }
+        }
+    }
     {
         uint32_t size = d->context[(0x28060 - R600_CONTEXT_REG_BASE) / 4], info = d->context[(0x280a0 - R600_CONTEXT_REG_BASE) / 4];
         uint32_t pitch = ((size & 0x3ff) + 1) * 8, hh = (((size >> 10) & 0xfffff) + 1) * 64 / pitch;

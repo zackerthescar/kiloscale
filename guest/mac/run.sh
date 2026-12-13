@@ -15,6 +15,7 @@
 #   MEM=4G SMP=2 DISK=path VNC=:7 (unix socket if VNC=unix) HEADLESS=1 (default)
 #   BOOT_ARGS="..."        override OpenCore boot-args (default "-v keepsyms=1 debug=0x100 arch=<ARCH>")
 #   PICKER_TIMEOUT=N       OpenCore picker timeout in s (default 3 = auto-boot default entry; 0 with INSTALL=1)
+#   EPHEMERAL=1            run with -snapshot: nothing is written to the disk images (collect.sh default)
 #   REBUILD_ESP=0          reuse the existing ESP image instead of regenerating it
 #   SNAP=name              start with -loadvm name (qcow2 internal snapshot)
 #   EXTRA="..."            extra qemu args
@@ -25,7 +26,7 @@ ROOT=$(cd "$HERE/../.." && pwd)
 IMG=$ROOT/guest/images
 OSNAME=${OSNAME:?}
 : "${OVMF_FD:?run inside nix develop}"
-MEM=${MEM:-4G}; SMP=${SMP:-2}
+MEM=${MEM:-4G}; SMP=${SMP:-$([ "$OSNAME" = lion ] && echo 1 || echo 2)}  # SL 10.6.3 panics with 4, Lion hung the installer with 2
 DISK=${DISK:-$IMG/$OSNAME.qcow2}
 VARS=$IMG/OVMF_VARS-$OSNAME.fd
 QMP=$IMG/$OSNAME.qmp
@@ -86,6 +87,7 @@ if [ "${R600:-0}" != 0 ]; then
 else
   args+=(-vga none -device VGA,addr=0x1)
 fi
+if [ "${EPHEMERAL:-0}" = 1 ]; then args+=(-snapshot); fi   # discard all disk writes (also lets runs coexist with overlays on the same base)
 if [ "${VNC:-}" ]; then args+=(-vnc "$VNC"); fi
 args+=(-display "${DISPLAY_OPT:-none}")
 [ "${SNAP:-}" ] && args+=(-loadvm "$SNAP")

@@ -13,6 +13,11 @@ MLB = "KS60000000000000A"
 SYS_UUID = "6B1B05CA-1E5C-4B1D-8000-000000000042"
 ROM = bytes.fromhex("112233445566")
 
+# Only look at HFS+/APFS volumes on SATA/ATAPI/USB so the OpenCore ESP (FAT) is not offered as a boot entry
+# ('OPENCORE'): with a fresh NVRAM that entry would otherwise be the default and the picker would not
+# auto-boot macOS.  0x1 FS lock | 0x2 device lock | 0x100 APFS | 0x200 HFS | 0x10000 SATA | 0x100000 ATAPI | 0x200000 USB
+SCAN_POLICY = 0x1 | 0x2 | 0x100 | 0x200 | 0x10000 | 0x100000 | 0x200000
+
 # --- r600 device placement -------------------------------------------------
 # PciRoot path of the emulated r600 on the q35 machine.  The device is put on
 # the root bus (bus 0) at slot 0x04 by run scripts, i.e. PciRoot(0x0)/Pci(0x4,0x0).
@@ -41,6 +46,11 @@ def r600_device_properties(model="RV630", rom_path=None):
             "hda-gfx": b"onboard-1",
         }
     }
+    # Mac EFI injects per-head display names; ATIFramebuffer personalities match IONameMatch "ATY,<codename>"
+    # (desktop RV630 = Hypoprion; verified by the atombios agent: this is what makes ATIFramebuffer attach).
+    for n in (0, 1):
+        props[R600_PCI_PATH]["@%d,name" % n] = b"ATY,Hypoprion\0"
+        props[R600_PCI_PATH]["@%d,device_type" % n] = b"display\0"
     # ATIRadeonX2000 init needs the VBIOS as ATY,bin_image (verified by atombios agent: SL boots to
     # desktop with -device r600 + -vga std only with it).  Build: python3 tools/atombios/mkatom.py -o .build/r600.rom
     if rom_path:
@@ -88,7 +98,7 @@ def build(sample, *, os_name, boot_args, arch64=True, r600=False, rom_path=None,
                                "DisplayLevel": 0x80000042 if debug else 0x80000002,
                                "AppleDebug": debug, "ApplePanic": debug})
     c["Misc"]["Security"].update({"AllowSetDefault": True, "BlacklistAppleUpdate": True,
-                                  "ScanPolicy": 0, "SecureBootModel": "Disabled",
+                                  "ScanPolicy": SCAN_POLICY, "SecureBootModel": "Disabled",
                                   "Vault": "Optional", "DmgLoading": "Any"})
     c["Misc"]["Entries"] = []
     c["Misc"]["Tools"] = []

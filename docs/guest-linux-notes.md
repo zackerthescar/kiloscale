@@ -52,3 +52,20 @@ Output: results/<run>/piglit-summary.txt (counts, then FAIL/CRASH/TIMEOUT/WARN/I
 piglit-results/, piglit-log.txt, piglit-env.txt (renderer). Default list = quick sanity (glsl vs/fs basics, GL 1.50 geometry basics,
 fbo clear/blit/3d, texture rg/swizzle). run.sh now always runs `nix build` (no-op when current); NOBUILD=1 skips it.
 vulkan-cts exists in nixpkgs but GL deqp (glcts) does not; not added.
+
+## 3D triage log (running table)
+Reference = llvmpipe (-vga std), `R600=1` = RV630 emulated through r600vk. Default piglit sanity list (60 tests), 120 s per-test timeout.
+
+| date (build) | llvmpipe | r600 | notes |
+|---|---|---|---|
+| 2026-12-13 HEAD 6b12fb0 | 59 pass / 1 skip | 0 pass / 55 fail / 3 timeout / 2 skip | glxgears renders; piglit FBO readback returns 0 |
+
+| # | symptom | owner | repro / evidence | status |
+|---|---|---|---|---|
+| 1 | RECTLIST (prim 17, 3 verts) covers only half the target (clear leaves lower-right triangle) | vulkan | `PIGLIT_TESTS='shaders/glsl-fs-exp2$'` run, draw #18, ppm dump | mailed 2026-12-13 |
+| 2 | glReadPixels staging blit (render into GART buffer, 1x1 sample of FBO) reads back 0 | vulkan (or device GART write-back) | same run, draw #21 | mailed 2026-12-13 |
+| 3 | kmscube exit with flips pending -> guest kernel NULL deref in rs600_page_flip (radeon_flip_work_func; fb removed before flip work ran) | guest kernel race, exposed by slow flips | tests/tri-kms.sh | open, low |
+
+Harness notes: kmscube needs stdin open (`sleep N | kmscube`), piglit names use `@`, `QEMU_D=unimp,guest_errors`
+-> results/qemu.log, `R600_DUMP=1` -> results/shaders (disassemble with `.build/guest-linux-tests/tests/isa/r600isa-replay -d`),
+`R600VK_TRACE=1 R600VK_DUMP_DIR=dir` -> per-draw ppm dumps + draw trace in qemu.log.

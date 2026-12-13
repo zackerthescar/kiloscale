@@ -267,6 +267,10 @@ int rv_surf_writeback(r600vk *rv, rv_surf *s)
     if (s->gart_addr) {
         uint8_t *gbuf = calloc(1, s->size);
 
+        if (rv->trace) {
+            rv_log(rv, 2, "writeback GART surf %#" PRIx64 " %ux%u mode %u (%" PRIu64 " bytes)", s->gart_addr, k->pitch_px, k->h,
+                   k->array_mode, s->size);
+        }
         if (!gbuf) {
             return -1;
         }

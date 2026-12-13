@@ -395,6 +395,9 @@ r600vk *r600vk_create(const r600vk_host_iface *host, const r600vk_config *cfg)
     rv->trace = getenv("R600VK_TRACE") != NULL;
     rv->dump_dir = getenv("R600VK_DUMP_DIR");
     rv->capture_dir = getenv("R600VK_CAPTURE_DIR");
+    if (getenv("R600VK_CAPTURE_RANGE")) {
+        sscanf(getenv("R600VK_CAPTURE_RANGE"), "%u-%u", &rv->capture_lo, &rv->capture_hi);
+    }
     rv->capture_max = getenv("R600VK_CAPTURE_MAX") ? (uint32_t)atoi(getenv("R600VK_CAPTURE_MAX")) : 6;
     rv->dump_max = getenv("R600VK_DUMP_MAX") ? (uint32_t)atoi(getenv("R600VK_DUMP_MAX")) : 40;
     if (cfg) {

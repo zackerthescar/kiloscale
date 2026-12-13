@@ -158,7 +158,8 @@ struct r600vk {
     bool trace;
     const char *dump_dir;
     const char *capture_dir;
-    uint32_t capture_count, capture_max;
+    uint32_t capture_count, capture_max, capture_lo, capture_hi;
+    uint64_t draw_seq;
     uint32_t dump_max, dump_count;
     /* stats */
     uint64_t n_draws, n_uploads, n_writebacks, n_pipes, n_shaders;

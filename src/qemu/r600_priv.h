@@ -107,6 +107,8 @@ struct R600State {
     FILE *trace_fp;
     QemuMutex trace_lock;
     uint64_t trace_seq;
+    bool trace_rep_valid, trace_rep_write;
+    uint32_t trace_rep_off, trace_rep_val, trace_rep_count;
     uint32_t ddc_mask;      /* which GPIO DDC blocks have the monitor */
     uint32_t hpd_mask;      /* which HPD pins sense a monitor */
     uint32_t heads;

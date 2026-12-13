@@ -130,21 +130,28 @@ bus. Keys: `model`, `device_type=ATY,RV630`, `name=display`, `ATY,DeviceID/Vendo
 * Snapshots (`qemu-img snapshot -l guest/images/sl.qcow2`): `clean-install`, `ssh-ready`; matching
   `OVMF_VARS-sl.clean.fd`, `OVMF_VARS-sl.ssh-ready.fd`.
 
-## Lion status / how it was installed
+## Lion install (working procedure) and gotchas
 
-* Installer boots (BaseSystem + ESD) and `OSInstall.mpkg` can be run from Terminal (see above).
-* The UEFI HFS+ drivers (both) do **not replay the HFS+ journal**: files written in the installer environment are
-  invisible to boot.efi until the volume is cleanly unmounted or journaling is disabled
-  (`diskutil disableJournal`). Also boot.efi needs `/Library/Preferences/SystemConfiguration/com.apple.Boot.plist`
-  with `Kernel Cache` = `\System\Library\Caches\com.apple.kext.caches\Startup\kernelcache` (the installer's
-  26 MB kernelcache from the Recovery HD works; a `kextcache`-built one from the installer environment did not).
-* After those fixes Lion 10.7.5 boots the kernel and launchd from Macintosh HD but hangs at "Waiting for DSMOS":
-  the CLI-installed tree is incomplete (e.g. `Dont Steal Mac OS X.kext/Contents/Info.plist`,
-  `com.apple.kextd.plist` missing although receipts exist). Cause not yet found (suspect small
-  HFS+-compressed files written by the installer environment, or a truncated Essentials payload). Open item.
+* **Boot the "Mac OS X Install ESD" OpenCore entry (not "Mac OS X Base System")** with `INSTALL=1 SMP=1`. That is the
+  real UniBeast-style installer environment: Disk Utility -> partition (GUID, Mac OS Extended Journaled), then
+  "Reinstall Mac OS X" -> Continue -> Agree -> pick Macintosh HD -> Install runs the *local* installer (no Apple
+  eligibility check; booting Base System instead makes "Reinstall" try to download from Apple).
+  Stage 1 copies files and reboots; pick "Macintosh HD" (second stage, ~5 min), then Setup Assistant.
+* `-smp 2` hung stage 1 of the Lion installer (progress frozen, 190% host CPU); `-smp 1` works. run.sh default SMP:
+  lion=1, sl=2.
+* The CLI route (`installer -pkg OSInstall.mpkg` from Terminal) produced an incomplete tree (missing small files such
+  as `Dont Steal Mac OS X.kext/Contents/Info.plist`, `com.apple.kextd.plist`) -> boot hangs at "Waiting for DSMOS". Don't use it.
+  Also learned: the UEFI HFS+ drivers do not replay the journal, so files written in the installer environment are
+  invisible to boot.efi until a clean unmount / `diskutil disableJournal`; boot.efi only uses a prelinked kernel when
+  `/Library/Preferences/SystemConfiguration/com.apple.Boot.plist` has a `Kernel Cache` key or the cache is valid.
+* Result: Lion 10.7.5 (11G63, xnu-1699.32.7) installed in `guest/images/lion.qcow2` (user `kiloscale`/`kiloscale`,
+  Remote Login on, NOPASSWD sudo, hostfwd 2223, snapshot `clean-install`, `OVMF_VARS-lion.clean.fd`).
+  `collect.sh lion 2`: ATISupport, ATI2600Controller, ATIRadeonX2000 (7.3.2) load on our device, system_profiler
+  shows "ATI Radeon HD 2600 XT 256 MB". Lion's own GL/VA driver bundles (ATIRadeonX1000/2000/3000 *GLDriver/VADriver/GA)
+  extracted to `guest/work/kexts/lion-installed/`.
 
 ## Status
 
 * ESP + OpenCore picker: done. SL 10.6.3: installed to `guest/images/sl.qcow2` (user `kiloscale`/`kiloscale`),
   boots to desktop, qcow2 internal snapshot `clean-install` (+ `OVMF_VARS-sl.clean.fd`).
-* Lion: see bottom of this file / mail report for install state.
+* Lion 10.7.5: installed, boots, ssh+collect.sh work (see above).

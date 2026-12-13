@@ -4,6 +4,7 @@
 #
 #   guest/mac/collect.sh [sl|lion] [mode]     mode: 0 (-vga std, default) | 1 (r600 only) | 2 (std + r600)
 #   env: WAIT=300 (s to wait for ssh) SETTLE=20 (s after ssh before collecting) EXTRA_CMDS="cmd;cmd"
+#        EPHEMERAL=0 to persist guest changes (default 1: -snapshot, base images untouched)
 #        QEMU=path (override binary) NOSHUTDOWN=1 (leave VM running)
 # Output: guest/work/mac-results/<ts>-<os>-r600<mode>/ {ioreg.txt kextstat.txt system.log dmesg.txt
 #         ioreg-display.txt sysprof-displays.txt qemu.log screen.png ...}
@@ -24,7 +25,7 @@ SSH=(ssh -i "$ROOT/guest/work/ssh/id_rsa" -p "$PORT" -o StrictHostKeyChecking=no
 g() { "${SSH[@]}" "$@"; }
 
 cd "$ROOT"
-OSNAME=$OSN R600=$MODE bash "$HERE/run.sh" > "$OUT/qemu.log" 2>&1 &
+OSNAME=$OSN R600=$MODE EPHEMERAL=${EPHEMERAL:-1} bash "$HERE/run.sh" > "$OUT/qemu.log" 2>&1 &
 QPID=$!
 trap 'kill $QPID 2>/dev/null' EXIT
 QMP=$ROOT/guest/images/$OSN.qmp
