@@ -61,21 +61,19 @@ VB, FENCE = 0x210000, 0x310000
 def bit(v, n): return (v >> n) & 1
 def pixel_in_micro_32(x, y):
     return bit(x,0) | bit(x,1) << 1 | bit(y,0) << 2 | bit(x,2) << 3 | bit(y,1) << 4 | bit(y,2) << 5
-def pipe4(x, y):
-    tx, ty = x // 8, y // 8
-    return (bit(tx,0) ^ bit(ty,0)) | (bit(tx,1) ^ bit(ty,1)) << 1
-def bank4(x, y, npipes):
-    tx, ty = x // 8 // npipes, y // 8
-    return (bit(tx,0) ^ bit(ty,1)) | (bit(tx,1) ^ bit(ty,0)) << 1
 def log2(v): return v.bit_length() - 1
 def tiled_off_2d(x, y, pitch_px, bpp=4, np_=4, nb=4, gs=256):
+    """Port of offset_in_slice() (2D_TILED_THIN1, slice 0) in src/vk/r600_tiling.c:
+    macro tile = 8*nb wide x 8*np tall; pipe = (ty ^ tx) & (np-1); bank = (tx ^ (ty / np)) & (nb-1)."""
     tile_bytes = 64 * bpp
-    mt_pitch, mt_height = 8 * np_, 8 * nb
+    mt_pitch, mt_height = 8 * nb, 8 * np_
     mt_bytes = tile_bytes * (mt_pitch // 8) * (mt_height // 8) // (np_ * nb)
     per_row = pitch_px // mt_pitch
     mt_off = ((y // mt_height) * per_row + x // mt_pitch) * mt_bytes
     total = mt_off + pixel_in_micro_32(x, y) * bpp
-    pipe, bank = pipe4(x, y), bank4(x, y, np_)
+    tx, ty = x // 8, y // 8
+    pipe = ((ty ^ tx) & (np_ - 1)) if np_ > 1 else 0
+    bank = ((tx ^ (ty // np_)) & (nb - 1)) if nb > 1 else 0
     pib, npb = log2(gs), log2(np_)
     pi_off = total & ((1 << pib) - 1)
     rest = total >> pib

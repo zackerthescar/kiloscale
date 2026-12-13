@@ -39,6 +39,25 @@ static int check(const r600vk_config *cfg, uint32_t mode, uint32_t bpp, uint32_t
     if (memcmp(lin, back, (uint64_t)w * h * bpp)) {
         bad++;
     }
+    if (mode != R600_ARRAY_LINEAR_ALIGNED) {
+        uint8_t *big = malloc(size * 4), *out = malloc((uint64_t)w * h * bpp);
+
+        for (uint64_t i = 0; i < size * 4; i++) {
+            big[i] = rand();
+        }
+        for (uint32_t sl = 0; sl < 4; sl += 3) {
+            r600_surface_untile_slice(cfg, &s, big, out, w * bpp, sl);
+            for (uint32_t y = 0; y < h; y++) {
+                for (uint32_t x = 0; x < w; x++) {
+                    if (memcmp(big + r600_surface_offset_slice(cfg, &s, x, y, sl), out + ((uint64_t)y * w + x) * bpp, bpp)) {
+                        bad++;
+                    }
+                }
+            }
+        }
+        free(big);
+        free(out);
+    }
     printf("mode=%u bpp=%u %ux%u pitch=%u pipes=%u banks=%u: %s\n", mode, bpp, w, h, pitch,
            cfg->tiling_npipes, cfg->tiling_nbanks, bad ? "FAIL" : "ok");
     free(surf); free(lin); free(back); free(seen);
@@ -56,7 +75,7 @@ int main(void)
             r600vk_config cfg = { .tiling_npipes = pipes[pi], .tiling_nbanks = banks[bi],
                                   .tiling_group_size = 256 };
             for (int k = 0; k < 5; k++) {
-                uint32_t mtp = 8 * pipes[pi] * (256 / (64 * bpps[k]) ? 256 / (64 * bpps[k]) : 1);
+                uint32_t mtp = 8 * banks[bi] * (256 / (64 * bpps[k]) ? 256 / (64 * bpps[k]) : 1);
                 uint32_t pitch = (200 + mtp - 1) / mtp * mtp;
                 fail |= check(&cfg, R600_ARRAY_2D_TILED_THIN1, bpps[k], 200, 77, pitch, 0);
                 fail |= check(&cfg, R600_ARRAY_2D_TILED_THIN1, bpps[k], 200, 77, pitch, R600VK_SURF_DEPTH);

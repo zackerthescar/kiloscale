@@ -141,6 +141,12 @@ typedef struct tctx {
         struct { uint8_t kind, slot, comp; } comp[4];     /* kind: 0 masked, 1 ring slot/comp, 2 const 0, 3 const 1 */
     } gexp[64];
     unsigned ngexp;
+    struct gs_so {                  /* copy-shader MEM_STREAMn entries (GS transform feedback) */
+        uint8_t buf, comp_mask, burst;
+        uint16_t array_base, elem_size;
+        struct { uint8_t kind, slot, comp; } comp[4][4];   /* [burst][component] */
+    } gso[8];
+    unsigned ngso;
     /* clip-space z conversion */
     bool gl_clip;
 } tctx;
@@ -2191,7 +2197,27 @@ static void scan_copy_shader(tctx *c)
                 }
             }
         } else if (cf.cls == R600ISA_CFC_MEM) {
-            warn(c, "GS copy shader stream-out (%s) ignored", r600isa_cf_op_name(cf.op));
+#if R600_DRAWINFO_VERSION >= 6
+            if (cf.op >= R600ISA_CF_MEM_STREAM0 && cf.op <= R600ISA_CF_MEM_STREAM3 && c->ngso < 8) {
+                struct gs_so *so = &c->gso[c->ngso++];
+                unsigned bi;
+                so->buf = cf.op - R600ISA_CF_MEM_STREAM0;
+                so->comp_mask = cf.comp_mask;
+                so->burst = cf.burst_count > 4 ? 4 : cf.burst_count;
+                so->array_base = cf.array_base;
+                so->elem_size = cf.elem_size;
+                for (bi = 0; bi < so->burst; bi++) {
+                    for (k = 0; k < 4; k++) {
+                        unsigned g = cf.rw_gpr + bi;
+                        so->comp[bi][k].kind = g < 128 ? m[g][k].kind : 0;
+                        so->comp[bi][k].slot = g < 128 ? m[g][k].slot : 0;
+                        so->comp[bi][k].comp = g < 128 ? m[g][k].comp : 0;
+                    }
+                }
+                c->out->uses_stream_out = true;
+            } else
+#endif
+            warn(c, "GS copy shader memory op (%s) ignored", r600isa_cf_op_name(cf.op));
         }
         if (cf.eop && cf.cls != R600ISA_CFC_LOOP) {
             break;
@@ -2213,8 +2239,8 @@ static void gs_ring_fetch(tctx *c, const r600isa_vtx *v, uint32_t cond)
     }
     vidx = read_gpr(c, v->src_gpr, v->src_sel_x & 3, v->src_rel, 0);
     vidx = glsl2(c, c->t_u32, GLSL_UMin, vidx, const_u32(c, c->gs_nverts - 1));
-    p = R_(c, SPV_OP_AccessChain, ty_ptr(c, SPV_SC_Input, c->t_v4f), c->v_gs_in[slot], vidx);
-    val4 = load(c, c->t_v4f, p);
+    p = R_(c, SPV_OP_AccessChain, ty_ptr(c, SPV_SC_Input, c->t_v4u), c->v_gs_in[slot], vidx);
+    val4 = load(c, c->t_v4u, p);
     for (k = 0; k < 4; k++) {
         unsigned sel = v->dst_sel[k];
         uint32_t val;
@@ -2222,7 +2248,7 @@ static void gs_ring_fetch(tctx *c, const r600isa_vtx *v, uint32_t cond)
         if (sel == 7) {
             continue;
         }
-        val = sel < 4 ? u_of(c, R_(c, SPV_OP_CompositeExtract, c->t_f32, val4, sel)) :
+        val = sel < 4 ? R_(c, SPV_OP_CompositeExtract, c->t_u32, val4, sel) :
               sel == 4 ? c->c_u32_0 : const_u32(c, 0x3f800000);
         write_gpr_cond(c, v->dst_gpr, k, v->dst_rel, 0, val, cond);
     }
@@ -2245,9 +2271,10 @@ static void emit_mem_ring(tctx *c, const r600isa_cf *cf)
             }
             for (k = 0; k < 4; k++) {
                 wr[k] = (cf->comp_mask >> k) & 1;
-                vals[k] = wr[k] ? f_of(c, read_gpr(c, cf->rw_gpr + b, k, false, 0)) : c->c_f32_0;
+                vals[k] = wr[k] ? read_gpr(c, cf->rw_gpr + b, k, false, 0) : c->c_u32_0;
             }
-            store_vec4_masked(c, c->v_param[slot], c->t_v4f, c->t_f32, vals, wr, cond, false);
+            /* ring data is transported as raw bits (uvec4) so integers survive denormal flushing */
+            store_vec4_masked(c, c->v_param[slot], c->t_v4u, c->t_u32, vals, wr, cond, true);
         } else if (c->is_gs) {
             if (c->ring_nslots) {
                 slot %= c->ring_nslots;
@@ -2267,6 +2294,58 @@ static void emit_mem_ring(tctx *c, const r600isa_cf *cf)
         }
     }
 }
+
+
+#if R600_DRAWINFO_VERSION >= 6
+/* GS transform feedback: each EmitVertex appends one vertex to every enabled buffer; the slot is taken with an atomic
+ * increment of DrawInfo.so_count[buf] (initialised by the renderer to the buffer's current fill, in vertices). */
+static void gs_stream_out(tctx *c)
+{
+    unsigned i, bi, k;
+    uint32_t idx[4] = { 0, 0, 0, 0 };
+    bool have[4] = { false, false, false, false };
+
+    for (i = 0; i < c->ngso; i++) {
+        const struct gs_so *so = &c->gso[i];
+        bufdesc d;
+        uint32_t boff;
+
+        if (!have[so->buf]) {
+            uint32_t a = c_u64_add_off(c, c->di_base, offsetof(r600_drawinfo, so_count) + so->buf * 4);
+            uint32_t p = R_(c, SPV_OP_ConvertUToPtr, c->t_psb_u32, a);
+            ensure_open(c);
+            idx[so->buf] = R_(c, SPV_OP_AtomicIAdd, c->t_u32, p, const_u32(c, 1), c->c_u32_0, const_u32(c, 1));
+            have[so->buf] = true;
+        }
+        d = load_bufdesc(c, offsetof(r600_drawinfo, so_buf) + so->buf * sizeof(r600_drawinfo_buffer));
+        boff = uop2(c, SPV_OP_IMul, idx[so->buf], d.stride);
+        for (bi = 0; bi < so->burst; bi++) {
+            for (k = 0; k < 4; k++) {
+                uint32_t off, end, ok, val;
+
+                if (!(so->comp_mask & (1u << k))) {
+                    continue;
+                }
+                switch (so->comp[bi][k].kind) {
+                case 1: {
+                    uint32_t p = R_(c, SPV_OP_AccessChain, c->t_ptr_fn_u32, c->v_ring,
+                                    const_u32(c, so->comp[bi][k].slot * 4 + so->comp[bi][k].comp));
+                    val = load(c, c->t_u32, p);
+                    break;
+                }
+                case 3: val = const_u32(c, 0x3f800000); break;
+                default: val = c->c_u32_0; break;
+                }
+                off = uop2(c, SPV_OP_IAdd, boff, const_u32(c, (so->array_base + bi * (so->elem_size + 1) + k) * 4));
+                end = uop2(c, SPV_OP_IAdd, off, const_u32(c, 4));
+                ok = land(c, cmp(c, SPV_OP_INotEqual, d.base64, const_u64(c, 0)),
+                          land(c, cmp(c, SPV_OP_ULessThanEqual, end, d.size), cmp(c, SPV_OP_UGreaterThanEqual, end, off)));
+                psb_store32(c, R_(c, SPV_OP_IAdd, c->t_u64, d.base64, u32_to_u64(c, off)), val, ok);
+            }
+        }
+    }
+}
+#endif
 
 static void emit_gs_vertex(tctx *c, bool emit, bool cut)
 {
@@ -2297,6 +2376,9 @@ static void emit_gs_vertex(tctx *c, bool emit, bool cut)
             }
             export_values(c, e->type, e->base, vals, wr, c->c_true);
         }
+#if R600_DRAWINFO_VERSION >= 6
+        gs_stream_out(c);
+#endif
         ensure_open(c);
         SPVB_EMIT(&c->b, SPVB_SEC_BODY, SPV_OP_EmitVertex);
     }
@@ -3060,11 +3142,11 @@ static void setup_stage_io(tctx *c)
         c->v_out_pos = new_global_var(c, st, SPV_SC_Output, true);
         for (i = 0; i < R600ISA_MAX_VS_OUT; i++) {
             if (o->vs_param_mask & (1u << i)) {
-                c->v_param[i] = out_var_vec4(c, c->t_v4f, i);
+                c->v_param[i] = out_var_vec4(c, c->is_es ? c->t_v4u : c->t_v4f, i);
             }
         }
         if (c->is_gs) {
-            uint32_t arr = new_array_type(c, c->t_v4f, c->gs_nverts);
+            uint32_t arr = new_array_type(c, c->t_v4u, c->gs_nverts);
             for (i = 0; i < 32; i++) {
                 if (o->gs_input_slots & (1u << i)) {
                     c->v_gs_in[i] = in_var(c, arr, i);
@@ -3173,7 +3255,7 @@ static void preamble_init(tctx *c)
             }
         }
         for (i = 0; i < R600ISA_MAX_VS_OUT; i++) {
-            if (c->v_param[i]) store(c, c->v_param[i], zero4);
+            if (c->v_param[i]) store(c, c->v_param[i], c->is_es ? const_null(c, c->t_v4u) : zero4);
         }
         if (c->is_gs) {
             /* ESGS ring offsets in R0.x, R0.y, R0.w, R1.x, R1.y, R1.z are replaced by input-vertex indices 0..5;

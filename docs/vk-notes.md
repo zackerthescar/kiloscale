@@ -25,3 +25,19 @@
 - Not yet: mipmaps, cube/3D/array textures, MSAA, DB clears (DB_RENDER_CONTROL), stream-out, GS, tiling 4/8-pipe verification,
   GPU-side (compute) tiling (currently CPU), batching (one submit per draw), endian swaps, REV color swaps.
 - tests/vk/test_draw.c: xf86 EXA solid fill + copy (RECTLIST, window coords, texture sampling) into linear and 2D-tiled surfaces: pass.
+
+## Status (2026-12-13)
+- Mesa r600 (radeon KMS guest) glxgears under cage renders correctly through r600vk; ~580 FPS in the guest after batching.
+- Debug env: R600VK_TRACE=1 (per-draw log + shader disassembly), R600VK_VALIDATION=1, R600VK_DUMP_DIR/_MAX (PPM of CB0 after each draw),
+  R600VK_CAPTURE_DIR/_MAX/_RANGE=a-b (draw + referenced memory) replayed by `tests/vk/r600vk-replay cap.r6cap [out.ppm] [-nocull -nodepth -n100 -sync]`.
+- Hardware facts learned: SET_RESOURCE stride 0x1c; Mesa vertex buffers are FS resources 320+n (VS 160+n are CB views); kcache size regs are
+  in 256-byte units; PA_CL_VTE_CNTL.W0_FMT=1 means a normal w; Mesa's rect clears use an identity viewport with window-pixel
+  coordinates (needs the guard band: DrawInfo.clip_inv / key.guard_band, viewport scaled by K); RECTLIST fourth vertex = a + b - pivot with
+  the pivot opposite the longest side (EXA and Mesa use different vertex orders); R6xx has no VGT_GS_MAX_VERT_OUT; read-back staging
+  must be CACHED host memory (write-combined memory made CPU read-back 100x slower).
+- Batching: draws are recorded into one open command buffer; submitted at sync/flush/wait_idle/copy/fill/blit/scanout/write-back, when
+  the upload arena is half full, or after 1500 draws. Small (<=16 KiB) constant/vertex buffers are snapshotted at draw time; larger VRAM
+  buffers are read in place at execution time.
+- 2D tiling geometry follows the kernel's R6xx alignment (pitch 8*nbanks, height 8*npipes); the XOR swizzle itself is a guess.
+- Textures: 1D/2D/3D/cube/array, mip chains (libdrm layout), 8888 swap variants via byte permutation. Not yet: depth/stencil textures,
+  MSAA, rendering into 3D slices / array layers (CB_COLOR_VIEW), compute-based tiling.

@@ -58,12 +58,16 @@ Reference = llvmpipe (-vga std), `R600=1` = RV630 emulated through r600vk. Defau
 
 | date (build) | llvmpipe | r600 | notes |
 |---|---|---|---|
+| 2026-12-13 after RECTLIST fix (vulkan) | 59 pass / 1 skip | 10 pass / 43 fail / 5 timeout / 2 skip | GS (41 tests: stream-out ignored), RGB565, depth/stencil, 3D/mipmap |
 | 2026-12-13 HEAD 6b12fb0 | 59 pass / 1 skip | 0 pass / 55 fail / 3 timeout / 2 skip | glxgears renders; piglit FBO readback returns 0 |
 
 | # | symptom | owner | repro / evidence | status |
 |---|---|---|---|---|
 | 1 | RECTLIST (prim 17, 3 verts) covers only half the target (clear leaves lower-right triangle) | vulkan | `PIGLIT_TESTS='shaders/glsl-fs-exp2$'` run, draw #18, ppm dump | mailed 2026-12-13 |
 | 2 | glReadPixels staging blit (render into GART buffer, 1x1 sample of FBO) reads back 0 | vulkan (or device GART write-back) | same run, draw #21 | mailed 2026-12-13 |
+| 1b | RECTLIST + readback | vulkan | -- | FIXED (same bug), verified: glsl-fs-exp2 passes |
+| 4 | GS stream-out ('MEM_STREAM0 ignored'), GS draws not visible: 41 piglit geometry tests | shader/vulkan | results/20261213-113348-1367648 | mailed |
+| 5 | RGB565 clear wrong channels; depth/stencil blit; fbo-3d; mipmaps; format timeouts | vulkan | results/20261213-071853-1362306 | mailed |
 | 3 | kmscube exit with flips pending -> guest kernel NULL deref in rs600_page_flip (radeon_flip_work_func; fb removed before flip work ran) | guest kernel race, exposed by slow flips | tests/tri-kms.sh | open, low |
 
 Harness notes: kmscube needs stdin open (`sleep N | kmscube`), piglit names use `@`, `QEMU_D=unimp,guest_errors`

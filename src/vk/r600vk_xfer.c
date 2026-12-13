@@ -51,6 +51,7 @@ int r600vk_wait_idle(r600vk *rv)
 
 int r600vk_copy(r600vk *rv, uint64_t dst, uint64_t src, uint64_t len)
 {
+    rv_cmd_submit(rv);      /* pending draws may still read the bytes we are about to change */
     uint8_t *tmp;
     uint64_t soff, doff, sc, dc;
     bool sv = rv_vram_off(rv, src, &soff, &sc), dv = rv_vram_off(rv, dst, &doff, &dc);
@@ -87,6 +88,7 @@ int r600vk_copy(r600vk *rv, uint64_t dst, uint64_t src, uint64_t len)
 
 int r600vk_fill(r600vk *rv, uint64_t dst, uint32_t value, uint64_t len)
 {
+    rv_cmd_submit(rv);
     uint64_t doff, dc;
 
     if (rv_vram_off(rv, dst, &doff, &dc) && dc >= len) {
@@ -122,6 +124,8 @@ int r600vk_blit(r600vk *rv, const r600vk_surface *dst, int32_t dx, int32_t dy,
     uint64_t soff, doff;
     uint8_t *sp, *dp;
     uint32_t bpp = src->bpp;
+
+    rv_cmd_submit(rv);
 
     if (src->bpp != dst->bpp || !rv_vram_off(rv, src->gpu_addr, &soff, NULL) ||
         !rv_vram_off(rv, dst->gpu_addr, &doff, NULL)) {
@@ -258,4 +262,9 @@ int r600vk_sync_gart_upto(r600vk *rv, uint64_t p)
 {
     (void)p;
     return r600vk_sync_gart(rv);
+}
+
+void r600vk_get_streamout_counts(const r600vk *rv, uint32_t counts[4])
+{
+    memcpy(counts, rv->last_so_count, sizeof(rv->last_so_count));
 }

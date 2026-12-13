@@ -1634,6 +1634,8 @@ static void test_geometry_shader(void)
     float p0[4] = { 1, 2, 3, 4 }, p1[4] = { 5, 6, 7, 8 }, p2[4] = { 9, 10, 11, 12 };
     float expect[4];
     bool ok = true;
+    float *sob = NULL;
+    uint64_t sob_addr = 0;
 
     memset(&es, 0, sizeof(es)); memset(&gs, 0, sizeof(gs)); memset(&copy, 0, sizeof(copy));
     memset(&eo, 0, sizeof(eo)); memset(&go, 0, sizeof(go)); memset(&po, 0, sizeof(po));
@@ -1691,15 +1693,18 @@ static void test_geometry_shader(void)
     }
     (void)s;
 
-    /* copy shader: fetch slot0 -> R1, slot1 -> R2 (vertex id in R0.x), export POS R1, PARAM0 R2 */
+    /* copy shader: fetch slot0 -> R1, slot1 -> R2 (vertex id in R0.x), [MEM_STREAM0 R2 -> so_buf[0]], export POS R1, PARAM0 R2 */
     memset(cop, 0, sizeof(cop));
     cop[0] = 4; cop[1] = (0x02u << 23) | (1u << 10) | (1u << 31);                 /* VTX clause at dword 8, 2 fetches */
-    cop[2] = 0 | (EXP_POS << 13) | (1u << 15) | 60;       /* POS 60 <- R1 */
-    cop[2] = 60 | (EXP_POS << 13) | (1u << 15);
-    cop[3] = 0 | (1 << 3) | (2 << 6) | (3 << 9) | (0u << 17) | (CFI_EXPORT << 23) | (1u << 31);
-    cop[4] = 0 | (EXP_PARAM << 13) | (2u << 15);
-    cop[5] = 0 | (1 << 3) | (2 << 6) | (3 << 9) | (CFI_EXPORT_DONE << 23) | (1u << 21) | (1u << 31);
-    /* fetches must come after the 3 CFs (dword 6): put them at dword 8 */
+#if R600_DRAWINFO_VERSION >= 6
+    cop[2] = 0 | (2u << 15); cop[3] = (0xFu << 12) | (0x20u << 23) | (1u << 31);   /* MEM_STREAM0 R2.xyzw base 0 */
+#else
+    cop[2] = 0; cop[3] = (0x00u << 23) | (1u << 31);                              /* NOP */
+#endif
+    cop[4] = 60 | (EXP_POS << 13) | (1u << 15);
+    cop[5] = 0 | (1 << 3) | (2 << 6) | (3 << 9) | (CFI_EXPORT << 23) | (1u << 31);
+    cop[6] = 0 | (EXP_PARAM << 13) | (2u << 15);
+    cop[7] = 0 | (1 << 3) | (2 << 6) | (3 << 9) | (CFI_EXPORT_DONE << 23) | (1u << 21) | (1u << 31);
     cop[8] = (17u << 8) | (15u << 26) | (2u << 5);
     cop[9] = vtx_w1(1, d4, 35, 2, 1); cop[10] = 0 | (1 << 19);
     cop[12] = cop[8]; cop[13] = vtx_w1(2, d4, 35, 2, 1); cop[14] = 16 | (1 << 19);
@@ -1726,6 +1731,12 @@ static void test_geometry_shader(void)
     memcpy(di->stage[R600_STAGE_VS].cfile[17], p1, 16);
     memcpy(di->stage[R600_STAGE_VS].cfile[18], p2, 16);
     { float add[4] = { 100, 200, 300, 400 }; memcpy(di->stage[R600_STAGE_GS].cfile[0], add, 16); }
+#if R600_DRAWINFO_VERSION >= 6
+    sob = NULL;
+    sob_addr = vkrun_alloc(g_vk, 4096, (void **)&sob);
+    memset(sob, 0, 256);
+    di->so_buf[0].addr = sob_addr; di->so_buf[0].size = 256; di->so_buf[0].stride = 16;
+#endif
     memset(&job, 0, sizeof(job));
     job.vs = eo.words; job.nvs = eo.nwords; job.gs = go.words; job.ngs = go.nwords;
     job.ps = po.words; job.nps = po.nwords;
@@ -1735,7 +1746,13 @@ static void test_geometry_shader(void)
         expect[k] = p0[k] + (k + 1) * 100.0f;
         if (!(fabsf(expect[k] - out[k]) <= 1e-5f)) ok = false;
     }
-    if (ok) { printf("ok   geometry shader: ES ring writes, GS ring fetch/emit, copy shader exports\n"); g_pass++; }
+#if R600_DRAWINFO_VERSION >= 6
+    {
+        static const float so_exp[12] = { 101, 202, 303, 404, 5, 6, 7, 8, 9, 10, 11, 12 };   /* GS adds C0 to vertex 0 only */
+        for (k = 0; k < 12; k++) if (sob[k] != so_exp[k]) ok = false;
+    }
+#endif
+    if (ok) { printf("ok   geometry shader: ES ring writes, GS ring fetch/emit, copy shader exports + GS stream-out\n"); g_pass++; }
     else {
         printf("FAIL geometry shader: expected %g %g %g %g got %g %g %g %g\n", expect[0], expect[1], expect[2], expect[3],
                out[0], out[1], out[2], out[3]);

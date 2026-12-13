@@ -162,7 +162,7 @@ static void test_solid(r600vk *rv, int mode, bool gart)
 }
 
 
-static void test_copy(r600vk *rv, int mode, bool normalized)
+static void test_copy(r600vk *rv, int mode, bool normalized, int tpitch)
 {
     const int W = 64, H = 64, S = 16;
     uint64_t rt = GPU_BASE + 0x100000, tex = GPU_BASE + 0x20000;
@@ -184,15 +184,17 @@ static void test_copy(r600vk *rv, int mode, bool normalized)
 
         memcpy(vb, verts, sizeof(verts));
     }
+    uint32_t ref[16 * 16];
     for (int y = 0; y < S; y++) {
         for (int x = 0; x < S; x++) {
-            tp[y * S + x] = 0xff000000u | (y * 16) << 8 | (x * 16);
+            tp[y * tpitch + x] = 0xff000000u | (y * 16) << 8 | (x * 16);
+            ref[y * S + x] = tp[y * tpitch + x];
         }
     }
-    printf("copy blit, array_mode %d, %s coords\n", mode, normalized ? "normalized" : "pixel");
+    printf("copy blit, array_mode %d, %s coords, texture pitch %d\n", mode, normalized ? "normalized" : "pixel", tpitch);
     memset(vram + 0x100000, 0x11, W * H * 4);
     r600vk_dirty(rv, rt, W * H * 4);
-    r600vk_dirty(rv, tex, S * S * 4);
+    r600vk_dirty(rv, tex, S * tpitch * 4);
     d = base_draw(rt, W, 64, H, mode, 0);
     put_prog(d, GPU_BASE + 0x0000, 0x28858, xf_copy_vs_r6, sizeof(xf_copy_vs_r6) / 4);
     put_prog(d, GPU_BASE + 0x0100, 0x28840, xf_copy_ps_r6, sizeof(xf_copy_ps_r6) / 4);
@@ -203,7 +205,7 @@ static void test_copy(r600vk *rv, int mode, bool normalized)
     {
         uint32_t *res = r600_res(d, R600_RES_PS_FIRST);
 
-        res[0] = 1 | 1 << 3 | (S / 8 - 1) << 8 | (S - 1) << 19;
+        res[0] = 1 | 1 << 3 | (tpitch / 8 - 1) << 8 | (S - 1) << 19;
         res[1] = (S - 1) | 26u << 26;
         res[2] = tex >> 8;
         res[4] = 0 << 16 | 1 << 19 | 2 << 22 | 3 << 25;
@@ -216,7 +218,7 @@ static void test_copy(r600vk *rv, int mode, bool normalized)
     if (!rc) {
         for (int y = 0; y < S; y += 5) {
             for (int x = 0; x < S; x += 5) {
-                bad += check_px(rv, &s, 10 + x, 5 + y, tp[y * S + x], "copied texel");
+                bad += check_px(rv, &s, 10 + x, 5 + y, ref[y * S + x], "copied texel");
             }
         }
         bad += check_px(rv, &s, 9, 10, 0x11111111u, "outside left");
@@ -300,8 +302,9 @@ int main(void)
     test_solid(rv, R600_ARRAY_2D_TILED_THIN1, false);
     test_solid(rv, R600_ARRAY_LINEAR_ALIGNED, true);
     test_solid(rv, R600_ARRAY_2D_TILED_THIN1, true);
-    test_copy(rv, R600_ARRAY_LINEAR_ALIGNED, false);
-    test_copy(rv, R600_ARRAY_2D_TILED_THIN1, false);
+    test_copy(rv, R600_ARRAY_LINEAR_ALIGNED, false, 16);
+    test_copy(rv, R600_ARRAY_2D_TILED_THIN1, false, 16);
+    test_copy(rv, R600_ARRAY_LINEAR_ALIGNED, false, 32);
     test_depth(rv, R600_ARRAY_LINEAR_ALIGNED);
     test_depth(rv, R600_ARRAY_2D_TILED_THIN1);
     r600vk_destroy(rv);

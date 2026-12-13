@@ -35,10 +35,17 @@ typedef enum rv_pack {
     RV_PACK_D24S8,          /* hw 8_24 (S in top byte) <-> VK_FORMAT_D24_UNORM_S8_UINT, 2 planes */
 } rv_pack;
 
+enum { RV_PERM_NONE = 0, RV_PERM_ABGR, RV_PERM_ARGB };   /* 8888 memory byte order variants (CB comp swap) */
+
 typedef struct rv_surf_key {
     uint64_t off;           /* byte offset in VRAM */
     uint32_t w, h, pitch_px, bpp, array_mode, flags;
     uint32_t vkfmt, pack;
+    uint32_t levels;        /* mip levels (0/1 = base only) */
+    uint32_t mip_delta;     /* byte offset of level 1 relative to the base (SQ_TEX_RESOURCE MIP_ADDRESS - BASE_ADDRESS) */
+    uint32_t perm;          /* RV_PERM_*: byte permutation between memory and the canonical Vulkan layout */
+    uint32_t layers;        /* 0/1 = single; arrays, cube (6) and 3D (depth) */
+    uint32_t vtype;         /* 0 = 2D, else hardware SQ_TEX_DIM + 1 (1D=1, 3D=3, cube=4, 1D_ARRAY=5, 2D_ARRAY=6) */
     uint32_t swz[4];        /* VkComponentSwizzle for the image view */
 } rv_surf_key;
 
@@ -142,8 +149,15 @@ struct r600vk {
     VkBuffer st_buf;
     VkDeviceMemory st_mem;
     uint8_t *st_ptr;
-    uint64_t st_size;
+    uint64_t st_size, st_off;        /* upload staging: bump allocator, reset when the batch is submitted */
     bool st_coherent;
+    VkBuffer rb_buf;                 /* read-back (GPU -> CPU) staging, cached memory */
+    VkDeviceMemory rb_mem;
+    uint8_t *rb_ptr;
+    uint64_t rb_size;
+    bool rb_coherent;
+    bool in_draw;                    /* inside draw_impl: the upload arena must not be recycled */
+    uint32_t batch_draws;            /* draws recorded in the open command buffer */
     /* descriptors */
     VkDescriptorPool dpool;
     /* caches */
@@ -160,6 +174,7 @@ struct r600vk {
     const char *capture_dir;
     uint32_t capture_count, capture_max, capture_lo, capture_hi;
     uint64_t draw_seq;
+    uint32_t last_so_count[4];
     uint32_t dump_max, dump_count;
     /* stats */
     uint64_t n_draws, n_uploads, n_writebacks, n_pipes, n_shaders;
@@ -170,11 +185,20 @@ int rv_find_memtype(r600vk *rv, uint32_t bits, VkMemoryPropertyFlags want);
 int rv_make_host_buffer(r600vk *rv, uint64_t size, VkBufferUsageFlags usage, VkBuffer *b,
                         VkDeviceMemory *m, void **ptr, bool cached, bool *coherent);
 void rv_staging_flush(r600vk *rv);       /* make CPU writes to staging visible to the GPU (non-coherent types) */
-void rv_staging_invalidate(r600vk *rv);  /* make GPU writes visible to CPU reads */
 int rv_cmd_begin(r600vk *rv);
 int rv_cmd_submit(r600vk *rv);
 bool rv_vram_off(r600vk *rv, uint64_t gpu_addr, uint64_t *off, uint64_t *contig);
 void rv_barrier_all(r600vk *rv);
+
+/* mip chain layout (libdrm radeon_surface.c r6_surface_init_*) */
+#define RV_MAX_LEVELS 15
+typedef struct rv_level {
+    uint32_t w, h, d;           /* real dimensions of the level (image) */
+    uint32_t pitch_px, nblk_y;  /* allocated (aligned) pitch/height */
+    uint32_t mode;              /* array mode of this level */
+    uint64_t off, slice_size, size;
+} rv_level;
+int rv_mip_layout(const r600vk *rv, const rv_surf_key *k, rv_level *lv);
 
 /* surfaces (r600vk_surf.c) */
 typedef struct rv_surf_req {
@@ -191,10 +215,13 @@ void rv_invalidate_range(r600vk *rv, uint64_t off, uint64_t len);
 void rv_surf_free(r600vk *rv, rv_surf *s);
 void rv_surfs_destroy(r600vk *rv);
 uint64_t rv_surf_bytes(const r600vk *rv, const rv_surf_key *k);
-int rv_staging_reserve(r600vk *rv, uint64_t size);
+uint64_t rv_staging_alloc(r600vk *rv, uint64_t size);   /* offset into st_ptr, UINT64_MAX on failure */
+int rv_rb_reserve(r600vk *rv, uint64_t size);
+void rv_rb_invalidate(r600vk *rv);
+int rv_cmd_submit_keep(r600vk *rv);       /* submit + wait without recycling the per-draw arena */
 
 /* formats (r600vk_fmt.c) */
-typedef struct rv_fmt { VkFormat vk; uint32_t bpp; uint32_t pack; } rv_fmt;
+typedef struct rv_fmt { VkFormat vk; uint32_t bpp; uint32_t pack; uint32_t perm; } rv_fmt;
 bool rv_color_format(uint32_t hw_fmt, uint32_t number_type, uint32_t comp_swap, rv_fmt *out);
 bool rv_tex_format(uint32_t hw_fmt, uint32_t num_format, uint32_t comp_signed, bool srgb, rv_fmt *out);
 bool rv_depth_format(r600vk *rv, uint32_t hw_fmt, rv_fmt *out);

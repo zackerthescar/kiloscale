@@ -11,7 +11,7 @@
 #define R600_DRAWINFO_H
 #include <stdint.h>
 
-#define R600_DRAWINFO_VERSION 5
+#define R600_DRAWINFO_VERSION 6
 
 #define R600_NUM_KCACHE_BUFS   16   /* SQ_ALU_CONST_BUFFER 0..15 per stage */
 #define R600_NUM_CFILE_CONSTS 256   /* SQ_ALU_CONSTANT*_ registers per stage (vec4) */
@@ -55,6 +55,9 @@ typedef struct r600_drawinfo {
      * when key.guard_band is set; the renderer scales the Vulkan viewport by K so window coords are unchanged. */
     float clip_inv[2];
     uint32_t pad2[2];
+    /* v6: stream-out fill (vertices already stored) per buffer; the GS atomically increments it per emitted
+     * vertex.  Initialised by the renderer before the draw, read back after it. */
+    uint32_t so_count[4];
 } r600_drawinfo;
 
 #endif

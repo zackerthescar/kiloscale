@@ -154,6 +154,9 @@ void r600vk_destroy(r600vk *rv);
 void r600vk_get_info(const r600vk *rv, r600vk_info *out);
 
 /* ---- rendering ---- */
+/* Stream-out: vertices written to each of the 4 buffers by the most recent r600vk_draw (GS stream-out counts
+ * every emitted vertex; VS stream-out counts the drawn vertices). */
+void r600vk_get_streamout_counts(const r600vk *rv, uint32_t counts[4]);
 /* Returns 0 on success; negative: unsupported state (logged), the draw is skipped. */
 int r600vk_draw(r600vk *rv, const r600_draw *d);
 
@@ -221,6 +224,11 @@ int r600vk_dump_ppm(r600vk *rv, const char *path, const r600vk_surface *s, uint3
 
 /* Pure software helpers (also used by tests): address of pixel (x,y) in a tiled/linear surface. */
 uint64_t r600_surface_offset(const r600vk_config *cfg, const r600vk_surface *s, uint32_t x, uint32_t y);
+uint64_t r600_surface_offset_slice(const r600vk_config *cfg, const r600vk_surface *s, uint32_t x, uint32_t y,
+                                   uint32_t slice);
+void r600_surface_untile_slice(const r600vk_config *cfg, const r600vk_surface *s, const uint8_t *surf,
+                               uint8_t *linear, uint32_t linear_pitch_bytes, uint32_t slice);
+void r600_cfg_geometry(const r600vk_config *cfg, uint32_t *npipes, uint32_t *nbanks, uint32_t *group_bytes);
 /* Smallest allocation covering the surface for this mode (pitch/height already aligned by caller). */
 uint64_t r600_surface_size(const r600vk_config *cfg, const r600vk_surface *s);
 /* CPU tile/untile between a VRAM-resident surface and a tightly packed linear image. */

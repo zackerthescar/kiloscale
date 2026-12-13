@@ -129,7 +129,7 @@ int rv_cmd_begin(r600vk *rv)
     return 0;
 }
 
-int rv_cmd_submit(r600vk *rv)
+static int cmd_submit(r600vk *rv, bool recycle)
 {
     VkSubmitInfo si = {
         .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &rv->cb,
@@ -147,7 +147,25 @@ int rv_cmd_submit(r600vk *rv)
         CK_VK(rv, vkWaitForFences(rv->dev, 1, &rv->fence, VK_TRUE, 30ull * 1000000000ull))) {
         return -1;
     }
+    /* everything recorded so far has executed: staging and descriptor sets can be recycled */
+    rv->st_off = 0;
+    vkResetDescriptorPool(rv->dev, rv->dpool, 0);
+    if (recycle && !rv->in_draw) {
+        rv->up_off = 0;
+    }
+    rv->batch_draws = 0;
     return 0;
+}
+
+/* Submit everything recorded so far and wait for it. */
+int rv_cmd_submit(r600vk *rv)
+{
+    return cmd_submit(rv, true);
+}
+
+int rv_cmd_submit_keep(r600vk *rv)
+{
+    return cmd_submit(rv, false);
 }
 
 void rv_barrier_all(r600vk *rv)
@@ -200,47 +218,79 @@ uint64_t rv_up_alloc(r600vk *rv, uint64_t size, uint64_t align, void **ptr)
     return rv->up_addr + o;
 }
 
-int rv_staging_reserve(r600vk *rv, uint64_t size)
+uint64_t rv_staging_alloc(r600vk *rv, uint64_t size)
+{
+    uint64_t o = (rv->st_off + 255) & ~255ull;
+    void *p;
+
+    if (o + size > rv->st_size) {
+        if (rv->st_off) {
+            if (rv_cmd_submit_keep(rv)) {      /* executes pending copies, resets st_off */
+                return UINT64_MAX;
+            }
+            o = 0;
+        }
+        if (size > rv->st_size) {
+            if (rv->st_buf) {
+                vkDeviceWaitIdle(rv->dev);
+                vkUnmapMemory(rv->dev, rv->st_mem);
+                vkDestroyBuffer(rv->dev, rv->st_buf, NULL);
+                vkFreeMemory(rv->dev, rv->st_mem, NULL);
+                rv->st_buf = VK_NULL_HANDLE;
+            }
+            uint64_t sz = (size + (32u << 20) - 1) & ~((uint64_t)(32u << 20) - 1);
+
+            if (rv_make_host_buffer(rv, sz, VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                                    &rv->st_buf, &rv->st_mem, &p, false, NULL)) {
+                rv->st_size = 0;
+                return UINT64_MAX;
+            }
+            rv->st_ptr = p;
+            rv->st_size = sz;
+            rv->st_coherent = true;
+        }
+    }
+    rv->st_off = o + size;
+    return o;
+}
+
+int rv_rb_reserve(r600vk *rv, uint64_t size)
 {
     void *p;
 
-    if (size <= rv->st_size) {
+    if (size <= rv->rb_size) {
         return 0;
     }
-    if (rv->st_buf) {
+    if (rv->rb_buf) {
         vkDeviceWaitIdle(rv->dev);
-        vkUnmapMemory(rv->dev, rv->st_mem);
-        vkDestroyBuffer(rv->dev, rv->st_buf, NULL);
-        vkFreeMemory(rv->dev, rv->st_mem, NULL);
-        rv->st_buf = VK_NULL_HANDLE;
+        vkUnmapMemory(rv->dev, rv->rb_mem);
+        vkDestroyBuffer(rv->dev, rv->rb_buf, NULL);
+        vkFreeMemory(rv->dev, rv->rb_mem, NULL);
+        rv->rb_buf = VK_NULL_HANDLE;
     }
     size = (size + (4u << 20) - 1) & ~((uint64_t)(4u << 20) - 1);
-    if (rv_make_host_buffer(rv, size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
-                            VK_BUFFER_USAGE_TRANSFER_DST_BIT, &rv->st_buf, &rv->st_mem, &p, true, &rv->st_coherent)) {
-        rv->st_size = 0;
+    if (rv_make_host_buffer(rv, size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                            &rv->rb_buf, &rv->rb_mem, &p, true, &rv->rb_coherent)) {
+        rv->rb_size = 0;
         return -1;
     }
-    rv->st_ptr = p;
-    rv->st_size = size;
+    rv->rb_ptr = p;
+    rv->rb_size = size;
     return 0;
+}
+
+void rv_rb_invalidate(r600vk *rv)
+{
+    if (!rv->rb_coherent && rv->rb_mem) {
+        VkMappedMemoryRange r = { .sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, .memory = rv->rb_mem,
+                                  .size = VK_WHOLE_SIZE };
+        vkInvalidateMappedMemoryRanges(rv->dev, 1, &r);
+    }
 }
 
 void rv_staging_flush(r600vk *rv)
 {
-    if (!rv->st_coherent && rv->st_mem) {
-        VkMappedMemoryRange r = { .sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, .memory = rv->st_mem,
-                                  .size = VK_WHOLE_SIZE };
-        vkFlushMappedMemoryRanges(rv->dev, 1, &r);
-    }
-}
-
-void rv_staging_invalidate(r600vk *rv)
-{
-    if (!rv->st_coherent && rv->st_mem) {
-        VkMappedMemoryRange r = { .sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, .memory = rv->st_mem,
-                                  .size = VK_WHOLE_SIZE };
-        vkInvalidateMappedMemoryRanges(rv->dev, 1, &r);
-    }
+    (void)rv;      /* upload staging uses coherent write-combined memory */
 }
 
 static bool import_vram(r600vk *rv)
@@ -590,10 +640,10 @@ r600vk *r600vk_create(const r600vk_host_iface *host, const r600vk_config *cfg)
     }
     {
         VkDescriptorPoolSize ps[2] = {
-            { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 256 }, { VK_DESCRIPTOR_TYPE_SAMPLER, 256 },
+            { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 16384 }, { VK_DESCRIPTOR_TYPE_SAMPLER, 16384 },
         };
         VkDescriptorPoolCreateInfo dpi = {
-            .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = 8,
+            .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = 2048,
             .poolSizeCount = 2, .pPoolSizes = ps,
         };
         if (vkCreateDescriptorPool(rv->dev, &dpi, NULL, &rv->dpool) != VK_SUCCESS) {
@@ -630,6 +680,10 @@ void r600vk_destroy(r600vk *rv)
         if (rv->st_buf) {
             vkDestroyBuffer(rv->dev, rv->st_buf, NULL);
             vkFreeMemory(rv->dev, rv->st_mem, NULL);
+        }
+        if (rv->rb_buf) {
+            vkDestroyBuffer(rv->dev, rv->rb_buf, NULL);
+            vkFreeMemory(rv->dev, rv->rb_mem, NULL);
         }
         if (rv->up_buf) {
             vkDestroyBuffer(rv->dev, rv->up_buf, NULL);

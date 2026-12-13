@@ -301,6 +301,7 @@ static VkSampler sampler_get(r600vk *rv, const uint32_t w[3], bool compare)
     si.maxAnisotropy = 1.0f;
     if (!slot) {
         slot = &rv->samplers[0];
+        rv_cmd_submit_keep(rv);
         vkDeviceWaitIdle(rv->dev);
         vkDestroySampler(rv->dev, slot->samp, NULL);
     }
@@ -499,6 +500,7 @@ static rv_pipe *pipe_get(r600vk *rv, const rv_pipe_key *key, rv_shader *vs, rv_s
     }
     if (!slot) {
         slot = lru;
+        rv_cmd_submit_keep(rv);
         vkDeviceWaitIdle(rv->dev);
         vkDestroyPipeline(rv->dev, slot->pipe, NULL);
         vkDestroyPipelineLayout(rv->dev, slot->layout, NULL);
@@ -749,8 +751,20 @@ static uint64_t resolve_buffer(r600vk *rv, uint64_t gpu_addr, uint64_t size, uin
             size = contig;
         }
         rv_flush_range(rv, off, size);
-        *eff_size = size > UINT32_MAX ? UINT32_MAX : (uint32_t)size;
-        return rv->vram_addr + off;
+        if (size > (16u << 10)) {
+            /* large VRAM buffers are read in place when the (batched) draw executes */
+            *eff_size = size > UINT32_MAX ? UINT32_MAX : (uint32_t)size;
+            return rv->vram_addr + off;
+        }
+        /* small buffers (constants, immediate vertex data): snapshot now, the guest may rewrite them */
+        a = rv_up_alloc(rv, size, 256, &p);
+        if (!a) {
+            *eff_size = 0;
+            return 0;
+        }
+        memcpy(p, (uint8_t *)rv->host.vram + off, size);
+        *eff_size = (uint32_t)size;
+        return a;
     }
     if (size > (8u << 20)) {
         size = 8u << 20;
@@ -885,8 +899,8 @@ static int get_texture(r600vk *rv, const r600_draw *d, uint32_t res_id, rv_surf 
     uint32_t dim = FLD(res[0], 0, 3);
 
     *tmp = false;
-    if (FLD(res[6], 30, 2) != 2 || (dim != 1 && dim != 0)) {
-        return -1;                      /* only 2D (and 1D as 2D) so far */
+    if (FLD(res[6], 30, 2) != 2 || dim > 5) {
+        return -1;                      /* MSAA etc. unsupported */
     }
     if (!rv_tex_format(FLD(res[1], 26, 6), FLD(res[4], 8, 2), FLD(res[4], 0, 2) == 1,
                        FLD(res[4], 11, 1), &f)) {
@@ -901,6 +915,31 @@ static int get_texture(r600vk *rv, const r600_draw *d, uint32_t res_id, rv_surf 
     rq.key.array_mode = FLD(res[0], 3, 4);
     rq.key.vkfmt = f.vk;
     rq.key.pack = f.pack;
+    rq.key.vtype = dim == 1 ? 0 : dim + 1;
+    if (dim == 3) {
+        rq.key.layers = 6;
+    } else if (dim == 2 || dim == 4 || dim == 5) {
+        rq.key.layers = FLD(res[1], 13, 13) + 1;
+    }
+    if (dim == 0 || dim == 4) {
+        rq.key.h = 1;
+    }
+    if (rq.key.array_mode > 4) {
+        return -1;
+    }
+    {
+        uint32_t base_lvl = FLD(res[4], 28, 4), last_lvl = FLD(res[5], 0, 4);
+
+        if (last_lvl > base_lvl && res[3]) {
+            uint32_t maxdim = w > h ? w : h, nlv = 1;
+
+            while ((maxdim >> nlv) && nlv < 15) {
+                nlv++;
+            }
+            rq.key.levels = last_lvl - base_lvl + 1 < nlv ? last_lvl - base_lvl + 1 : nlv;
+            rq.key.mip_delta = (uint32_t)(((uint64_t)res[3] << 8) - ((uint64_t)res[2] << 8));
+        }
+    }
     for (int c = 0; c < 4; c++) {
         static const VkComponentSwizzle ident[4] = { VK_COMPONENT_SWIZZLE_R, VK_COMPONENT_SWIZZLE_G,
                                                      VK_COMPONENT_SWIZZLE_B, VK_COMPONENT_SWIZZLE_A };
@@ -972,7 +1011,7 @@ static void trace_geometry(r600vk *rv, const r600_drawinfo *di, bool indexed, Vk
     rv_log(rv, 2, "%s", buf);
 }
 
-static int draw_impl(r600vk *rv, const r600_draw *d)
+static int draw_inner(r600vk *rv, const r600_draw *d)
 {
     prim_info pi;
     rv_surf *rt[8] = { 0 }, *zs = NULL;
@@ -1012,7 +1051,6 @@ static int draw_impl(r600vk *rv, const r600_draw *d)
         rv_log(rv, 1, "unsupported primitive type %u", d->prim_type);
         return -2;
     }
-    rv->up_off = 0;
     if (zclear || sclear) {
         /* Hardware depth/stencil clear: emulate by forcing "always pass, write clear value". */
         dctl = (sclear ? 1u : 0u) | (zclear ? (2u | 4u | (7u << 4)) : 0u) |
@@ -1060,7 +1098,7 @@ static int draw_impl(r600vk *rv, const r600_draw *d)
         h = slice / pitch;
         memset(&rq, 0, sizeof(rq));
         rq.key = (rv_surf_key){ .off = off, .w = pitch, .h = h, .pitch_px = pitch, .bpp = rtf[i].bpp,
-                                .array_mode = FLD(info, 8, 4), .vkfmt = rtf[i].vk, .pack = RV_PACK_RAW,
+                                .array_mode = FLD(info, 8, 4), .vkfmt = rtf[i].vk, .pack = RV_PACK_RAW, .perm = rtf[i].perm,
                                 .swz = { 0, 0, 0, 0 } };
         rq.for_write = true;
         rq.gart_addr = gart;
@@ -1202,6 +1240,12 @@ static int draw_impl(r600vk *rv, const r600_draw *d)
             gk.gs_in_prim = pi.gs_in;
             gk.gs_out_prim = outp == 0 ? 0 : outp == 1 ? 1 : 2;
             gk.gs_max_vertices = FLD(DCTX(d, R_VGT_GS_MAX_VERT_OUT), 0, 11);
+            if (!gk.gs_max_vertices) {
+                /* R6xx has no MAX_VERT_OUT register: only VGT_GS_MODE.CUT_MODE (128/256/512/1024).  The Vulkan
+                 * limit on total GS output components makes the full count unusable; the real number of emitted
+                 * vertices is dynamic anyway. */
+                gk.gs_max_vertices = 64;
+            }
             gs = shader_get(rv, &gk, (uint64_t)DCTX(d, R_SQ_PGM_START_GS) << 8, 0,
                             (uint64_t)DCTX(d, R_SQ_PGM_START_VS) << 8);
             vs = shader_get(rv, &vk_key, (uint64_t)DCTX(d, R_SQ_PGM_START_ES) << 8,
@@ -1435,7 +1479,6 @@ static int draw_impl(r600vk *rv, const r600_draw *d)
 
     /* ---- descriptors ---- */
     VkDescriptorSet dset = VK_NULL_HANDLE;
-    vkResetDescriptorPool(rv->dev, rv->dpool, 0);
     {
         VkDescriptorSetAllocateInfo ai = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
                                            .descriptorPool = rv->dpool, .descriptorSetCount = 1,
@@ -1515,6 +1558,7 @@ static int draw_impl(r600vk *rv, const r600_draw *d)
             }
         }
         rv_log(rv, 2, "  resources:%s", buf);
+        rv_log(rv, 2, "  gs: mode=%#x outprim=%#x maxvert=%u es=%#x gs=%#x copy(vs)=%#x gs_in=%d gs_obj=%s", DCTX(d, R_VGT_GS_MODE), DCTX(d, R_VGT_GS_OUT_PRIM_TYPE), DCTX(d, R_VGT_GS_MAX_VERT_OUT), DCTX(d, R_SQ_PGM_START_ES) << 8, DCTX(d, R_SQ_PGM_START_GS) << 8, DCTX(d, R_SQ_PGM_START_VS) << 8, pi.gs_in, gs ? "yes" : "no");
         if (nidx >= 100) {
             trace_geometry(rv, di, indexed, idx_off, nidx);
         }
@@ -1588,8 +1632,15 @@ static int draw_impl(r600vk *rv, const r600_draw *d)
         vkCmdEndRendering(rv->cb);
     }
     rv_barrier_all(rv);
-    ret = rv_cmd_submit(rv) ? -11 : 0;
+    ret = 0;
+    rv->batch_draws++;
+    if (gs && so_en) {
+        ret = rv_cmd_submit_keep(rv) ? -11 : 0;     /* stream-out counts are written by the GPU: read them back now */
+    }
     if (ret == 0) {
+        for (int i = 0; i < 4; i++) {
+            rv->last_so_count[i] = gs ? di->so_count[i] : (so_en & (1u << i)) ? d->num_indices * d->num_instances : 0;
+        }
         for (int i = 0; i < 4; i++) {
             if (so_vram[i]) {
                 uint64_t off;
@@ -1614,6 +1665,19 @@ static int draw_impl(r600vk *rv, const r600_draw *d)
         rv->n_draws++;
     }
     return ret;
+}
+
+static int draw_impl(r600vk *rv, const r600_draw *d)
+{
+    int rc;
+
+    if (rv->up_off > RV_UPLOAD_SIZE / 2 || rv->batch_draws >= 1500) {
+        rv_cmd_submit(rv);
+    }
+    rv->in_draw = true;
+    rc = draw_inner(rv, d);
+    rv->in_draw = false;
+    return rc;
 }
 
 /* ---- draw capture for offline replay (tests/vk/replay.c) ---- */

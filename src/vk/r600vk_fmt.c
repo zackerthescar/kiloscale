@@ -40,12 +40,14 @@ static int row_index(VkFormat v, const fmt_row *r)
 bool rv_color_format(uint32_t hw, uint32_t nt, uint32_t swap, rv_fmt *out)
 {
     out->pack = RV_PACK_RAW;
+    out->perm = 0;
     (void)row_index;
     /* packed formats first */
     switch (hw) {
     case 8:   /* 5_6_5 */
         out->bpp = 2;
-        out->vk = swap == 2 ? VK_FORMAT_B5G6R5_UNORM_PACK16 : VK_FORMAT_R5G6B5_UNORM_PACK16;
+        /* gallium names channels LSB-first: Mesa's B5G6R5 (red in the top bits) uses SWAP_STD_REV */
+        out->vk = swap == 2 ? VK_FORMAT_R5G6B5_UNORM_PACK16 : VK_FORMAT_B5G6R5_UNORM_PACK16;
         return nt == NT_UNORM;
     case 10:  /* 1_5_5_5 */
         out->bpp = 2;
@@ -99,8 +101,10 @@ bool rv_color_format(uint32_t hw, uint32_t nt, uint32_t swap, rv_fmt *out)
             case VK_FORMAT_R8G8B8A8_SRGB: f = VK_FORMAT_B8G8R8A8_SRGB; break;
             default: break;
             }
-        } else if (hw == 26 && swap != 0) {
-            return false;               /* REV swaps need CPU permutation (todo) */
+        } else if (hw == 26 && swap == 2) {
+            out->perm = RV_PERM_ABGR;   /* memory bytes A,B,G,R */
+        } else if (hw == 26 && swap == 3) {
+            out->perm = RV_PERM_ARGB;   /* memory bytes A,R,G,B */
         }
         out->vk = f;
         return true;
