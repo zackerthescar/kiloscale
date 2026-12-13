@@ -23,6 +23,8 @@ typedef struct spvb {
     uint32_t bound;
     spvb_cache_ent *cache;
     size_t ncache, capcache;
+    int32_t *htab;                  /* open-addressing index into cache[] */
+    size_t nhtab;
     bool oom;
 } spvb;
 

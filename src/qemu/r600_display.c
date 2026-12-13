@@ -821,7 +821,15 @@ static bool r600_gfx_update(void *opaque)
         }
         /* write rendering back to VRAM; never block the BQL on the renderer */
         if (s->rv && qatomic_read(&s->flush_serial) != cr->last_draws) {
-            if (qemu_mutex_trylock(&s->rv_lock) == 0) {
+            bool got;
+
+            if (getenv("R600_DUMP_PPM")) {
+                qemu_mutex_lock(&s->rv_lock);   /* debug: deterministic dump */
+                got = true;
+            } else {
+                got = qemu_mutex_trylock(&s->rv_lock) == 0;
+            }
+            if (got) {
                 r600vk_sync(s->rv, so.gpu_addr, len);
                 if (getenv("R600_DUMP_PPM")) {
                     r600vk_surface sf = {

@@ -120,6 +120,7 @@ struct r600vk {
     uint32_t api_version;
     bool has_hostmem;
     bool has_d24s8;
+    bool denorm_ftz;        /* shaderDenormFlushToZeroFloat32 */
     uint64_t hostmem_align;
     /* VRAM */
     bool vram_imported;
@@ -152,6 +153,8 @@ struct r600vk {
     uint64_t stamp;
     uint64_t gen;
     bool trace;
+    const char *dump_dir;
+    uint32_t dump_max, dump_count;
     /* stats */
     uint64_t n_draws, n_uploads, n_writebacks, n_pipes, n_shaders;
 };

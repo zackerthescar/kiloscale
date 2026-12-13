@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
+#include <time.h>
 #include "r600isa.h"
 #include "xf86_shaders.inc"
 
@@ -15,6 +16,10 @@ static uint32_t rnd(void)
 
 int main(int argc, char **argv)
 {
+    struct timespec ts0, ts1;
+    double max_ms = 0, sum_ms = 0;
+    unsigned max_i = 0;
+    size_t max_words = 0;
     unsigned iters = argc > 1 ? atoi(argv[1]) : 3000, i, ok = 0, bad = 0, validated = 0, invalid = 0;
     const char *val_cmd = argc > 2 ? argv[2] : NULL;
     unsigned nval = argc > 3 ? atoi(argv[3]) : 200;
@@ -62,7 +67,14 @@ int main(int argc, char **argv)
         for (k = 0; k < 8; k++) key.color_export_type[k] = rnd() % 3;
         r600isa_mem_reader_init(&rd, prog, n, fs, 128);
         r600isa_mem_reader_set_copy(&rd, fs, 128);
+        clock_gettime(CLOCK_MONOTONIC, &ts0);
         rc = r600isa_translate(&key, &rd.base, &out);
+        clock_gettime(CLOCK_MONOTONIC, &ts1);
+        {
+            double ms = (ts1.tv_sec - ts0.tv_sec) * 1e3 + (ts1.tv_nsec - ts0.tv_nsec) / 1e6;
+            if (ms > max_ms) { max_ms = ms; max_i = i; max_words = rc ? 0 : out.nwords; }
+            sum_ms += ms;
+        }
         if (rc == 0) {
             ok++;
             if (val_cmd && validated < nval && (i % 7) == 0) {
@@ -86,6 +98,7 @@ int main(int argc, char **argv)
         d = r600isa_disasm(key.chip, &rd.base, R600ISA_PROG_MAIN);
         free(d);
     }
+    printf("fuzz: translate time avg %.4f ms, max %.3f ms (iteration %u, %zu words)\n", sum_ms / iters, max_ms, max_i, max_words);
     printf("fuzz: %u iterations, %u translated, %u rejected cleanly, %u validated, %u invalid\n", iters, ok, bad, validated, invalid);
     return invalid ? 1 : 0;
 }

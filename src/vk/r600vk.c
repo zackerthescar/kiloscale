@@ -342,6 +342,8 @@ r600vk *r600vk_create(const r600vk_host_iface *host, const r600vk_config *cfg)
     }
     rv->host = *host;
     rv->trace = getenv("R600VK_TRACE") != NULL;
+    rv->dump_dir = getenv("R600VK_DUMP_DIR");
+    rv->dump_max = getenv("R600VK_DUMP_MAX") ? (uint32_t)atoi(getenv("R600VK_DUMP_MAX")) : 40;
     if (cfg) {
         rv->cfg = *cfg;
     } else {
@@ -373,6 +375,16 @@ r600vk *r600vk_create(const r600vk_host_iface *host, const r600vk_config *cfg)
         goto err;
     }
     vkGetPhysicalDeviceMemoryProperties(rv->phys, &rv->memprops);
+    {
+        VkPhysicalDeviceVulkan12Properties p12 = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES };
+        VkPhysicalDeviceProperties2 pp = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &p12 };
+
+        vkGetPhysicalDeviceProperties2(rv->phys, &pp);
+        rv->denorm_ftz = p12.shaderDenormFlushToZeroFloat32;
+        if (!p12.shaderSignedZeroInfNanPreserveFloat32) {
+            rv_log(rv, 1, "device lacks shaderSignedZeroInfNanPreserveFloat32 (needed for IEEE MUL semantics)");
+        }
+    }
     vkEnumerateDeviceExtensionProperties(rv->phys, NULL, &next, NULL);
     exts = calloc(next, sizeof(*exts));
     vkEnumerateDeviceExtensionProperties(rv->phys, NULL, &next, exts);

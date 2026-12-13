@@ -264,6 +264,8 @@ typedef struct r600isa_tex_key {
     uint8_t dim;            /* r600isa_tex_dim; DIM_NONE = resource unused / not bound (samples 0,0,0,1) */
     uint8_t type;           /* r600isa_tex_type */
     bool depth;             /* depth/shadow format: sample with depth compare allowed */
+    uint16_t buf_fmt;       /* DIM_BUFFER: element format as for vtx_fmt ([5:0] data_format [7:6] num_format [8] comp signed
+                             * [9] srf_mode [11:10] endian) - used by VFETCH(USE_CONST_FIELDS) of the buffer texture */
 } r600isa_tex_key;
 
 #define R600ISA_MAX_TEX      64     /* stage-relative resource ids 0..63 (Mesa: constant buffers 0..17, textures 18+) */
@@ -294,6 +296,7 @@ typedef struct r600isa_key {
     uint32_t cb_shader_mask;        /* CB_SHADER_MASK: which MRT components are written (4 bits per target) */
     uint32_t color_export_type[8];  /* 0 = float (default), 1 = sint, 2 = uint output attachment type */
     bool dual_source;               /* unused */
+    bool flush_denorms;             /* R600 ALUs flush fp32 denormals: emit DenormFlushToZero (needs shaderDenormFlushToZeroFloat32) */
     /* Viewport transform (VS only): PA_CL_VTE_CNTL. VTX_XY_FMT[8] / VTX_Z_FMT[9] / VTX_W0_FMT[10] make the VS
      * position export already-divided; it is converted to Vulkan clip space using DrawInfo.viewport_xform
      * = {xscale, xoff, yscale, yoff, zscale, zoff}:
@@ -307,10 +310,14 @@ typedef struct r600isa_key {
      * vertex resource slot (buffer_id - 160): [5:0] data_format [7:6] num_format [8] comp signed [9] srf_mode [11:10] endian.
      * 0 = unknown (fallback: 4 x float32). The shader depends on it, so it is part of the cache key. */
     uint32_t vtx_fmt[16];
+    /* SQ_VTX_SEMANTIC_0..31 ([7:0] semantic id): resolves SEMANTIC fetches; table index n = vertex resource n */
+    uint32_t vtx_semantic[32];
     /* GS: primitive types and limits (VGT_GS_*): in 0 points, 1 lines, 2 lines_adj, 3 triangles, 4 triangles_adj;
      * out 0 points, 1 line strip, 2 triangle strip */
     uint8_t gs_in_prim, gs_out_prim;
     uint16_t gs_max_vertices;
+    /* per-invocation scratch (MEM_SCRATCH / READ_SCRATCH spills) size in dwords; 0 = 1024 (4 KiB) */
+    uint16_t scratch_dwords;
     /* Resources */
     r600isa_tex_key tex[R600ISA_MAX_TEX];
     /* Misc */
@@ -375,7 +382,7 @@ void r600isa_output_free(r600isa_output *out);
 /* Canonical serialization of a key: stage-irrelevant fields are zeroed, so equal translations have equal words.
  * `w` must hold R600ISA_KEY_WORDS words. */
 #define R600ISA_KEY_WORDS 192
-#define R600ISA_KEY_VERSION 3
+#define R600ISA_KEY_VERSION 4
 size_t r600isa_key_pack(const r600isa_key *key, uint32_t *w);
 int r600isa_key_unpack(r600isa_key *key, const uint32_t *w, size_t nwords);
 
@@ -408,6 +415,20 @@ void r600isa_dump_reader(const r600isa_dump *d, r600isa_mem_reader *rd);
 /* Capture helper for the device: measures the program extents through `rd` and writes
  * "<dir>/<ps|vs|gs>_<hash>.r6sd" unless that file already exists. Returns 0 on success/exists, <0 on error. */
 int r600isa_dump_to_dir(const char *dir, const r600isa_key *key, const r600isa_reader *rd);
+
+/* ---------------------------------------------------------------------------------------------
+ * Asynchronous translation
+ * ------------------------------------------------------------------------------------------- */
+
+/* The program dwords are snapshotted synchronously on the calling thread (so the reader callback never runs on a worker
+ * thread and guest memory is not touched later); the translation itself runs on a worker thread.
+ *   job = r600isa_translate_start(key, rd);     // NULL: out of memory / program unreadable
+ *   while (!r600isa_job_done(job)) ...          // non-blocking poll ("not ready": skip or stall the draw)
+ *   rc = r600isa_job_finish(job, &out);         // waits if needed; frees the job; same results as r600isa_translate() */
+typedef struct r600isa_job r600isa_job;
+r600isa_job *r600isa_translate_start(const r600isa_key *key, const r600isa_reader *rd);
+bool r600isa_job_done(r600isa_job *job);
+int r600isa_job_finish(r600isa_job *job, r600isa_output *out);
 
 /* Debug: dump key-independent stats / disassembly flag */
 extern int r600isa_debug;

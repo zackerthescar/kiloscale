@@ -69,6 +69,16 @@ int main(int argc, char **argv)
             if (key.stage == R600ISA_STAGE_VS) k2.spi_ps_in_control_0 = 7; else k2.pa_cl_vte_cntl = 0x700;
             if (r600isa_cache_hash(&k2, xf_shaders[i].dw, xf_shaders[i].ndw, NULL, 0) != h1) { printf("FAIL hash sees stage-irrelevant field\n"); fails++; }
         }
+        {
+            r600isa_output o3;
+            r600isa_job *job = r600isa_translate_start(&key, &rd.base);
+            memset(&o3, 0, sizeof(o3));
+            if (!job || r600isa_job_finish(job, &o3) || o3.nwords != o1.nwords || memcmp(o3.words, o1.words, o1.nwords * 4)) {
+                printf("FAIL %s: async translation differs\n", xf_shaders[i].name);
+                fails++;
+            }
+            r600isa_output_free(&o3);
+        }
         r600isa_output_free(&o1);
         r600isa_output_free(&o2);
         free(al);

@@ -302,6 +302,11 @@ void rv_invalidate_range(r600vk *rv, uint64_t off, uint64_t len)
         rv_surf *s = &rv->surfs[i];
 
         if (s->used && overlaps(s, off, len)) {
+            if (rv->trace && (s->gpu_dirty || s->valid)) {
+                rv_log(rv, 2, "dirty [%#" PRIx64 "+%#" PRIx64 "] invalidates surf %#" PRIx64 " %ux%u mode %u%s",
+                       off, len, s->key.off, s->key.pitch_px, s->key.h, s->key.array_mode,
+                       s->gpu_dirty ? " (DROPS unwritten GPU data)" : "");
+            }
             s->valid = false;
             s->gpu_dirty = false;
         }

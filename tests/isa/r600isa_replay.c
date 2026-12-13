@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include "r600isa.h"
 
 static uint8_t *slurp(const char *path, size_t *n)
@@ -33,15 +34,17 @@ static uint8_t *slurp(const char *path, size_t *n)
 int main(int argc, char **argv)
 {
     bool disasm = false, quiet = false;
+    int bench = 0;
     const char *outdir = NULL, *val = NULL;
     int i, fails = 0, total = 0;
 
     for (i = 1; i < argc && argv[i][0] == '-'; i++) {
         if (!strcmp(argv[i], "-d")) disasm = true;
         else if (!strcmp(argv[i], "-q")) quiet = true;
+        else if (!strcmp(argv[i], "-t") && i + 1 < argc) bench = atoi(argv[++i]);
         else if (!strcmp(argv[i], "-o") && i + 1 < argc) outdir = argv[++i];
         else if (!strcmp(argv[i], "-v") && i + 1 < argc) val = argv[++i];
-        else { fprintf(stderr, "usage: %s [-d] [-q] [-o outdir] [-v spirv-val] dump...\n", argv[0]); return 2; }
+        else { fprintf(stderr, "usage: %s [-t runs] [-d] [-q] [-o outdir] [-v spirv-val] dump...\n", argv[0]); return 2; }
     }
     for (; i < argc; i++) {
         size_t n;
@@ -76,6 +79,19 @@ int main(int argc, char **argv)
                 printf("--- GS copy shader\n");
                 r600isa_disasm_file(d.key.chip, &rd.base, R600ISA_PROG_COPY, stdout);
             }
+        }
+        if (bench) {
+            struct timespec t0, t1;
+            int bi;
+            clock_gettime(CLOCK_MONOTONIC, &t0);
+            for (bi = 0; bi < bench; bi++) {
+                memset(&out, 0, sizeof(out));
+                r600isa_translate(&d.key, &rd.base, &out);
+                r600isa_output_free(&out);
+            }
+            clock_gettime(CLOCK_MONOTONIC, &t1);
+            printf("%s: %.3f ms per translation (%d runs, %u+%u dw)\n", argv[i],
+                   ((t1.tv_sec - t0.tv_sec) * 1e3 + (t1.tv_nsec - t0.tv_nsec) / 1e6) / bench, bench, d.main_ndw, d.fs_ndw);
         }
         memset(&out, 0, sizeof(out));
         rc = r600isa_translate(&d.key, &rd.base, &out);

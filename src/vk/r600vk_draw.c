@@ -720,6 +720,11 @@ static void fill_tex_keys(r600isa_key *key, const r600_draw *d, uint32_t first)
         key->tex[i].dim = tex_dim_of(res);
         key->tex[i].type = nf == 1 ? (sgn == 1 ? R600ISA_TEXT_SINT : R600ISA_TEXT_UINT) : R600ISA_TEXT_FLOAT;
         key->tex[i].depth = false;
+        if (i >= 18 && FLD(res[6], 30, 2) == 3) {
+            key->tex[i].dim = R600ISA_DIM_BUFFER;
+            key->tex[i].buf_fmt = FLD(res[2], 20, 6) | FLD(res[2], 26, 2) << 6 | FLD(res[2], 28, 1) << 8 |
+                                  FLD(res[2], 29, 1) << 9 | FLD(res[2], 30, 2) << 10;
+        }
     }
 }
 
@@ -774,7 +779,7 @@ static void fill_stage_drawinfo(r600vk *rv, const r600_draw *d, r600_drawinfo_st
         st->kcache[i].addr = resolve_buffer(rv, base, (uint64_t)sz16 * 16, &eff);
         st->kcache[i].size = st->kcache[i].addr ? eff : 0;
     }
-    for (int i = 0; i < R600_NUM_VTX_RES; i++) {
+    for (int i = 0; i < 16; i++) {
         const uint32_t *res = d->resource[first + i];
         uint32_t eff;
 
@@ -796,6 +801,20 @@ static void fill_stage_drawinfo(r600vk *rv, const r600_draw *d, r600_drawinfo_st
         st->vtx[i].stride = FLD(res[2], 8, 11);
         st->vtx_fmt[i] = FLD(res[2], 20, 6) | FLD(res[2], 26, 2) << 6 | FLD(res[2], 28, 1) << 8 |
                          FLD(res[2], 29, 1) << 9 | FLD(res[2], 30, 2) << 10;
+    }
+    for (int u = 0; u < 16; u++) {
+        const uint32_t *res = d->resource[first + 18 + u];
+        uint32_t eff;
+
+        if (FLD(res[6], 30, 2) != 3) {
+            continue;
+        }
+        st->vtx[16 + u].addr = resolve_buffer(rv, res[0] | ((uint64_t)FLD(res[2], 0, 8) << 32),
+                                              (uint64_t)res[1] + 1, &eff);
+        st->vtx[16 + u].size = st->vtx[16 + u].addr ? eff : 0;
+        st->vtx[16 + u].stride = FLD(res[2], 8, 11);
+        st->vtx_fmt[16 + u] = FLD(res[2], 20, 6) | FLD(res[2], 26, 2) << 6 | FLD(res[2], 28, 1) << 8 |
+                              FLD(res[2], 29, 1) << 9 | FLD(res[2], 30, 2) << 10;
     }
     if (stage <= R600_STAGE_VS) {
         for (int i = 0; i < 32; i++) {
@@ -1063,6 +1082,10 @@ static int draw_impl(r600vk *rv, const r600_draw *d)
         vk_key.spi_vs_out_id[i] = DCTX(d, R_SPI_VS_OUT_ID_0 + 4 * i);
     }
     memset(vk_key.vs_param_loc, 0xff, sizeof(vk_key.vs_param_loc));
+    for (int i = 0; i < 32; i++) {
+        vk_key.vtx_semantic[i] = DCTX(d, 0x28380u + 4 * i);
+    }
+    vk_key.flush_denorms = rv->denorm_ftz;
     vk_key.first_binding = 0;
     vk_key.robust_buffers = true;
     fill_tex_keys(&vk_key, d, R600_RES_VS_FIRST);
@@ -1079,6 +1102,7 @@ static int draw_impl(r600vk *rv, const r600_draw *d)
     }
     ps_key = vk_key;
     memset(ps_key.vtx_fmt, 0, sizeof(ps_key.vtx_fmt));
+    memset(ps_key.vtx_semantic, 0, sizeof(ps_key.vtx_semantic));
     ps_key.stage = R600ISA_STAGE_PS;
     ps_key.first_binding = 32;
     spi_ctl = DCTX(d, R_SPI_PS_IN_CONTROL_0);
@@ -1468,6 +1492,22 @@ int r600vk_draw(r600vk *rv, const r600_draw *d)
                FLD(info, 8, 4), (FLD(size, 0, 10) + 1) * 8, (FLD(size, 10, 20) + 1) * 64 / ((FLD(size, 0, 10) + 1) * 8),
                DCTX(d, R_CB_TARGET_MASK), DCTX(d, R_SQ_PGM_START_PS) << 8, DCTX(d, R_SQ_PGM_START_VS) << 8,
                DCTX(d, R_SQ_PGM_START_FS) << 8, DCTX(d, R_DB_DEPTH_INFO), DCTX(d, R_DB_DEPTH_CONTROL));
+    }
+    if (rc == 0 && rv->dump_dir && rv->dump_count < rv->dump_max && d->struct_size == sizeof(*d)) {
+        uint32_t info = DCTX(d, R_CB_COLOR0_INFO), size = DCTX(d, R_CB_COLOR0_SIZE);
+        uint32_t pitch = (FLD(size, 0, 10) + 1) * 8;
+        r600vk_surface s = {
+            .gpu_addr = (uint64_t)DCTX(d, R_CB_COLOR0_BASE) << 8, .width = pitch,
+            .height = (FLD(size, 10, 20) + 1) * 64 / pitch, .pitch_px = pitch, .bpp = 4,
+            .array_mode = FLD(info, 8, 4),
+        };
+        char path[512];
+
+        if (FLD(info, 2, 6) == 26 && FLD(info, 12, 3) == 0) {
+            snprintf(path, sizeof(path), "%s/draw%04u_%x.ppm", rv->dump_dir, rv->dump_count, (unsigned)s.gpu_addr);
+            r600vk_dump_ppm(rv, path, &s, 32);
+            rv->dump_count++;
+        }
     }
     return rc;
 }

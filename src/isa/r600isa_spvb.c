@@ -17,6 +17,7 @@ void spvb_free(spvb *b)
         free(b->sec[i]);
     }
     free(b->cache);
+    free(b->htab);
     memset(b, 0, sizeof(*b));
 }
 
@@ -81,17 +82,60 @@ void spvb_emit_str(spvb *b, int sec, uint32_t op, size_t nfixed, const uint32_t 
     }
 }
 
+static uint32_t hash_key(const uint32_t *k)
+{
+    uint32_t h = 2166136261u;
+    int i;
+
+    for (i = 0; i < 6; i++) {
+        h = (h ^ k[i]) * 16777619u;
+        h ^= h >> 15;
+    }
+    return h;
+}
+
+static void cache_rehash(spvb *b, size_t nslots)
+{
+    int32_t *tab = malloc(nslots * sizeof(int32_t));
+    size_t i;
+
+    if (!tab) {
+        b->oom = true;
+        return;
+    }
+    memset(tab, 0xff, nslots * sizeof(int32_t));
+    for (i = 0; i < b->ncache; i++) {
+        size_t s = hash_key(b->cache[i].key) & (nslots - 1);
+        while (tab[s] >= 0) {
+            s = (s + 1) & (nslots - 1);
+        }
+        tab[s] = (int32_t)i;
+    }
+    free(b->htab);
+    b->htab = tab;
+    b->nhtab = nslots;
+}
+
 uint32_t spvb_cached(spvb *b, uint32_t kind, uint32_t a, uint32_t bb, uint32_t c, uint32_t d, uint32_t e,
                      bool *found)
 {
     uint32_t key[6] = { kind, a, bb, c, d, e };
-    size_t i;
+    size_t s;
 
-    for (i = 0; i < b->ncache; i++) {
-        if (!memcmp(b->cache[i].key, key, sizeof(key))) {
+    if (!b->nhtab || (b->ncache + 1) * 2 > b->nhtab) {
+        cache_rehash(b, b->nhtab ? b->nhtab * 2 : 256);
+        if (b->oom) {
             *found = true;
-            return b->cache[i].id;
+            return 0;
         }
+    }
+    s = hash_key(key) & (b->nhtab - 1);
+    while (b->htab[s] >= 0) {
+        if (!memcmp(b->cache[b->htab[s]].key, key, sizeof(key))) {
+            *found = true;
+            return b->cache[b->htab[s]].id;
+        }
+        s = (s + 1) & (b->nhtab - 1);
     }
     if (b->ncache == b->capcache) {
         size_t nc = b->capcache ? b->capcache * 2 : 128;
@@ -106,6 +150,7 @@ uint32_t spvb_cached(spvb *b, uint32_t kind, uint32_t a, uint32_t bb, uint32_t c
     }
     memcpy(b->cache[b->ncache].key, key, sizeof(key));
     b->cache[b->ncache].id = spvb_id(b);
+    b->htab[s] = (int32_t)b->ncache;
     *found = false;
     return b->cache[b->ncache++].id;
 }

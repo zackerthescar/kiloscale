@@ -95,6 +95,9 @@ typedef struct tctx {
     uint32_t di_base;               /* u64 draw_info address (loaded once) */
     /* function state */
     uint32_t v_R;                   /* uint[ngpr*4 + 16] */
+    uint32_t v_scratch;             /* uint[scratch_n]: per-invocation scratch ring (MEM_SCRATCH / READ_SCRATCH) */
+    unsigned scratch_n;
+    bool uses_scratch;
     uint32_t t_ptr_fn_u32, t_ptr_fn_bool;
     int ngpr;                       /* highest GPR index + 1 (without temporaries) */
     uint32_t v_AR;                  /* uint[4] */
@@ -738,8 +741,18 @@ static uint32_t alu_op(tctx *c, const r600isa_alu *al, uint32_t s0, uint32_t s1,
     case OP2_ADD: return u_of(c, fop2(c, SPV_OP_FAdd, fa, fb));
     case OP2_MUL: return u_of(c, mul_legacy(c, fa, fb));
     case OP2_MUL_IEEE: return u_of(c, fop2(c, SPV_OP_FMul, fa, fb));
-    case OP2_MAX: case OP2_MAX_DX10: return u_of(c, glsl2(c, t, GLSL_FMax, fa, fb));
-    case OP2_MIN: case OP2_MIN_DX10: return u_of(c, glsl2(c, t, GLSL_FMin, fa, fb));
+    case OP2_MAX: case OP2_MIN: {
+        /* legacy: a > b ? a : b (a NaN in either operand yields b) */
+        uint32_t cnd = cmp(c, op == OP2_MAX ? SPV_OP_FOrdGreaterThan : SPV_OP_FOrdLessThan, fa, fb);
+        return R_(c, SPV_OP_Select, c->t_u32, cnd, s0, s1);
+    }
+    case OP2_MAX_DX10: case OP2_MIN_DX10: {
+        /* IEEE: a NaN operand yields the other one */
+        uint32_t m = glsl2(c, t, op == OP2_MAX_DX10 ? GLSL_FMax : GLSL_FMin, fa, fb);
+        uint32_t na = R_(c, SPV_OP_IsNan, c->t_bool, fa), nb = R_(c, SPV_OP_IsNan, c->t_bool, fb);
+        m = R_(c, SPV_OP_Select, t, nb, fa, R_(c, SPV_OP_Select, t, na, fb, m));
+        return u_of(c, m);
+    }
     case OP2_SETE: case OP2_SETGT: case OP2_SETGE: case OP2_SETNE:
         return fbool(c, cmp_cc(c, al->info->cc, 0, s0, s1), false);
     case OP2_SETE_DX10: case OP2_SETGT_DX10: case OP2_SETGE_DX10: case OP2_SETNE_DX10:
@@ -833,13 +846,17 @@ static uint32_t alu_op(tctx *c, const r600isa_alu *al, uint32_t s0, uint32_t s1,
     case OP2_FLT_TO_INT: {
         uint32_t nan = R_(c, SPV_OP_IsNan, c->t_bool, fa);
         uint32_t cl = glsl3(c, t, GLSL_FClamp, fa, const_f32(c, -2147483648.0f), const_f32(c, 2147483520.0f));
-        uint32_t v = R_(c, SPV_OP_ConvertFToS, c->t_i32, cl);
-        return R_(c, SPV_OP_Select, c->t_u32, nan, c->c_u32_0, bitcast(c, c->t_u32, v));
+        uint32_t v = bitcast(c, c->t_u32, R_(c, SPV_OP_ConvertFToS, c->t_i32, cl));
+        v = R_(c, SPV_OP_Select, c->t_u32, cmp(c, SPV_OP_FOrdGreaterThanEqual, fa, const_f32(c, 2147483648.0f)),
+               const_u32(c, 0x7fffffffu), v);
+        return R_(c, SPV_OP_Select, c->t_u32, nan, c->c_u32_0, v);
     }
     case OP2_FLT_TO_UINT: {
         uint32_t nan = R_(c, SPV_OP_IsNan, c->t_bool, fa);
         uint32_t cl = glsl3(c, t, GLSL_FClamp, fa, c->c_f32_0, const_f32(c, 4294967040.0f));
         uint32_t v = R_(c, SPV_OP_ConvertFToU, c->t_u32, cl);
+        v = R_(c, SPV_OP_Select, c->t_u32, cmp(c, SPV_OP_FOrdGreaterThanEqual, fa, const_f32(c, 4294967296.0f)),
+               const_u32(c, 0xffffffffu), v);
         return R_(c, SPV_OP_Select, c->t_u32, nan, c->c_u32_0, v);
     }
     case OP2_INT_TO_FLT: return u_of(c, R_(c, SPV_OP_ConvertSToF, t, s0));
@@ -855,12 +872,16 @@ static uint32_t alu_op(tctx *c, const r600isa_alu *al, uint32_t s0, uint32_t s1,
     }
     case OP2_RECIPSQRT_IEEE: return u_of(c, glsl(c, t, GLSL_InverseSqrt, fa));
     case OP2_RECIPSQRT_CLAMPED: case OP2_RECIPSQRT_FF: {
-        uint32_t q = glsl(c, t, GLSL_InverseSqrt, fa);
+        /* legacy rsq: 1/sqrt(|x|), clamped */
+        uint32_t q = glsl(c, t, GLSL_InverseSqrt, glsl(c, t, GLSL_FAbs, fa));
         return u_of(c, glsl3(c, t, GLSL_FClamp, q, const_f32(c, -3.402823466e+38f), const_f32(c, 3.402823466e+38f)));
     }
     case OP2_SQRT_IEEE: return u_of(c, glsl(c, t, GLSL_Sqrt, fa));
-    case OP2_SIN: return u_of(c, glsl(c, t, GLSL_Sin, fa));
-    case OP2_COS: return u_of(c, glsl(c, t, GLSL_Cos, fa));
+    case OP2_SIN: case OP2_COS: {
+        /* R600/RV6xx take radians (Mesa reduces to [-pi, pi]); R7xx take revolutions (reduces to [-0.5, 0.5]) */
+        uint32_t arg = r600isa_chip_is_r700(c->chip) ? fop2(c, SPV_OP_FMul, fa, const_f32(c, 6.28318530717958647692f)) : fa;
+        return u_of(c, glsl(c, t, op == OP2_SIN ? GLSL_Sin : GLSL_Cos, arg));
+    }
     default:
         warn(c, "unsupported ALU op 0x%02x (%s)", op, al->info ? al->info->name : "?");
         (void)fl; (void)fc;
@@ -1238,6 +1259,7 @@ static void emit_vtx(tctx *c, const r600isa_vtx *vin, uint32_t cond)
     r600isa_vtx vcopy = *vin;
     const r600isa_vtx *v = &vcopy;
     unsigned slot = v->buffer_id >= 160 ? v->buffer_id - 160 : v->buffer_id;
+    bool texbuf = v->buffer_id >= 18 && v->buffer_id < 34;
     unsigned ncomp = 0, bits = 0;
     bool is_float = false, packed = false;
     uint32_t comp[4] = { 0, 0, 0, 0 };
@@ -1276,18 +1298,47 @@ static void emit_vtx(tctx *c, const r600isa_vtx *vin, uint32_t cond)
         }
         return;
     }
+    if (v->op == 1) {
+        /* SEMANTIC fetch: the semantic id selects the vertex resource through the SQ_VTX_SEMANTIC table (index n =
+         * resource n; the data lands in GPR n - hardware semantics approximated, see docs/isa-notes.md) */
+        unsigned n;
+        for (n = 0; n < 32; n++) {
+            if ((c->key->vtx_semantic[n] & 0xff) == v->semantic_id) {
+                break;
+            }
+        }
+        if (n >= 16) {
+            warn(c, "SEMANTIC fetch of unmapped semantic %u", v->semantic_id);
+            return;
+        }
+        warn(c, "SEMANTIC fetch approximated (dst GPR = table index)");
+        vcopy.op = 0;
+        vcopy.buffer_id = 160 + n;
+        texbuf = false;
+        slot = n;
+        vcopy.dst_gpr = n;
+        vcopy.use_const_fields = true;
+    }
     if (v->op != 0) {
-        warn(c, "SEMFETCH not supported");
+        warn(c, "unsupported vertex fetch op %u", v->op);
         return;
+    }
+    if (texbuf) {
+#if R600_NUM_VTX_RES >= 32
+        slot = 16 + (v->buffer_id - 18);
+#else
+        slot = v->buffer_id - 18;
+#endif
+        c->out->tex_used_mask |= 1ull << v->buffer_id;
     }
     if (slot >= R600_NUM_VTX_RES) {
         warn(c, "vertex buffer id %u out of range", v->buffer_id);
         return;
     }
     c->out->vs_input_mask |= 1u << slot;
-    if (vcopy.use_const_fields && c->key->vtx_fmt[slot]) {
+    if (vcopy.use_const_fields && (texbuf ? c->key->tex[v->buffer_id].buf_fmt : (slot < 16 ? c->key->vtx_fmt[slot] : 0))) {
         /* format comes from the vertex resource constant (SQ_VTX_CONSTANT_WORD2): taken from the shader key */
-        uint32_t f = c->key->vtx_fmt[slot];
+        uint32_t f = texbuf ? c->key->tex[v->buffer_id].buf_fmt : c->key->vtx_fmt[slot];
         vcopy.use_const_fields = false;
         vcopy.data_format = f & 63;
         vcopy.num_format = (f >> 6) & 3;
@@ -1336,12 +1387,8 @@ static void emit_vtx(tctx *c, const r600isa_vtx *vin, uint32_t cond)
     if (v->num_format == 1 && is_float) {
         is_float = false;
     }
-    d = load_bufdesc(c, di_off(R600_STAGE_VS) + offsetof(r600_drawinfo_stage, vtx) + slot * sizeof(r600_drawinfo_buffer));
-    if (v->fetch_type == 2) {
-        idx = c->c_u32_0;
-    } else {
-        idx = read_gpr(c, v->src_gpr, v->src_sel_x & 3, v->src_rel, 0);
-    }
+    d = load_bufdesc(c, di_off(stage_idx(c)) + offsetof(r600_drawinfo_stage, vtx) + slot * sizeof(r600_drawinfo_buffer));
+    idx = read_gpr(c, v->src_gpr, v->src_sel_x & 3, v->src_rel, 0);
     boff = uop2(c, SPV_OP_IAdd, uop2(c, SPV_OP_IMul, idx, d.stride), const_u32(c, v->offset));
     (void)zero;
     if (packed) {
@@ -1564,6 +1611,21 @@ static void emit_tex(tctx *c, const r600isa_tex *t, uint32_t cond)
 
         for (k = 0; k < 4; k++) {
             fcoord[k] = f_of(c, src[k]);
+        }
+        if (op == TEX_GET_LOD) {
+            uint32_t smv = get_smp_var(c, t->sampler_id);
+            uint32_t sm = load(c, c->t_sampler, smv);
+            uint32_t sit = type_simple(c, K_SAMPIMG, timg, 0, 0, 0, 0, SPV_OP_TypeSampledImage, 1, &timg);
+            uint32_t si = R_(c, SPV_OP_SampledImage, sit, img, sm);
+            uint32_t cc2 = dim == R600ISA_DIM_1D ? fcoord[0] :
+                           (dim == R600ISA_DIM_2D || dim == R600ISA_DIM_1D_ARRAY) ? compose_vec(c, c->t_v2f, 2, fcoord) :
+                           compose_vec(c, c->t_v3f, 3, fcoord);
+            uint32_t ql = R_(c, SPV_OP_ImageQueryLod, c->t_v2f, si, cc2);
+            res[0] = u_of(c, R_(c, SPV_OP_CompositeExtract, c->t_f32, ql, 0));
+            res[1] = u_of(c, R_(c, SPV_OP_CompositeExtract, c->t_f32, ql, 1));
+            res[2] = res[3] = c->c_u32_0;
+            wrote_res = true;
+            goto write;
         }
         if (op == TEX_RESINFO) {
             uint32_t lod = i_of(c, src[0]);
@@ -1810,6 +1872,8 @@ write:
     }
 }
 
+static void emit_mem_rd(tctx *c, const uint32_t w[4], uint32_t cond);
+
 static void exec_fetch_clause(tctx *c, r600isa_prog_id prog, const r600isa_cf *cf)
 {
     uint32_t cond = act_load(c);
@@ -1821,7 +1885,9 @@ static void exec_fetch_clause(tctx *c, r600isa_prog_id prog, const r600isa_cf *c
             fail(c, "cannot read fetch clause at qword %u", cf->addr);
             return;
         }
-        if ((w[0] & 0x1f) < 2 && cf->op != R600ISA_CF_TEX && cf->op != R600ISA_CF_TEX_ACK) {
+        if ((w[0] & 0x1f) == 2) {
+            emit_mem_rd(c, w, cond);
+        } else if ((w[0] & 0x1f) < 2 && cf->op != R600ISA_CF_TEX && cf->op != R600ISA_CF_TEX_ACK) {
             r600isa_vtx v;
             r600isa_decode_vtx(c->chip, w, &v);
             emit_vtx(c, &v, cond);
@@ -2231,6 +2297,110 @@ static void emit_gs_vertex(tctx *c, bool emit, bool cut)
     label(c, m);
 }
 
+
+/* ------------------------------------------------------------------------------------------
+ * Scratch (register spilling / indirect temp arrays): per-invocation Function array, vec4 granularity
+ * ---------------------------------------------------------------------------------------- */
+
+static void scratch_read(tctx *c, unsigned base, bool indexed, unsigned idx_gpr, unsigned idx_chan, unsigned array_size,
+                         unsigned burst, unsigned dst_gpr, const uint8_t dsel[4], uint32_t cond)
+{
+    unsigned b, k;
+    uint32_t ib = const_u32(c, base);
+
+    if (!c->v_scratch) {
+        return;
+    }
+    if (indexed) {
+        uint32_t ix = read_gpr(c, idx_gpr, idx_chan & 3, false, 0);
+        if (array_size) {
+            ix = glsl2(c, c->t_u32, GLSL_UMin, ix, const_u32(c, array_size - 1));
+        }
+        ib = uop2(c, SPV_OP_IAdd, ib, ix);
+    }
+    for (b = 0; b < burst; b++) {
+        uint32_t v[4];
+
+        for (k = 0; k < 4; k++) {
+            uint32_t di = uop2(c, SPV_OP_IAdd, uop2(c, SPV_OP_IMul, uop2(c, SPV_OP_IAdd, ib, const_u32(c, b)), const_u32(c, 4)),
+                               const_u32(c, k));
+            di = glsl2(c, c->t_u32, GLSL_UMin, di, const_u32(c, c->scratch_n - 1));
+            v[k] = load(c, c->t_u32, R_(c, SPV_OP_AccessChain, c->t_ptr_fn_u32, c->v_scratch, di));
+        }
+        for (k = 0; k < 4; k++) {
+            unsigned sel = dsel[k];
+            if (sel == 7) {
+                continue;
+            }
+            write_gpr_cond(c, dst_gpr + b, k, false, 0, sel < 4 ? v[sel] : sel == 4 ? c->c_u32_0 : const_u32(c, 0x3f800000), cond);
+        }
+    }
+}
+
+static void emit_mem_scratch(tctx *c, const r600isa_cf *cf)
+{
+    bool r7 = r600isa_chip_is_r700(c->chip);
+    bool is_read = !r7 && (cf->exp_type & 2);
+    bool indexed = cf->exp_type & 1;
+    uint32_t cond = act_load(c);
+    unsigned b, k;
+
+    if (!c->v_scratch) {
+        return;
+    }
+    if (is_read) {
+        static const uint8_t ident[4] = { 0, 1, 2, 3 };
+        uint8_t ds[4];
+        for (k = 0; k < 4; k++) ds[k] = (cf->comp_mask >> k) & 1 ? ident[k] : 7;
+        scratch_read(c, cf->array_base, indexed, cf->index_gpr, 0, cf->array_size, cf->burst_count, cf->rw_gpr, ds, cond);
+        return;
+    }
+    {
+        uint32_t ib = const_u32(c, cf->array_base);
+        if (indexed) {
+            uint32_t ix = read_gpr(c, cf->index_gpr, 0, false, 0);
+            if (cf->array_size) {
+                ix = glsl2(c, c->t_u32, GLSL_UMin, ix, const_u32(c, cf->array_size - 1));
+            }
+            ib = uop2(c, SPV_OP_IAdd, ib, ix);
+        }
+        for (b = 0; b < cf->burst_count; b++) {
+            for (k = 0; k < 4; k++) {
+                uint32_t di, p, val;
+                if (!((cf->comp_mask >> k) & 1)) {
+                    continue;
+                }
+                di = uop2(c, SPV_OP_IAdd, uop2(c, SPV_OP_IMul, uop2(c, SPV_OP_IAdd, ib, const_u32(c, b)), const_u32(c, 4)),
+                          const_u32(c, k));
+                di = glsl2(c, c->t_u32, GLSL_UMin, di, const_u32(c, c->scratch_n - 1));
+                p = R_(c, SPV_OP_AccessChain, c->t_ptr_fn_u32, c->v_scratch, di);
+                val = read_gpr(c, cf->rw_gpr + b, k, false, 0);
+                if (cond != c->c_true) {
+                    val = R_(c, SPV_OP_Select, c->t_u32, cond, val, load(c, c->t_u32, p));
+                }
+                store(c, p, val);
+            }
+        }
+    }
+}
+
+/* R7xx READ_SCRATCH (MEM_RD word layout, mem_inst 2 in a fetch clause) */
+static void emit_mem_rd(tctx *c, const uint32_t w[4], uint32_t cond)
+{
+    unsigned mem_op = (w[0] >> 8) & 7;
+    bool indexed = (w[0] >> 12) & 1;
+    unsigned src_gpr = (w[0] >> 16) & 0x7f, src_x = (w[0] >> 24) & 3, burst = ((w[0] >> 26) & 0xf) + 1;
+    unsigned dst_gpr = w[1] & 0x7f;
+    uint8_t dsel[4] = { (w[1] >> 9) & 7, (w[1] >> 12) & 7, (w[1] >> 15) & 7, (w[1] >> 18) & 7 };
+    unsigned base = w[2] & 0x1fff, size = (w[2] >> 20) & 0xfff;
+
+    if (mem_op != 0) {
+        warn(c, "MEM read op %u (only READ_SCRATCH supported)", mem_op);
+        return;
+    }
+    scratch_read(c, base, indexed, src_gpr, src_x, size, burst, dst_gpr, dsel, cond);
+}
+
 /* ------------------------------------------------------------------------------------------
  * Control flow
  * ---------------------------------------------------------------------------------------- */
@@ -2454,6 +2624,9 @@ static bool emit_cf_range(tctx *c, r600isa_prog_id prog, uint32_t pc, uint32_t l
         case R600ISA_CF_MEM_RING:
             emit_mem_ring(c, &cf);
             break;
+        case R600ISA_CF_MEM_SCRATCH:
+            emit_mem_scratch(c, &cf);
+            break;
         case R600ISA_CF_EMIT_VERTEX: case R600ISA_CF_EMIT_CUT_VERTEX: case R600ISA_CF_CUT_VERTEX:
             if (!c->is_gs) {
                 fail(c, "EMIT/CUT_VERTEX outside a geometry shader");
@@ -2660,7 +2833,11 @@ static void scan_prog(tctx *c, scan_state *s, r600isa_prog_id prog)
                         fail(c, "cannot read fetch clause at qword %u", cf.addr);
                         return;
                     }
-                    if ((fw[0] & 0x1f) < 2) {
+                    if ((fw[0] & 0x1f) == 2) {
+                        c->uses_scratch = true;
+                        scan_gpr(s, fw[1] & 0x7f);
+                        scan_gpr(s, (fw[0] >> 16) & 0x7f);
+                    } else if ((fw[0] & 0x1f) < 2) {
                         r600isa_vtx v;
                         r600isa_decode_vtx(c->chip, fw, &v);
                         scan_gpr(s, v.dst_gpr);
@@ -2703,6 +2880,8 @@ static void scan_prog(tctx *c, scan_state *s, r600isa_prog_id prog)
                 scan_gpr(s, cf.rw_gpr + cf.burst_count - 1);
                 if (cf.op >= R600ISA_CF_MEM_STREAM0 && cf.op <= R600ISA_CF_MEM_STREAM3) {
                     c->out->uses_stream_out = true;
+                } else if (cf.op == R600ISA_CF_MEM_SCRATCH) {
+                    c->uses_scratch = true;
                 } else if (cf.op == R600ISA_CF_MEM_RING && (c->is_es || c->is_gs)) {
                     if (c->is_es) {
                         for (i = 0; i < cf.burst_count; i++) {
@@ -2959,6 +3138,11 @@ static void preamble_init(tctx *c)
     /* DrawInfo base address from the push constant */
     pt = ty_ptr(c, SPV_SC_PushConstant, c->t_u64);
     c->di_base = load(c, c->t_u64, R_(c, SPV_OP_AccessChain, pt, c->v_pc, const_u32(c, 0)));
+    if (c->uses_scratch) {
+        uint32_t st = new_array_type(c, c->t_u32, c->scratch_n);
+        c->v_scratch = new_fn_var(c, st);
+        store(c, c->v_scratch, const_null(c, st));
+    }
     if (c->is_gs) {
         uint32_t rt = new_array_type(c, c->t_u32, (c->ring_nslots ? c->ring_nslots : 1) * 4);
         c->v_ring = new_fn_var(c, rt);
@@ -3107,6 +3291,9 @@ int r600isa_translate(const r600isa_key *key, const r600isa_reader *rd, r600isa_
         if ((in0 & (1u << 8)) && (int)(((in0 >> 10) & 0x1f) + 1) > c->ngpr) c->ngpr = ((in0 >> 10) & 0x1f) + 1;
         if ((in1 & (1u << 8)) && (int)(((in1 >> 12) & 0x1f) + 1) > c->ngpr) c->ngpr = ((in1 >> 12) & 0x1f) + 1;
     }
+    c->scratch_n = key->scratch_dwords ? key->scratch_dwords : 1024;
+    if (c->scratch_n < 16) c->scratch_n = 16;
+    if (c->scratch_n > 16384) c->scratch_n = 16384;
     if (c->is_gs && c->ngpr < 2) c->ngpr = 2;
     if (c->ngpr > 124) c->ngpr = 124;
     out->ngpr = c->ngpr;
@@ -3165,6 +3352,9 @@ int r600isa_translate(const r600isa_key *key, const r600isa_reader *rd, r600isa_
     SPVB_EMIT(&c->b, SPVB_SEC_CAPS, SPV_OP_Capability, SPV_CAP_Int64);
     SPVB_EMIT(&c->b, SPVB_SEC_CAPS, SPV_OP_Capability, SPV_CAP_PhysicalStorageBufferAddresses);
     SPVB_EMIT(&c->b, SPVB_SEC_CAPS, SPV_OP_Capability, SPV_CAP_SignedZeroInfNanPreserve);
+    if (key->flush_denorms) {
+        SPVB_EMIT(&c->b, SPVB_SEC_CAPS, SPV_OP_Capability, SPV_CAP_DenormFlushToZero);
+    }
     if (out->tex_used_mask || c->next_binding) {
         SPVB_EMIT(&c->b, SPVB_SEC_CAPS, SPV_OP_Capability, SPV_CAP_ImageQuery);
         SPVB_EMIT(&c->b, SPVB_SEC_CAPS, SPV_OP_Capability, SPV_CAP_Sampled1D);
@@ -3193,6 +3383,9 @@ int r600isa_translate(const r600isa_key *key, const r600isa_reader *rd, r600isa_
     }
     /* R600 ALUs are IEEE-754 (inf/NaN/signed zero) except the legacy MUL rules which are explicit */
     SPVB_EMIT(&c->b, SPVB_SEC_MODE, SPV_OP_ExecutionMode, fn_main, SPV_MODE_SignedZeroInfNanPreserve, 32);
+    if (key->flush_denorms) {
+        SPVB_EMIT(&c->b, SPVB_SEC_MODE, SPV_OP_ExecutionMode, fn_main, SPV_MODE_DenormFlushToZero, 32);
+    }
     if (c->is_gs) {
         static const unsigned in_modes[5] = { SPV_MODE_InputPoints, SPV_MODE_InputLines, SPV_MODE_InputLinesAdjacency,
                                               SPV_MODE_Triangles, SPV_MODE_InputTrianglesAdjacency };

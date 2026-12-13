@@ -80,6 +80,7 @@ typedef struct tcase {
     unsigned ntex;
     unsigned nrt;
     bool cmp;                 /* depth-compare samplers */
+    bool bits;                /* compare bit patterns (ints / NaNs) */
     bool vte;                 /* use the pre-divided (window coordinate) VS */
     const float *expect;      /* nrt*4 floats */
     float tol;
@@ -130,7 +131,9 @@ static void run_case(tcase *t)
     for (i = 0; i < nrt * 4; i++) {
         float e = t->expect[i], g = out[i];
         float tol = t->tol > 0 ? t->tol : 1e-6f;
-        if (!(fabsf(e - g) <= tol * (1.0f + fabsf(e))) && !(isnan(e) && isnan(g))) {
+        if (t->bits) {
+            if (memcmp(&e, &g, 4) && !(isnan(e) && isnan(g) && (t->name[0] == 'I' || t->name[0] == 'M'))) ok = false;
+        } else if (!(fabsf(e - g) <= tol * (1.0f + fabsf(e))) && !(isnan(e) && isnan(g))) {
             ok = false;
         }
     }
@@ -140,9 +143,9 @@ static void run_case(tcase *t)
     } else {
         g_fail++;
         printf("FAIL %s: expected", t->name);
-        for (i = 0; i < nrt * 4; i++) printf(" %g", t->expect[i]);
+        for (i = 0; i < nrt * 4; i++) { uint32_t u; memcpy(&u, &t->expect[i], 4); printf(" %g(%08x)", t->expect[i], u); }
         printf("\n          got     ");
-        for (i = 0; i < nrt * 4; i++) printf(" %g", out[i]);
+        for (i = 0; i < nrt * 4; i++) { uint32_t u; memcpy(&u, &out[i], 4); printf(" %g(%08x)", out[i], u); }
         printf("\n");
         if (ps.log[0]) printf("          log: %s\n", ps.log);
     }
@@ -1241,7 +1244,7 @@ static void test_shadow(void)
     }
 }
 
-typedef struct vspec { unsigned off, fmt, numfmt, sgn, endian; unsigned dsel[4]; bool const_fields; } vspec;
+typedef struct vspec { unsigned off, fmt, numfmt, sgn, endian; unsigned dsel[4]; bool const_fields; unsigned sem; } vspec;
 
 static void vtx_run(const char *name, const vspec sp[4], const uint8_t *vdata, const float *expect, unsigned vfmt_key)
 {
@@ -1267,6 +1270,7 @@ static void vtx_run(const char *name, const vspec sp[4], const uint8_t *vdata, c
     di->stage[R600_STAGE_VS].vtx[0].addr = vaddr;
     di->stage[R600_STAGE_VS].vtx[0].size = 96;
     di->stage[R600_STAGE_VS].vtx[0].stride = 32;
+    di->stage[R600_STAGE_VS].vtx[1] = di->stage[R600_STAGE_VS].vtx[0];
     memset(fsdw, 0, sizeof(fsdw));
     fsdw[0] = 4;
     fsdw[1] = (0x02u << 23) | (3u << 10) | (1u << 31);
@@ -1276,6 +1280,11 @@ static void vtx_run(const char *name, const vspec sp[4], const uint8_t *vdata, c
         w[0] = vtx_w0(160, 0, 15);
         w[1] = vtx_w1(1 + k, sp[k].dsel, sp[k].fmt, sp[k].numfmt, sp[k].sgn);
         w[2] = sp[k].off | (sp[k].endian << 16) | (1 << 19);
+        if (sp[k].sem) {
+            w[0] = (w[0] & ~0x1fu) | 1;                   /* SEMANTIC fetch */
+            w[1] = (w[1] & ~0xffu) | sp[k].sem;          /* semantic id replaces the dst GPR field */
+            w[1] = (w[1] & ~((63u << 22) | (3u << 28) | (1u << 30))) | (1u << 21);
+        }
         if (sp[k].const_fields) {
             w[1] |= 1u << 21;      /* USE_CONST_FIELDS: format comes from the key */
             w[1] &= ~((63u << 22) | (3u << 28) | (1u << 30));
@@ -1292,6 +1301,12 @@ static void vtx_run(const char *name, const vspec sp[4], const uint8_t *vdata, c
     asm_finish(&vs, NULL, 0);
     init_key(&key, R600ISA_STAGE_VS);
     key.vtx_fmt[0] = vfmt_key;
+    for (k = 0; k < 4; k++) {
+        if (sp[k].sem) {
+            key.vtx_semantic[1] = sp[k].sem;       /* table index 1 -> resource 1 (same buffer), GPR 1 */
+            key.vtx_fmt[1] = 35 | (2 << 6) | (1 << 8);
+        }
+    }
     {
         r600isa_mem_reader r2;
         r600isa_mem_reader_init(&r2, vs.dw, vs.ndw, fsdw, 24);
@@ -1399,6 +1414,17 @@ static void test_vtx_formats(void)
         e2[4] = 51 / 255.0f; e2[5] = 0; e2[6] = 128 / 255.0f; e2[7] = 1;
         e2[8] = 1; e2[9] = 128 / 255.0f; e2[10] = 0; e2[11] = 1;
         vtx_run("vertex fetch USE_CONST_FIELDS from key (8_8_8_8 unorm)", s2, v2, e2, 26);
+    }
+    {
+        /* SEMANTIC fetch (semantic 7 -> table index 1 -> R1) followed by three normal fetches into R2..R4 */
+        static const vspec s4[4] = {
+            { 0, 0, 0, 0, 0, { 0, 1, 2, 3 }, true, 7 }, { 0, 35, 2, 1, 0, { 0, 1, 2, 3 } },
+            { 0, 35, 2, 1, 0, { 3, 2, 1, 0 } }, { 0, 35, 2, 1, 0, { 0, 0, 5, 5 } },
+        };
+        uint8_t v4[32] = { 0 };
+        float f4[4] = { 1.0f, 2.0f, 3.0f, 4.0f }, e4[16] = { 1, 2, 3, 4, 1, 2, 3, 4, 4, 3, 2, 1, 1, 1, 1, 1 };
+        memcpy(v4, f4, 16);
+        vtx_run("vertex SEMANTIC fetch via SQ_VTX_SEMANTIC table", s4, v4, e4, 0);
     }
 }
 
@@ -1707,6 +1733,236 @@ static void test_cb_fetch(void)
     free(p); free(di);
 }
 
+static void test_buffer_texture(void)
+{
+    asm_prog *p = new_prog();
+    r600_drawinfo *di = new_di();
+    a_alu g[5];
+    tcase t;
+    float e[4];
+    float *bm;
+    uint64_t addr = vkrun_alloc(g_vk, 4096, (void **)&bm);
+    unsigned k, s, off;
+    uint32_t w0, w1, w2;
+    static const unsigned d4[4] = { 0, 1, 2, 3 };
+
+    for (k = 0; k < 256; k++) bm[k] = 0.5f * k;
+#if R600_NUM_VTX_RES >= 32
+    di->stage[R600_STAGE_PS].vtx[16 + 0].addr = addr;
+    di->stage[R600_STAGE_PS].vtx[16 + 0].size = 4096;
+    di->stage[R600_STAGE_PS].vtx[16 + 0].stride = 16;
+#else
+    di->stage[R600_STAGE_PS].vtx[0].addr = addr;
+    di->stage[R600_STAGE_PS].vtx[0].size = 4096;
+    di->stage[R600_STAGE_PS].vtx[0].stride = 16;
+#endif
+    g[0] = A1(0x19, 1, 0, SLIT(3, 0));                        /* index 3 */
+    asm_group(p, g, 1);
+    asm_cf_alu_end(p, 8, 0, p->nclause / 2);
+    s = p->ncf;
+    asm_cf(p, 0, (0x02u << 23) | (1u << 31));
+    exp_ps(p, 0, 0, 1);
+    asm_finish(p, NULL, 0);
+    off = p->ndw;
+    if (off & 3) off += 4 - (off & 3);
+    w0 = (2u << 5) | (18u << 8) | (1u << 16) | (15u << 26);   /* NO_INDEX_OFFSET, resource 18 (buffer texture 0) */
+    w1 = vtx_w1(0, d4, 0, 0, 0) | (1u << 21);                /* USE_CONST_FIELDS */
+    w2 = 0 | (1 << 19);
+    p->dw[off] = w0; p->dw[off + 1] = w1; p->dw[off + 2] = w2; p->dw[off + 3] = 0;
+    p->ndw = off + 4;
+    p->dw[s * 2] = off / 2;
+    for (k = 0; k < 4; k++) e[k] = 0.5f * (3 * 4 + k);
+    memset(&t, 0, sizeof(t));
+    init_key(&t.key, R600ISA_STAGE_PS);
+    t.key.tex[18].dim = R600ISA_DIM_BUFFER;
+    t.key.tex[18].buf_fmt = 35 | (2 << 6) | (1 << 8);
+    t.name = "buffer texture VFETCH (USE_CONST_FIELDS, format from key)";
+    t.p = p; t.di = di; t.expect = e;
+    run_case(&t);
+    free(p); free(di);
+}
+
+#define NANBITS 0x7fc00000u
+static void bits_to(float *f, uint32_t v) { memcpy(f, &v, 4); }
+static uint32_t fb(float f) { uint32_t u; memcpy(&u, &f, 4); return u; }
+
+typedef struct egroup { a_alu a[5]; unsigned n; } egroup;
+
+/* run groups, constants c0 in C0, expect bit patterns in R0.xyzw */
+static void edge_case(const char *name, const egroup *gr, unsigned ng, const uint32_t c0[4], const uint32_t ex[4], bool flush)
+{
+    asm_prog *p = new_prog();
+    r600_drawinfo *di = new_di();
+    tcase t;
+    float e[4];
+    unsigned k;
+
+    for (k = 0; k < ng; k++) {
+        a_alu tmp[5];
+        memcpy(tmp, gr[k].a, sizeof(tmp));
+        asm_group(p, tmp, gr[k].n);
+    }
+    asm_cf_alu_end(p, 8, 0, p->nclause / 2);
+    exp_ps(p, 0, 0, 1);
+    asm_finish(p, NULL, 0);
+    PSCI(di, 0, c0[0], c0[1], c0[2], c0[3]);
+    for (k = 0; k < 4; k++) bits_to(&e[k], ex[k]);
+    memset(&t, 0, sizeof(t));
+    init_key(&t.key, R600ISA_STAGE_PS);
+    t.key.flush_denorms = flush;
+    t.name = name;
+    t.p = p; t.di = di; t.expect = e; t.bits = true;
+    run_case(&t);
+    free(p); free(di);
+}
+
+static void test_edge_semantics(void)
+{
+    egroup g[4];
+    uint32_t c[4], x[4];
+
+    memset(g, 0, sizeof(g));
+    /* MAX/MIN with NaN: legacy = (a > b ? a : b); DX10 = IEEE (NaN operand ignored) */
+    c[0] = NANBITS; c[1] = fb(1.0f); c[2] = 0; c[3] = 0;
+    g[0].a[0] = A2(0x03, 0, 0, S(A_C(0), 0), S(A_C(0), 1));      /* MAX(NaN, 1) -> 1 */
+    g[0].a[1] = A2(0x03, 0, 1, S(A_C(0), 1), S(A_C(0), 0));      /* MAX(1, NaN) -> NaN */
+    g[0].a[2] = A2(0x05, 0, 2, S(A_C(0), 0), S(A_C(0), 1));      /* MAX_DX10(NaN, 1) -> 1 */
+    g[0].a[3] = A2(0x05, 0, 3, S(A_C(0), 1), S(A_C(0), 0));      /* MAX_DX10(1, NaN) -> 1 */
+    g[0].n = 4;
+    x[0] = fb(1.0f); x[1] = NANBITS; x[2] = fb(1.0f); x[3] = fb(1.0f);
+    edge_case("MAX/MAX_DX10 NaN handling", g, 1, c, x, false);
+
+    /* float -> int / uint: truncation, saturation, NaN -> 0 */
+    memset(g, 0, sizeof(g));
+    c[0] = fb(-1.7f); c[1] = fb(3e9f); c[2] = NANBITS; c[3] = fb(-5.0f);
+    g[0].a[0] = A1(0x6b, 0, 0, S(A_C(0), 0)); g[0].n = 1;       /* FLT_TO_INT(-1.7) = -1 */
+    g[1].a[0] = A1(0x6b, 0, 1, S(A_C(0), 1)); g[1].n = 1;       /* FLT_TO_INT(3e9) = INT_MAX */
+    g[2].a[0] = A1(0x6b, 0, 2, S(A_C(0), 2)); g[2].n = 1;       /* FLT_TO_INT(NaN) = 0 */
+    g[3].a[0] = A1(0x79, 0, 3, S(A_C(0), 3)); g[3].n = 1;       /* FLT_TO_UINT(-5) = 0 */
+    x[0] = 0xffffffffu; x[1] = 0x7fffffffu; x[2] = 0; x[3] = 0;
+    edge_case("FLT_TO_INT/UINT truncate + saturate", g, 4, c, x, false);
+
+    /* reciprocal / rsq / log / exp special values */
+    memset(g, 0, sizeof(g));
+    c[0] = fb(-4.0f); c[1] = 0; c[2] = fb(-INFINITY); c[3] = 0;
+    g[0].a[0] = A1(0x67, 0, 0, S(A_C(0), 0)); g[0].n = 1;       /* RECIPSQRT_CLAMPED(-4) = 0.5 (uses |x|) */
+    g[1].a[0] = A1(0x64, 0, 1, S(A_C(0), 1)); g[1].n = 1;       /* RECIP_CLAMPED(0) = +FLT_MAX */
+    g[2].a[0] = A1(0x62, 0, 2, S(A_C(0), 1)); g[2].n = 1;       /* LOG_CLAMPED(0) = -FLT_MAX */
+    g[3].a[0] = A1(0x61, 0, 3, S(A_C(0), 2)); g[3].n = 1;       /* EXP_IEEE(-inf) = 0 */
+    x[0] = fb(0.5f); x[1] = 0x7f7fffffu; x[2] = 0xff7fffffu; x[3] = 0;
+    edge_case("RSQ_CLAMPED(|x|) RECIP_CLAMPED LOG_CLAMPED EXP", g, 4, c, x, false);
+    memset(g, 0, sizeof(g));
+    c[0] = fb(-4.0f); c[1] = 0; c[2] = 0; c[3] = 0;
+    g[0].a[0] = A1(0x69, 0, 0, S(A_C(0), 0)); g[0].n = 1;       /* RECIPSQRT_IEEE(-4) = NaN */
+    g[1].a[0] = A1(0x66, 0, 1, S(A_C(0), 1)); g[1].n = 1;       /* RECIP_IEEE(0) = +inf */
+    g[2].a[0] = A1(0x63, 0, 2, S(A_C(0), 1)); g[2].n = 1;       /* LOG_IEEE(0) = -inf */
+    g[3].a[0] = A1(0x6a, 0, 3, S(A_C(0), 0)); g[3].n = 1;       /* SQRT_IEEE(-4) = NaN */
+    x[0] = NANBITS; x[1] = 0x7f800000u; x[2] = 0xff800000u; x[3] = NANBITS;
+    edge_case("IEEE RSQ(neg)=NaN RECIP(0)=inf LOG(0)=-inf", g, 4, c, x, false);
+
+    /* SET*: float / DX10 (all-ones) / int variants, NaN rules */
+    memset(g, 0, sizeof(g));
+    c[0] = fb(2.0f); c[1] = fb(1.0f); c[2] = NANBITS; c[3] = 5;
+    g[0].a[0] = A2(0x0d, 0, 0, S(A_C(0), 0), S(A_C(0), 1));     /* SETGT_DX10(2,1) = 0xffffffff */
+    g[0].a[1] = A2(0x0e, 0, 1, S(A_C(0), 2), S(A_C(0), 1));     /* SETGE_DX10(NaN,1) = 0 */
+    g[0].a[2] = A2(0x0b, 0, 2, S(A_C(0), 2), S(A_C(0), 2));     /* SETNE(NaN,NaN) = 1.0 */
+    g[0].a[3] = A2(0x3a, 0, 3, S(A_C(0), 3), S(A_C(0), 3));     /* SETE_INT(5,5) = 0xffffffff */
+    g[0].n = 4;
+    x[0] = 0xffffffffu; x[1] = 0; x[2] = fb(1.0f); x[3] = 0xffffffffu;
+    edge_case("SETGT_DX10 / SETGE_DX10(NaN) / SETNE(NaN) / SETE_INT", g, 1, c, x, false);
+
+    /* SIN/COS: radians on R600/RV6xx, revolutions on R7xx */
+    memset(g, 0, sizeof(g));
+    {
+        bool r7 = r600isa_chip_is_r700(g_chip);
+        c[0] = fb(r7 ? 0.25f : 1.57079632679f); c[1] = fb(r7 ? 0.5f : 3.14159265359f); c[2] = c[3] = 0;
+        g[0].a[0] = A1(0x6e, 0, 0, S(A_C(0), 0)); g[0].n = 1;   /* SIN(quarter turn) = 1 */
+        g[1].a[0] = A1(0x6f, 0, 1, S(A_C(0), 1)); g[1].n = 1;   /* COS(half turn) = -1 */
+        g[2].a[0] = A1(0x19, 0, 2, S(A_0, 0)); g[2].n = 1;
+        g[3].a[0] = A1(0x19, 0, 3, S(A_0, 0)); g[3].n = 1;
+        x[0] = fb(1.0f); x[1] = fb(-1.0f); x[2] = 0; x[3] = 0;
+        edge_case(r7 ? "SIN/COS take revolutions (R7xx)" : "SIN/COS take radians (R6xx)", g, 4, c, x, false);
+    }
+
+    /* denormal flush (DenormFlushToZero execution mode when key.flush_denorms) */
+    memset(g, 0, sizeof(g));
+    c[0] = fb(1e-39f); c[1] = fb(1.0f); c[2] = c[3] = 0;
+    g[0].a[0] = A2(0x01, 0, 0, S(A_C(0), 0), S(A_C(0), 1));     /* MUL(denormal, 1) */
+    g[0].a[1] = A2(0x00, 0, 1, S(A_C(0), 0), S(A_C(0), 3));     /* ADD(denormal, 0) */
+    g[0].n = 2;
+    g[1].a[0] = A1(0x19, 0, 2, S(A_0, 0)); g[1].n = 1;
+    g[2].a[0] = A1(0x19, 0, 3, S(A_0, 0)); g[2].n = 1;
+    x[0] = 0; x[1] = 0; x[2] = 0; x[3] = 0;
+    edge_case("denormal inputs flushed with key.flush_denorms", g, 3, c, x, true);
+}
+
+static void test_scratch(void)
+{
+    asm_prog *p = new_prog();
+    r600_drawinfo *di = new_di();
+    a_alu g[5];
+    tcase t;
+    float e[4];
+    unsigned k, s, off;
+    bool r7 = r600isa_chip_is_r700(g_chip);
+
+    for (k = 0; k < 4; k++) g[k] = A1(0x19, 1, k, S(A_C(0), k));          /* R1 = C0 */
+    asm_group(p, g, 4);
+    g[0] = A1(0x19, 2, 0, SLIT(2, 0));                                    /* R2.x = 2 (index) */
+    asm_group(p, g, 1);
+    for (k = 0; k < 4; k++) g[k] = A1(0x19, 4, k, S(A_C(1), k));          /* R4 = C1 */
+    asm_group(p, g, 4);
+    asm_cf_alu_end(p, 8, 0, p->nclause / 2);
+    asm_cf(p, 3 | (0u << 13) | (1u << 15), (0xFu << 12) | (1u << 17) * 0 | (0x24u << 23) | (1u << 31));        /* WRITE base 3 <- R1 */
+    asm_cf(p, 5 | (1u << 13) | (4u << 15) | (2u << 23), (0xFu << 12) | (0x24u << 23) | (1u << 31));            /* WRITE_IND base 5 + R2.x <- R4 */
+    g[0] = A1(0x19, 1, 0, S(A_0, 0)); g[1] = A1(0x19, 1, 1, S(A_0, 0));
+    p->nclause += 0;
+    {
+        unsigned st = p->nclause;
+        asm_group(p, g, 2);
+        asm_cf_alu(p, 8, st, (p->nclause - st) / 2, 0, 0, 0);
+    }
+    s = p->ncf;
+    if (!r7) {
+        asm_cf(p, 3 | (2u << 13) | (5u << 15), (0xFu << 12) | (0x24u << 23) | (1u << 31));                    /* READ base 3 -> R5 */
+        asm_cf(p, 5 | (3u << 13) | (6u << 15) | (2u << 23), (0xFu << 12) | (0x24u << 23) | (1u << 31));        /* READ_IND base 5 + R2.x -> R6 */
+    } else {
+        asm_cf(p, 0, (0x02u << 23) | (1u << 10) | (1u << 31));                                                 /* VTX clause, 2 mem reads */
+    }
+    {
+        unsigned st = p->nclause;
+        g[0] = A1(0x19, 0, 0, S(A_R(5), 0)); g[1] = A1(0x19, 0, 1, S(A_R(5), 1));
+        g[2] = A1(0x19, 0, 2, S(A_R(6), 2)); g[3] = A1(0x19, 0, 3, S(A_R(6), 3));
+        asm_group(p, g, 4);
+        asm_cf_alu(p, 8, st, (p->nclause - st) / 2, 0, 0, 0);
+    }
+    exp_ps(p, 0, 0, 1);
+    asm_finish(p, NULL, 0);
+    if (r7) {
+        uint32_t *w;
+        off = p->ndw;
+        if (off & 3) off += 4 - (off & 3);
+        w = &p->dw[off];
+        w[0] = 2 | (3u << 5) | (0u << 8) | (0u << 12);                                 /* READ_SCRATCH direct */
+        w[1] = 5 | (0u << 9) | (1u << 12) | (2u << 15) | (3u << 18);
+        w[2] = 3;
+        w[4] = 2 | (3u << 5) | (1u << 12) | (2u << 16) | (0u << 24);                   /* indexed by R2.x */
+        w[5] = 6 | (0u << 9) | (1u << 12) | (2u << 15) | (3u << 18);
+        w[6] = 5;
+        p->ndw = off + 8;
+        p->dw[s * 2] = off / 2;
+    }
+    PSC(di, 0, 1.5f, 2.5f, 3.5f, 4.5f);
+    PSC(di, 1, 10.0f, 20.0f, 30.0f, 40.0f);
+    e[0] = 1.5f; e[1] = 2.5f; e[2] = 30.0f; e[3] = 40.0f;
+    memset(&t, 0, sizeof(t));
+    init_key(&t.key, R600ISA_STAGE_PS);
+    t.name = r7 ? "scratch: MEM_SCRATCH write + READ_SCRATCH fetch (R7xx)" : "scratch: MEM_SCRATCH write/read, indexed (R6xx)";
+    t.p = p; t.di = di; t.expect = e;
+    run_case(&t);
+    free(p); free(di);
+}
+
 static void run_all(void)
 {
     if (build_vs()) {
@@ -1749,6 +2005,9 @@ static void run_all(void)
     test_lit();
     test_geometry_shader();
     test_cb_fetch();
+    test_buffer_texture();
+    test_edge_semantics();
+    test_scratch();
 #if R600_DRAWINFO_VERSION >= 3
     test_streamout();
 #endif

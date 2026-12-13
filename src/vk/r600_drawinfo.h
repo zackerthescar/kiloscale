@@ -11,11 +11,11 @@
 #define R600_DRAWINFO_H
 #include <stdint.h>
 
-#define R600_DRAWINFO_VERSION 3
+#define R600_DRAWINFO_VERSION 4
 
 #define R600_NUM_KCACHE_BUFS   16   /* SQ_ALU_CONST_BUFFER 0..15 per stage */
 #define R600_NUM_CFILE_CONSTS 256   /* SQ_ALU_CONSTANT*_ registers per stage (vec4) */
-#define R600_NUM_VTX_RES       16   /* vertex-fetch buffer resources visible to the fetch shader */
+#define R600_NUM_VTX_RES       32   /* buffer resources: 0..15 vertex buffers (fetch shader), 16..31 texture buffers */
 #define R600_NUM_STAGES         3   /* 0 = PS, 1 = VS (incl. fetch shader), 2 = GS */
 
 enum { R600_STAGE_PS = 0, R600_STAGE_VS = 1, R600_STAGE_GS = 2 };

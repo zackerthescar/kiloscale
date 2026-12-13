@@ -75,11 +75,10 @@ try:
     ids = q.cfg_r(0)
     check("pci id 1002:9588", ids == 0x95881002, hex(ids))
     check("class VGA", (q.cfg_r(8) >> 8) == 0x030000, hex(q.cfg_r(8)))
-    q.cfg_w(0x10, BAR0); q.cfg_w(0x14, 0)
-    q.cfg_w(0x18, BAR2); q.cfg_w(0x1c, 0)
+    q.cfg_w(0x10, BAR0); q.cfg_w(0x18, BAR2)
     q.cfg_w(4, 0x7)
-    check("BAR0 64bit prefetch", (q.cfg_r(0x10) & 0xf) == 0xc, hex(q.cfg_r(0x10)))
-    check("BAR2 64bit", (q.cfg_r(0x18) & 0xf) == 0x4, hex(q.cfg_r(0x18)))
+    check("BAR0 32bit prefetch", (q.cfg_r(0x10) & 0xf) == 0x8, hex(q.cfg_r(0x10)))
+    check("BAR2 32bit", (q.cfg_r(0x18) & 0xf) == 0x0, hex(q.cfg_r(0x18)))
     check("BAR4 io", (q.cfg_r(0x20) & 1) == 1)
 
     # ---- register file ----

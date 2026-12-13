@@ -59,11 +59,23 @@ bool r600_mc_xlate(R600State *s, uint64_t gpu_addr, uint64_t *addr,
     }
 
     if (r600_rd(s, R6_VM_CONTEXT0_CNTL) & R6_ENABLE_CONTEXT) {
-        uint64_t start = (uint64_t)r600_rd(s, R6_VM_CONTEXT0_PAGE_TABLE_START_ADDR) << 12;
-        uint64_t end = ((uint64_t)r600_rd(s, R6_VM_CONTEXT0_PAGE_TABLE_END_ADDR) << 12) | 0xfff;
+        /* RV6xx register numbering (Linux r600d.h); the Mac kext programs the
+         * RV770-style block (0x153c/0x155c/0x157c) - honour whichever is set */
+        uint32_t base_reg = R6_VM_CONTEXT0_PAGE_TABLE_BASE_ADDR;
+        uint32_t start_reg = R6_VM_CONTEXT0_PAGE_TABLE_START_ADDR;
+        uint32_t end_reg = R6_VM_CONTEXT0_PAGE_TABLE_END_ADDR;
+        uint64_t start, end;
+
+        if (r600_rd(s, 0x157c) || r600_rd(s, 0x155c)) {
+            base_reg = 0x153c;
+            start_reg = 0x155c;
+            end_reg = 0x157c;
+        }
+        start = (uint64_t)r600_rd(s, start_reg) << 12;
+        end = ((uint64_t)r600_rd(s, end_reg) << 12) | 0xfff;
 
         if (gpu_addr >= start && gpu_addr <= end) {
-            uint64_t table_gpu = (uint64_t)r600_rd(s, R6_VM_CONTEXT0_PAGE_TABLE_BASE_ADDR) << 12;
+            uint64_t table_gpu = (uint64_t)r600_rd(s, base_reg) << 12;
             uint64_t pte_off, pte;
 
             if (!r600_vram_range(s, table_gpu + ((gpu_addr - start) >> 12) * 8,

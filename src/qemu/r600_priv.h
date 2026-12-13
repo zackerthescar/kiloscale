@@ -106,6 +106,7 @@ struct R600State {
     uint32_t hpd_mask;      /* which HPD pins sense a monitor */
     uint32_t heads;
     uint32_t chip_family;   /* r600_chip */
+    bool bar64;             /* 64-bit BAR0/BAR2 (default: 32-bit, Mac needs <4G) */
     bool accel;             /* run draws through the Vulkan renderer */
     bool dce3;              /* DCE3 display (RV620+); RV610/RV630 are DCE2 */
     I2CDDCState ddc;

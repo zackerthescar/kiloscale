@@ -11,7 +11,8 @@ ls /dev/dri >dri.txt 2>&1
 lspci -nn | grep -q '1002:' || export WLR_RENDERER_ALLOW_SOFTWARE=1 KMSCUBE_SW=1
 shot before
 # 1. kmscube (direct KMS/GBM), 8 s
-timeout 12 kmscube -D /dev/dri/card0 >kmscube.txt 2>&1 &
+# kmscube treats stdin EOF as 'user interrupted'; keep stdin open
+( sleep 14 | timeout 12 kmscube -D /dev/dri/card0 >kmscube.txt 2>&1 ) &
 kp=$!; sleep 6; shot kmscube; wait $kp; echo "kmscube rc=$?" >>kmscube.txt
 # 2. cage (wlroots) running glxgears via Xwayland
 ( timeout 25 cage -- glxgears >cage.txt 2>&1; echo "cage rc=$?" >>cage.txt ) &

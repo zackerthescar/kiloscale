@@ -82,7 +82,23 @@ fetches (implicit derivatives) execute for helper/inactive invocations like on h
   Only vertex stream 0. DrawInfo stage for ES = VS, for GS = GS. key.gs_in_prim/gs_out_prim/gs_max_vertices come from VGT registers.
 * **Resource ids** are stage-relative; Mesa puts constant buffers at 0..17 (0..14 user, 15 info, 16 LDS info, 17 GS ring) and textures at 18+;
   key->tex[] is indexed by that id (R600ISA_MAX_TEX = 64). Indirect constant-buffer reads (`VFETCH` NO_INDEX_OFFSET, buffer_id < 15) are served from DrawInfo kcache[bank].
-* Not implemented: `MEM_EXPORT`/`MEM_SCRATCH`, vertex streams > 0, 64-bit float ALU (RV770 DP ops).
+* **Buffer textures** (Mesa R6xx): `VFETCH`, `fetch_type NO_INDEX_OFFSET`, `buffer_id = 18 + unit`, `USE_CONST_FIELDS`; the element format comes from
+  `key->tex[id].buf_fmt` (dim must be `R600ISA_DIM_BUFFER`), data from `DrawInfo.stage[s].vtx[(R600_NUM_VTX_RES >= 32 ? 16 : 0) + unit]`. Texture-buffer sizes/format masks are
+  read by the shader itself from driver constant buffer 15 (ordinary kcache reads). `GET_BUFFER_RESINFO` and `SET_TEXTURE_OFFSETS` are Evergreen-only (not in Mesa's R6xx/R7xx tables) and are not implemented.
+* **SEMANTIC fetch**: resolves through `key->vtx_semantic[n]` (SQ_VTX_SEMANTIC_n, low byte = semantic id); resource n, destination GPR n (hardware pairing approximated; warning emitted).
+* `GET_COMP_TEX_LOD` (`GET_LOD`, op 6) = `OpImageQueryLod` -> (clamped lod, unclamped lod, 0, 0).
+* Precision/edge semantics: legacy `MAX/MIN` = `a > b ? a : b` (NaN in either operand -> b), `*_DX10` = IEEE (NaN operand ignored); `FLT_TO_INT/UINT` truncate and saturate, NaN -> 0;
+  `RECIPSQRT_CLAMPED/FF` use |x|, `RECIPSQRT_IEEE`/`SQRT_IEEE` of negatives = NaN; `RECIP_CLAMPED/LOG_CLAMPED` clamp to +-FLT_MAX; `SET*_DX10`/INT/UINT produce all-ones;
+  `SIN/COS` take radians on R600/RV6xx and *revolutions* on R7xx (Mesa tgsi_setup_trig); `key->flush_denorms` adds `DenormFlushToZero` (device needs shaderDenormFlushToZeroFloat32).
+  All covered by `test_edge_semantics` on the GPU.
+* **Scratch** (register spills / indirect temp arrays): R6xx `MEM_SCRATCH` CF with type WRITE/WRITE_IND/READ/READ_IND, R7xx `MEM_SCRATCH` writes + `READ_SCRATCH`
+  (MEM_RD fetch, mem_inst 2). Implemented as a per-invocation Function array (`key->scratch_dwords`, default 1024 dwords), vec4 granularity, indexed access clamped to the array size.
+  No DrawInfo involvement (the hardware scratch ring is per-thread, so a private array is semantically identical).
+* **Async translation:** `r600isa_translate_start/job_done/job_finish` snapshot the programs on the caller thread (reader never runs on the worker), translate on a thread.
+* **Performance:** translation is a few microseconds for real shaders (kmscube VS, 134 dw: 0.035 ms) and 0.55 ms for a synthetic 2000-group (16k dw) shader, 2.1 ms for 8000 groups
+  (`tests/isa/bench_translate.c`); the SPIR-V constant/type cache is a hash table. The Vulkan driver's SPIR-V compile dominates, not the translator.
+* Not implemented: `MEM_EXPORT` (R7xx memory export: no known graphics user and no DrawInfo export-buffer definition), GS vertex streams > 0 (MEM_RING1..3 / stream
+  select are Evergreen-only; R6xx has one GS stream), 64-bit float ALU (RV770 DP ops).
 
 ## Semantic decisions needing hardware confirmation (flagged)
 * `CUBE` returns `(t, s, 2*major, face)` (GL face table: +X -X +Y -Y +Z -Z = 0..5, sc/tc per GL spec); cube fetches read `(s', t', face)` from

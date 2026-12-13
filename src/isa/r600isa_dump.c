@@ -36,12 +36,15 @@ size_t r600isa_key_pack(const r600isa_key *k, uint32_t *w)
     w[n++] = ps ? k->cb_shader_mask : 0;
     for (i = 0; i < 8; i++) w[n++] = ps ? k->color_export_type[i] : 0;
     for (i = 0; i < R600ISA_MAX_TEX; i++) {
-        w[n++] = k->tex[i].dim | ((uint32_t)k->tex[i].type << 8) | ((k->tex[i].depth ? 1u : 0) << 16);
+        w[n++] = k->tex[i].dim | ((uint32_t)k->tex[i].type << 8) | ((k->tex[i].depth ? 1u : 0) << 16) |
+                 ((uint32_t)(k->tex[i].buf_fmt & 0xfff) << 17);
     }
-    w[n++] = (k->ps_depth_export_allowed ? 1u : 0) | (k->robust_buffers ? 2u : 0) | (k->dual_source ? 4u : 0);
+    w[n++] = (k->ps_depth_export_allowed ? 1u : 0) | (k->robust_buffers ? 2u : 0) | (k->dual_source ? 4u : 0) | (k->flush_denorms ? 8u : 0);
     for (i = 0; i < 8; i++) w[n++] = k->reserved[i];
     for (i = 0; i < 16; i++) w[n++] = (vs || k->stage == R600ISA_STAGE_ES) ? k->vtx_fmt[i] : 0;
+    for (i = 0; i < 32; i++) w[n++] = (vs || k->stage == R600ISA_STAGE_ES) ? k->vtx_semantic[i] : 0;
     w[n++] = k->stage == R600ISA_STAGE_GS ? (k->gs_in_prim | ((uint32_t)k->gs_out_prim << 8) | ((uint32_t)k->gs_max_vertices << 16)) : 0;
+    w[n++] = k->scratch_dwords;
     return n;
 }
 
@@ -84,18 +87,30 @@ int r600isa_key_unpack(r600isa_key *k, const uint32_t *w, size_t nwords)
         k->tex[i].dim = t & 0xff;
         k->tex[i].type = (t >> 8) & 0xff;
         k->tex[i].depth = (t >> 16) & 1;
+        k->tex[i].buf_fmt = (t >> 17) & 0xfff;
     }
     t = w[n++];
     k->ps_depth_export_allowed = t & 1;
     k->robust_buffers = (t >> 1) & 1;
     k->dual_source = (t >> 2) & 1;
+    k->flush_denorms = (t >> 3) & 1;
     for (i = 0; i < 8; i++) k->reserved[i] = w[n++];
-    if (nwords >= n + 17) {
+    if (nwords == n + 17) {          /* version 3 layout: vtx_fmt[16], gs word */
         for (i = 0; i < 16; i++) k->vtx_fmt[i] = w[n++];
         t = w[n++];
         k->gs_in_prim = t & 0xff;
         k->gs_out_prim = (t >> 8) & 0xff;
         k->gs_max_vertices = t >> 16;
+    } else if (nwords >= n + 16 + 32 + 1) {
+        for (i = 0; i < 16; i++) k->vtx_fmt[i] = w[n++];
+        for (i = 0; i < 32; i++) k->vtx_semantic[i] = w[n++];
+        t = w[n++];
+        k->gs_in_prim = t & 0xff;
+        k->gs_out_prim = (t >> 8) & 0xff;
+        k->gs_max_vertices = t >> 16;
+        if (nwords > n) {
+            k->scratch_dwords = w[n++];
+        }
     }
     return 0;
 }
@@ -229,7 +244,7 @@ int r600isa_dump_parse(const uint8_t *buf, size_t size, r600isa_dump *out)
     const uint32_t *w = (const uint32_t *)buf;
     uint64_t need;
 
-    if (size < 24 || ((uintptr_t)buf & 3) || w[0] != DUMP_MAGIC || w[1] != R600ISA_KEY_VERSION) {
+    if (size < 24 || ((uintptr_t)buf & 3) || w[0] != DUMP_MAGIC || (w[1] != R600ISA_KEY_VERSION && w[1] != 3)) {
         return -1;
     }
     need = 6ull + w[2] + (uint64_t)w[3] + w[4] + w[5];

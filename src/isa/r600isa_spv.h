@@ -230,6 +230,8 @@
 #define SPV_MODE_OutputLineStrip 28
 #define SPV_MODE_OutputTriangleStrip 29
 #define SPV_MODE_Invocations 0
+#define SPV_CAP_DenormFlushToZero 4465
+#define SPV_MODE_DenormFlushToZero 4460
 #define SPV_MAGIC 0x07230203u
 #define SPV_VERSION_1_5 0x00010500u
 #define SPV_ADDR_PHYS64 5348

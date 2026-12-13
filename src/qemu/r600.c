@@ -394,11 +394,15 @@ static void r600_realize(PCIDevice *pdev, Error **errp)
                           R600_MMIO_SIZE);
     memory_region_init_alias(&s->io, OBJECT(s), "r600.io", &s->mmio, 0, 0x100);
 
-    pci_register_bar(pdev, 0, PCI_BASE_ADDRESS_SPACE_MEMORY |
-                     PCI_BASE_ADDRESS_MEM_PREFETCH |
-                     PCI_BASE_ADDRESS_MEM_TYPE_64, &s->vram);
-    pci_register_bar(pdev, 2, PCI_BASE_ADDRESS_SPACE_MEMORY |
-                     PCI_BASE_ADDRESS_MEM_TYPE_64, &s->mmio);
+    {
+        /* Mac OS X 10.6 cannot map BARs above 4 GiB: default to 32-bit BARs */
+        uint8_t t = s->bar64 ? PCI_BASE_ADDRESS_MEM_TYPE_64 :
+                               PCI_BASE_ADDRESS_MEM_TYPE_32;
+
+        pci_register_bar(pdev, 0, PCI_BASE_ADDRESS_SPACE_MEMORY |
+                         PCI_BASE_ADDRESS_MEM_PREFETCH | t, &s->vram);
+        pci_register_bar(pdev, 2, PCI_BASE_ADDRESS_SPACE_MEMORY | t, &s->mmio);
+    }
     pci_register_bar(pdev, 4, PCI_BASE_ADDRESS_SPACE_IO, &s->io);
 
     conf[PCI_INTERRUPT_PIN] = 1;
@@ -456,6 +460,7 @@ static const Property r600_props[] = {
     DEFINE_PROP_UINT32("heads", R600State, heads, 1),
     DEFINE_PROP_BOOL("dce3", R600State, dce3, false),
     DEFINE_PROP_BOOL("accel", R600State, accel, true),
+    DEFINE_PROP_BOOL("bar64", R600State, bar64, false),
     DEFINE_EDID_PROPERTIES(R600State, ddc.edid_info),
 };
 

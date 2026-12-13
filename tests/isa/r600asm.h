@@ -5,13 +5,17 @@
 #include <string.h>
 #include "r600isa.h"
 
+#ifndef ASM_MAX_DW
+#define ASM_MAX_DW 2048
+#endif
+
 typedef struct asm_prog {
-    uint32_t dw[2048];
+    uint32_t dw[ASM_MAX_DW];
     unsigned ncf;           /* number of CF instructions emitted */
     unsigned ndw;           /* dwords used (CF area + clauses) */
     unsigned cf_base;       /* dword offset where clauses start (set by asm_finish) */
-    uint32_t cf[512][2];
-    uint32_t clauses[1536];
+    uint32_t cf[ASM_MAX_DW / 4][2];
+    uint32_t clauses[ASM_MAX_DW * 3 / 4];
     unsigned nclause;
 } asm_prog;
 
