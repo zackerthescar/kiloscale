@@ -47,7 +47,12 @@ else:  # incomplete run: metadata/tests/*.json
         try:
             for k, v in json.load(open(os.path.join(d, n))).items(): tests[k] = v
         except Exception: pass
+fl = open(os.environ.get("R=", "") or (os.environ.get("R","/results")+"/piglit-failures.txt"), "w")
 c = collections.Counter(t.get("result", "?") for t in tests.values())
+for k, t in sorted(tests.items()):
+    if t.get("result") not in ("pass", "skip", "notrun"):
+        fl.write("=== %s [%s] time=%s\ncmd: %s\n%s\n%s\n\n" % (k, t.get("result"), t.get("time", {}).get("end", 0) - t.get("time", {}).get("start", 0) if isinstance(t.get("time"), dict) else "", t.get("command", ""), (t.get("out") or "")[-1500:], (t.get("err") or "")[-1500:]))
+fl.close()
 print("total", len(tests), dict(c))
 for st in ("fail", "crash", "timeout", "warn", "incomplete"):
     for k, t in sorted(tests.items()):

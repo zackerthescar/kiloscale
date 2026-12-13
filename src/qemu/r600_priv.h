@@ -9,6 +9,7 @@
 #include "qemu/osdep.h"
 #include "qemu/thread.h"
 #include "qemu/timer.h"
+#include "qemu/queue.h"
 #include "qemu/units.h"
 #include "qom/object.h"
 #include "hw/pci/pci_device.h"
@@ -102,10 +103,15 @@ struct R600State {
     /* properties */
     uint32_t vram_mb;
     uint32_t debug;
+    char *trace_file;       /* full register access trace */
+    FILE *trace_fp;
+    QemuMutex trace_lock;
+    uint64_t trace_seq;
     uint32_t ddc_mask;      /* which GPIO DDC blocks have the monitor */
     uint32_t hpd_mask;      /* which HPD pins sense a monitor */
     uint32_t heads;
     uint32_t chip_family;   /* r600_chip */
+    uint32_t chip_rev_reg;  /* value of reg 0x5564 (rev in [31:28]) */
     bool bar64;             /* 64-bit BAR0/BAR2 (default: 32-bit, Mac needs <4G) */
     bool accel;             /* run draws through the Vulkan renderer */
     bool dce3;              /* DCE3 display (RV620+); RV610/RV630 are DCE2 */
@@ -160,6 +166,15 @@ struct R600State {
     uint64_t draws_rejected;
     uint64_t flush_serial;   /* bumped when renderer output reached VRAM */
 
+    /* async fences */
+    QemuThread fence_thread;
+    QemuMutex fence_lock;
+    QemuCond fence_cond, fence_drained;
+    QSIMPLEQ_HEAD(, R600FenceOp) fence_q;
+    bool fence_stop, fence_thread_running;
+    uint64_t draws_submitted;
+    uint64_t last_point;
+
     /* Vulkan renderer (src/vk); all r600vk_* calls are serialised by rv_lock */
     r600vk *rv;
     bool rv_failed;
@@ -192,6 +207,7 @@ uint32_t r600_reg_read(R600State *s, uint32_t off);
 void r600_reg_write(R600State *s, uint32_t off, uint32_t val);
 void r600_reg_write_cp(R600State *s, uint32_t off, uint32_t val);
 void r600_update_irq(R600State *s);
+void r600_set_cp_thread(void);
 void r600_raise_irq(R600State *s);
 
 /* r600_mc.c */
@@ -238,6 +254,25 @@ void r600_vram_dirty_collect(R600State *s, bool force);
 bool r600_vram_test_clear(R600State *s, unsigned long *bm, uint64_t off,
                           uint64_t len);
 void r600_tiling_config(R600State *s, r600vk_config *cfg);
+
+/* r600_fence.c: asynchronous fence side effects */
+enum { R600_FENCE_MEM = 1, R600_FENCE_TIMESTAMP, R600_FENCE_REG };
+
+typedef struct R600FenceOp {
+    QSIMPLEQ_ENTRY(R600FenceOp) next;
+    uint64_t point;
+    uint32_t kind;
+    uint64_t addr;
+    uint64_t value;
+    uint32_t nbytes;
+    uint32_t reg;
+    bool irq;               /* raise the CP EOP interrupt afterwards */
+} R600FenceOp;
+
+void r600_fence_init(R600State *s);
+void r600_fence_exit(R600State *s);
+void r600_fence_post(R600State *s, const R600FenceOp *op);
+void r600_fence_drain(R600State *s);
 
 /* r600_draw.c: 3D state capture and renderer hook */
 r600vk *r600_rv_get(R600State *s);

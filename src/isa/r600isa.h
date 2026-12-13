@@ -300,7 +300,8 @@ typedef struct r600isa_key {
     /* Viewport transform (VS only): PA_CL_VTE_CNTL. VTX_XY_FMT[8] / VTX_Z_FMT[9] / VTX_W0_FMT[10] make the VS
      * position export already-divided; it is converted to Vulkan clip space using DrawInfo.viewport_xform
      * = {xscale, xoff, yscale, yoff, zscale, zoff}:
-     *   w = W0_FMT ? 1/P.w : P.w;  if XY_FMT: G.xy = ((P.xy - off)/scale) * w;  if Z_FMT: G.z = ((P.z - zoff)/zscale) * w;  G.w = w */
+     *   W0_FMT=1: incoming w is a normal clip w (Mesa GL: vte = 0x43f, XY/Z_FMT clear -> G = P); W0_FMT=0: incoming w is already 1/w
+     *   w = W0_FMT ? P.w : 1/P.w;  if XY_FMT: G.xy = ((P.xy - off)/scale) * w;  if Z_FMT: G.z = ((P.z - zoff)/zscale) * w;  G.w = w */
     uint32_t pa_cl_vte_cntl;
     /* Descriptor numbering: bindings are assigned sequentially from first_binding in set `descriptor_set`,
      * so VS and PS translations can use disjoint numbers (e.g. VS 0.., PS 32..). */

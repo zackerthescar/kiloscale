@@ -1293,7 +1293,8 @@ def build_rom(chip='rv630', vram_mb=256, subsys=(0x1002, 0x9588), rom_kb=64):
 
     # --- legacy header
     put(0x00, b'\x55\xaa')
-    img[2] = rom_kb * 2                           # size in 512 byte blocks
+    blocks = min(rom_kb * 2, 255)                 # size byte in 512 byte blocks (max 127.5 KiB; QEMU pads to the pow2 BAR size)
+    img[2] = blocks
     put(0x03, b'\xe9' + struct.pack('<h', 0x80 - 6))   # jmp init stub
     put(0x18, struct.pack('<H', 0xb0))            # PCIR offset
     put(0x1e, b'IBM VGA Compatible\0')
@@ -1307,7 +1308,7 @@ def build_rom(chip='rv630', vram_mb=256, subsys=(0x1002, 0x9588), rom_kb=64):
     put(0x80, b'\x31\xc0\xcb')
     # --- PCIR (PCI 2.3 data structure, revision 0)
     put(0xb0, b'PCIR' + struct.pack('<HHHHBBBBHHBBH', 0x1002, ci['device'], 0, 0x18, 0, 0x00, 0x00, 0x03,
-                                    rom_kb * 2, 0, 0, 0x80, 0))
+                                    blocks, 0, 0, 0x80, 0))
     # --- strings
     msg = ('\r\n\r\nKiloScale %s XT GDDR4 %dM 800e/1100m\r\n' % (ci['name'], vram_mb)).encode()
     strs = bytearray()

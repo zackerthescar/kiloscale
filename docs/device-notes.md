@@ -41,3 +41,18 @@ Owner: device. Status as of milestone 1.
 ## Not yet done
 tiled scanout (detile), 8bpp/64bpp scanout, legacy VGA, HW I2C engine, D2 vline irq, UVD, renderer hook, HDMI/audio regs,
 migration (device is not migratable), RS780/RV770 register-address variants (`chip_family` is only stored).
+
+## Update: 3D / Mac bring-up notes
+* BARs are **32-bit by default** (`bar64=on` for 64-bit): Snow Leopard's IOPCIFamily cannot map BAR0 above 4 GiB
+  (`mapPCISubRange(BAR0)` failed -> NULL deref in ATI2600Controller::initializeResources). Linux radeon works with either.
+* ROM_INDEX/ROM_DATA (0xA8/0xAC): byte index, dword read, auto-increment, backed by `romfile`.
+* DDC lines (Apple numbering): line0 0x7e40, line1 0x7e50, line2 0x7e60, line3 0x7e00 (MASK/A/EN/Y at +0/4/8/0xc, clk bit0, data bit8);
+  `ddc_mask` bit n = monitor reachable on line n. HW I2C engine (0x7d30..0x7d74): FIFO model, see `r600_display.c`.
+* GART: the Mac kext programs the RV770-numbered page-table registers (0x153c/0x155c/0x157c); both sets are honoured.
+* 3D: `accel=on` (default). DRAW_* snapshot -> `r600vk_draw` on the GPU thread; EOP fence -> `r600vk_sync_gart`; CP_DMA/DMA copies ->
+  `r600vk_wait_idle`; CPU writes to VRAM are fanned out from the KVM dirty bitmap (DIRTY_MEMORY_VGA) to `r600vk_dirty` and to the display;
+  display try-locks the renderer and calls `r600vk_sync(scanout)`. Debug env: `R600_DUMP_PPM=path` (dump scanout via r600vk),
+  `R600VK_TRACE=1`, `R600VK_DUMP_DIR`. `debug=0x40` traces renderer calls with ms timestamps.
+* Register trace for reverse engineering: `-device r600,debug=1 -d unimp -D log` prints every register read/write (`r600 <ms>: rd/wr 0x... = ...`).
+* SL status: ATI2600Controller loads (after 32-bit BARs); ATIRadeonX2000 then panics (NULL deref) after reading CONFIG_MEMSIZE, APER_SIZE,
+  D1GRPH_PRIMARY and the unknown register 0x5564 -> being analysed by atombios.

@@ -53,6 +53,7 @@ fetches (implicit derivatives) execute for helper/inactive invocations like on h
 
 ## Key fields added after review with the vulkan agent
 * `pa_cl_vte_cntl` (VTX_XY/Z/W0_FMT) + `DrawInfo.viewport_xform`: pre-divided (window-coordinate) VS outputs are converted to Vulkan clip space.
+  **W0_FMT=1 means the incoming w is a normal clip w** (Mesa GL: vte=0x43f, position left unchanged); W0_FMT=0 means w is already 1/w (EXA window-space). Regression: `VS clip-space position ... 0x43f`.
 * `first_binding` / `descriptor_set`: disjoint descriptor numbering for VS and PS.
 * `sx_alpha_test_control`: fixed-function alpha test implemented in the PS (`DrawInfo.alpha_ref`, demote).
 * `use_spi_vs_out_id` + `spi_vs_out_id[10]`: PS input semantic -> VS param mapping straight from the SPI registers; unmatched inputs use `DEFAULT_VAL`;

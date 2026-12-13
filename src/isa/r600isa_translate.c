@@ -1973,7 +1973,7 @@ static void export_values(tctx *c, unsigned exp_type, unsigned base, const uint3
             if ((c->key->pa_cl_vte_cntl & 0x700) && wr[0] && wr[1] && wr[2] && wr[3]) {
                 /* pre-divided position outputs (see r600isa_key.pa_cl_vte_cntl) */
                 uint32_t wv = fv[3];
-                if (c->key->pa_cl_vte_cntl & (1u << 10)) {
+                if (!(c->key->pa_cl_vte_cntl & (1u << 10))) {   /* W0_FMT=0: incoming w is already 1/w */
                     wv = fop2(c, SPV_OP_FDiv, c->c_f32_1, fv[3]);
                 }
                 if (c->key->pa_cl_vte_cntl & (1u << 8)) {

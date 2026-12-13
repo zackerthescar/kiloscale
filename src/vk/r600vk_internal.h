@@ -110,6 +110,7 @@ struct r600vk {
     r600vk_host_iface host;
     r600vk_config cfg;
     VkInstance inst;
+    VkDebugUtilsMessengerEXT dbg;
     VkPhysicalDevice phys;
     VkPhysicalDeviceMemoryProperties memprops;
     VkPhysicalDeviceProperties props;
@@ -152,6 +153,7 @@ struct r600vk {
     VkShaderModule rect_gs;
     uint64_t stamp;
     uint64_t gen;
+    uint64_t point;
     bool trace;
     const char *dump_dir;
     uint32_t dump_max, dump_count;

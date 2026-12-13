@@ -21,13 +21,13 @@ ROM = bytes.fromhex("112233445566")
 R600_PCI_PATH = "PciRoot(0x0)/Pci(0x4,0x0)"
 
 
-def r600_device_properties(model="RV630"):
+def r600_device_properties(model="RV630", rom_path=None):
     """DeviceProperties an Apple ATI2600 stack expects (see docs/guest-mac-notes.md).
 
     The real MacPro3,1 firmware injects these for the HD 2600 XT; on QEMU the
     ATI driver otherwise has no EFI-provided identity.  Values are DRAFT.
     """
-    return {
+    props = {
         R600_PCI_PATH: {
             "model": b"ATI Radeon HD 2600 XT",
             "device_type": b"ATY,RV630",
@@ -41,9 +41,15 @@ def r600_device_properties(model="RV630"):
             "hda-gfx": b"onboard-1",
         }
     }
+    # ATIRadeonX2000 init needs the VBIOS as ATY,bin_image (verified by atombios agent: SL boots to
+    # desktop with -device r600 + -vga std only with it).  Build: python3 tools/atombios/mkatom.py -o .build/r600.rom
+    if rom_path:
+        with open(rom_path, "rb") as f:
+            props[R600_PCI_PATH]["ATY,bin_image"] = f.read()
+    return props
 
 
-def build(sample, *, os_name, boot_args, arch64=True, r600=False, picker="Builtin",
+def build(sample, *, os_name, boot_args, arch64=True, r600=False, rom_path=None, picker="Builtin",
           resolution="1024x768@32", timeout=0, smbios="MacPro3,1", debug=True):
     c = copy.deepcopy(sample)
 
@@ -131,7 +137,7 @@ def build(sample, *, os_name, boot_args, arch64=True, r600=False, picker="Builti
     u["ConnectDrivers"] = True
 
     # --- DeviceProperties
-    c["DeviceProperties"]["Add"] = r600_device_properties() if r600 else {}
+    c["DeviceProperties"]["Add"] = r600_device_properties(rom_path=rom_path) if r600 else {}
     c["DeviceProperties"]["Delete"] = {}
     return c
 

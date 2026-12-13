@@ -102,7 +102,7 @@ static void put_prog(r600_draw *d, uint64_t gpu, uint32_t reg, const uint32_t *d
 
 static void set_vbo(r600_draw *d, uint64_t gpu, const float *v, size_t nbytes, unsigned stride)
 {
-    uint32_t *res = d->resource[R600_RES_VS_FIRST];
+    uint32_t *res = r600_res(d, R600_RES_VS_FIRST);
 
     memcpy(vram + (gpu - GPU_BASE), v, nbytes);
     res[0] = (uint32_t)gpu;
@@ -201,7 +201,7 @@ static void test_copy(r600vk *rv, int mode, bool normalized)
     CTX(d, 0x28644) = 0;                        /* SPI_PS_INPUT_CNTL_0: semantic 0 */
     CTX(d, 0x28614) = 0;                        /* SPI_VS_OUT_ID_0 */
     {
-        uint32_t *res = d->resource[R600_RES_PS_FIRST];
+        uint32_t *res = r600_res(d, R600_RES_PS_FIRST);
 
         res[0] = 1 | 1 << 3 | (S / 8 - 1) << 8 | (S - 1) << 19;
         res[1] = (S - 1) | 26u << 26;

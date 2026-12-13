@@ -22,6 +22,19 @@ void rv_log(r600vk *rv, int level, const char *fmt, ...)
     }
 }
 
+static VKAPI_ATTR VkBool32 VKAPI_CALL dbg_cb(VkDebugUtilsMessageSeverityFlagBitsEXT sev,
+                                              VkDebugUtilsMessageTypeFlagsEXT type,
+                                              const VkDebugUtilsMessengerCallbackDataEXT *cb, void *user)
+{
+    (void)sev;
+    (void)type;
+    if (strstr(cb->pMessage, "has no Output declared there") || strstr(cb->pMessage, "Mismatch in BuiltIn blocks")) {
+        return VK_FALSE;        /* rect-list GS declares all 16 varying slots */
+    }
+    rv_log(user, 0, "VALIDATION: %s", cb->pMessage);
+    return VK_FALSE;
+}
+
 static bool has_ext(const VkExtensionProperties *p, uint32_t n, const char *name)
 {
     for (uint32_t i = 0; i < n; i++) {
@@ -328,6 +341,8 @@ r600vk *r600vk_create(const r600vk_host_iface *host, const r600vk_config *cfg)
         .apiVersion = VK_API_VERSION_1_3,
     };
     const char *layers[1] = { "VK_LAYER_KHRONOS_validation" };
+    const char *inst_exts[1] = { VK_EXT_DEBUG_UTILS_EXTENSION_NAME };
+    bool use_dbg = false;
     VkInstanceCreateInfo ici = { .sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
                                  .pApplicationInfo = &app };
     uint32_t next = 0, nq = 0;
@@ -349,6 +364,9 @@ r600vk *r600vk_create(const r600vk_host_iface *host, const r600vk_config *cfg)
     } else {
         rv->cfg.device_index = -1;
     }
+    if (getenv("R600VK_VALIDATION")) {
+        rv->cfg.flags |= R600VK_CFG_VALIDATION;
+    }
     if (rv->cfg.flags & R600VK_CFG_VALIDATION) {
         uint32_t nl = 0;
         VkLayerProperties *lp;
@@ -364,11 +382,29 @@ r600vk *r600vk_create(const r600vk_host_iface *host, const r600vk_config *cfg)
         if (found) {
             ici.enabledLayerCount = 1;
             ici.ppEnabledLayerNames = layers;
+            ici.enabledExtensionCount = 1;
+            ici.ppEnabledExtensionNames = inst_exts;
+            use_dbg = true;
         }
     }
     if (vkCreateInstance(&ici, NULL, &rv->inst) != VK_SUCCESS) {
         rv_log(rv, 0, "vkCreateInstance failed");
         goto err;
+    }
+    if (use_dbg) {
+        PFN_vkCreateDebugUtilsMessengerEXT cm = (PFN_vkCreateDebugUtilsMessengerEXT)
+            vkGetInstanceProcAddr(rv->inst, "vkCreateDebugUtilsMessengerEXT");
+        VkDebugUtilsMessengerCreateInfoEXT mi = {
+            .sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT,
+            .messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT |
+                               VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT,
+            .messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT |
+                           VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT,
+            .pfnUserCallback = dbg_cb, .pUserData = rv,
+        };
+        if (cm) {
+            cm(rv->inst, &mi, NULL, &rv->dbg);
+        }
     }
     if (!pick_device(rv)) {
         rv_log(rv, 0, "no Vulkan 1.3 device");
@@ -573,6 +609,9 @@ void r600vk_destroy(r600vk *rv)
         vkDestroyDevice(rv->dev, NULL);
     }
     if (rv->inst) {
+        if (rv->dbg) {
+            ((PFN_vkDestroyDebugUtilsMessengerEXT)vkGetInstanceProcAddr(rv->inst, "vkDestroyDebugUtilsMessengerEXT"))(rv->inst, rv->dbg, NULL);
+        }
         vkDestroyInstance(rv->inst, NULL);
     }
     free(rv);

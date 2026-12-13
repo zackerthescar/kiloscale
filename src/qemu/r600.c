@@ -17,6 +17,7 @@
 #include "hw/pci/pcie.h"
 #include "hw/pci/pci.h"
 #include "r600_priv.h"
+#include "r600_regnames.h"
 
 /* ---- register classification ---------------------------------------------- */
 
@@ -57,6 +58,50 @@ static void r600_log_unknown(R600State *s, uint32_t off, bool write,
                   write ? "write" : "read", off, write ? " <- " : " = ", val);
 }
 
+/* ---- register access trace (debug=1 and/or trace_file=) -------------------- */
+
+static __thread bool r600_in_cp;      /* set by the GPU thread */
+
+void r600_set_cp_thread(void)
+{
+    r600_in_cp = true;
+}
+
+static const char *r600_regname(uint32_t off)
+{
+    int lo = 0, hi = ARRAY_SIZE(r600_regnames) - 1;
+
+    while (lo <= hi) {
+        int mid = (lo + hi) / 2;
+
+        if (r600_regnames[mid].off == off) {
+            return r600_regnames[mid].name;
+        }
+        if (r600_regnames[mid].off < off) {
+            lo = mid + 1;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    return "";
+}
+
+static void r600_trace_reg(R600State *s, bool write, uint32_t off, uint32_t val)
+{
+    if (s->trace_fp) {
+        uint64_t n = qatomic_fetch_inc(&s->trace_seq);
+
+        qemu_mutex_lock(&s->trace_lock);
+        fprintf(s->trace_fp, "%" PRIu64 " %c 0x%05x %s 0x%08x %s\n", n,
+                write ? 'W' : 'R', off, r600_regname(off), val,
+                r600_in_cp ? "cp" : "cpu");
+        qemu_mutex_unlock(&s->trace_lock);
+    } else if (s->debug & R600_DBG_REG) {
+        R600_DPRINTF(s, R600_DBG_REG, "%s 0x%05x %s = 0x%08x\n",
+                     write ? "wr" : "rd", off, r600_regname(off), val);
+    }
+}
+
 /* ---- register read/write ----------------------------------------------------- */
 
 static uint32_t r600_gpu_clock(void)
@@ -85,6 +130,9 @@ uint32_t r600_reg_read(R600State *s, uint32_t off)
         break;
     case R6_CONFIG_F0_BASE:
         val = pci_get_bar_addr(PCI_DEVICE(s), 0);
+        break;
+    case 0x5564:    /* chip revision in bits 31:28 (read by the Mac kexts) */
+        val = s->chip_rev_reg;
         break;
     case 0x38:      /* PCIE_PORT_INDEX */
         val = s->pcie_port_index;
@@ -143,7 +191,7 @@ uint32_t r600_reg_read(R600State *s, uint32_t off)
         break;
     }
 out:
-    R600_DPRINTF(s, R600_DBG_REG, "rd 0x%05x = 0x%08x\n", off, val);
+    r600_trace_reg(s, false, off, val);
     return val;
 }
 
@@ -164,7 +212,7 @@ void r600_reg_write(R600State *s, uint32_t off, uint32_t val)
                       "0x%x\n", off);
         return;
     }
-    R600_DPRINTF(s, R600_DBG_REG, "wr 0x%05x = 0x%08x\n", off, val);
+    r600_trace_reg(s, true, off, val);
 
     if (r600_display_reg_write(s, off, val)) {
         return;
@@ -351,7 +399,12 @@ static void r600_reset_regs(R600State *s)
     r600_wr(s, R6_CP_ME_CNTL, 0x30000000);
     r600_wr(s, R6_CP_RB_CNTL, 0);
     r600_wr(s, R6_DMA_STATUS_REG, R6_DMA_IDLE);
-    r600_wr(s, R6_GB_TILING_CONFIG, 0);
+    /* RV630: 4 pipes, 3 SIMDs, 2 render backends (fused-off units reported as
+     * inactive/disabled bit masks, as on the real chip) */
+    r600_wr(s, R6_GB_TILING_CONFIG, 0x00000004);          /* 4 pipes, 4 banks, 256 B */
+    r600_wr(s, R6_CC_GC_SHADER_PIPE_CONFIG, 0x00f8f000);  /* inactive QD pipes 4-7, SIMDs 3-7 */
+    r600_wr(s, 0x8954, 0x00f8f000);                      /* GC_USER_SHADER_PIPE_CONFIG */
+    r600_wr(s, R6_CC_RB_BACKEND_DISABLE, 0x00fc0000);     /* backends 2-7 disabled */
 }
 
 static void r600_reset(DeviceState *dev)
@@ -364,6 +417,35 @@ static void r600_reset(DeviceState *dev)
     r600_display_reset(s);
     s->irq_level = false;
     pci_set_irq(PCI_DEVICE(s), 0);
+}
+
+static uint32_t r600_config_read(PCIDevice *pdev, uint32_t addr, int len)
+{
+    R600State *s = R600(pdev);
+    uint32_t v = pci_default_read_config(pdev, addr, len);
+
+    if (s->trace_fp) {
+        qemu_mutex_lock(&s->trace_lock);
+        fprintf(s->trace_fp, "%" PRIu64 " CR 0x%03x len%d 0x%08x\n",
+                qatomic_fetch_inc(&s->trace_seq), addr, len, v);
+        qemu_mutex_unlock(&s->trace_lock);
+    }
+    return v;
+}
+
+static void r600_config_write(PCIDevice *pdev, uint32_t addr, uint32_t val,
+                              int len)
+{
+    R600State *s = R600(pdev);
+
+    if (s->trace_fp) {
+        qemu_mutex_lock(&s->trace_lock);
+        fprintf(s->trace_fp, "%" PRIu64 " CW 0x%03x len%d 0x%08x\n",
+                qatomic_fetch_inc(&s->trace_seq), addr, len, val);
+        qemu_mutex_unlock(&s->trace_lock);
+    }
+    pci_default_write_config(pdev, addr, val, len);
+    msi_write_config(pdev, addr, val, len);
 }
 
 static void r600_realize(PCIDevice *pdev, Error **errp)
@@ -429,6 +511,16 @@ static void r600_realize(PCIDevice *pdev, Error **errp)
             s->rom_size = len;
         }
     }
+    if (s->trace_file) {
+        s->trace_fp = fopen(s->trace_file, "w");
+        if (!s->trace_fp) {
+            error_setg_errno(errp, errno, "r600: cannot open trace_file '%s'",
+                             s->trace_file);
+            return;
+        }
+        setvbuf(s->trace_fp, NULL, _IOFBF, 1 << 16);
+        qemu_mutex_init(&s->trace_lock);
+    }
     s->irq_bh = qemu_bh_new(r600_irq_bh, s);
     r600_ih_init(s);
     r600_draw_init(s);
@@ -450,17 +542,23 @@ static void r600_exit(PCIDevice *pdev)
     msi_uninit(pdev);
     qemu_bh_delete(s->irq_bh);
     g_free(s->rom_data);
+    if (s->trace_fp) {
+        fclose(s->trace_fp);
+        s->trace_fp = NULL;
+    }
 }
 
 static const Property r600_props[] = {
     DEFINE_PROP_UINT32("vram_mb", R600State, vram_mb, 256),
     DEFINE_PROP_UINT32("debug", R600State, debug, 0),
+    DEFINE_PROP_STRING("trace_file", R600State, trace_file),
     DEFINE_PROP_UINT32("ddc_mask", R600State, ddc_mask, 0xf),
     DEFINE_PROP_UINT32("hpd_mask", R600State, hpd_mask, 0x3f),
     DEFINE_PROP_UINT32("heads", R600State, heads, 1),
     DEFINE_PROP_BOOL("dce3", R600State, dce3, false),
     DEFINE_PROP_BOOL("accel", R600State, accel, true),
     DEFINE_PROP_BOOL("bar64", R600State, bar64, false),
+    DEFINE_PROP_UINT32("chip_rev_reg", R600State, chip_rev_reg, 0),
     DEFINE_EDID_PROPERTIES(R600State, ddc.edid_info),
 };
 
@@ -470,6 +568,8 @@ static void r600_class_init(ObjectClass *klass, const void *data)
     PCIDeviceClass *k = PCI_DEVICE_CLASS(klass);
 
     k->realize = r600_realize;
+    k->config_read = r600_config_read;
+    k->config_write = r600_config_write;
     k->exit = r600_exit;
     k->vendor_id = 0x1002;
     k->device_id = 0x9588; /* RV630 Radeon HD 2600 XT */

@@ -150,7 +150,7 @@ def check(rom, verbose=True, dis=None):
     b = rom.b
     if b[0:2] != b'\x55\xaa':
         fail('no 55AA')
-    if len(b) != b[2] * 512:
+    if len(b) != b[2] * 512 and not (b[2] == 255 and len(b) == 256 * 512):
         fail('size byte %d*512 != %d' % (b[2], len(b)))
     if sum(b) & 0xff:
         fail('checksum nonzero (%02x)' % (sum(b) & 0xff))

@@ -67,6 +67,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--os", choices=["sl", "lion"], default="sl")
     ap.add_argument("--r600", action="store_true", help="inject r600 DeviceProperties")
+    ap.add_argument("--rom", default=os.path.join(ROOT, ".build", "r600.rom"),
+                    help="VBIOS injected as ATY,bin_image with --r600 (default .build/r600.rom)")
     ap.add_argument("--arch32", action="store_true", help="force i386 kernel")
     ap.add_argument("--picker", default="Builtin")
     ap.add_argument("--timeout", type=int, default=0)
@@ -82,7 +84,7 @@ def main():
     sample = plistlib.loads(z.read("Docs/Sample.plist"))
     ba = a.boot_args or ("-v keepsyms=1 debug=0x100 %s" %
                          ("arch=i386" if a.arch32 else "arch=x86_64"))
-    cfg = oc_config.build(sample, os_name=a.os, boot_args=ba, r600=a.r600,
+    cfg = oc_config.build(sample, os_name=a.os, boot_args=ba, r600=a.r600, rom_path=(a.rom if a.r600 and os.path.exists(a.rom) else None),
                           picker=a.picker, timeout=a.timeout, smbios=a.smbios)
 
     stage = os.path.join(CACHE, "esp-%s" % a.os)

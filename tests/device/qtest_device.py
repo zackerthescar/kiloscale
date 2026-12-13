@@ -20,7 +20,7 @@ class Q:
         self.srv = socket.socket(socket.AF_UNIX); self.srv.bind(sock); self.srv.listen(1)
         self.p = subprocess.Popen([QEMU, "-machine", "pc", "-accel", "qtest", "-m", "64",
             "-display", "none", "-qtest", "unix:" + sock, "-qtest-log", "/dev/null",
-            "-device", f"r600,addr=4,vram_mb={VRAM_MB},debug=0",
+            "-device", f"r600,addr=4,vram_mb={VRAM_MB},debug=0" + os.environ.get("R600_GPU_OPTS", ""),
             "-d", "unimp,guest_errors", "-D", self.dir + "/qemu.log", "-S"],
             stderr=subprocess.PIPE)
         self.srv.settimeout(20)
@@ -69,6 +69,10 @@ def wait_for(fn, t=3.0):
         time.sleep(0.01)
     return fn()
 
+ROMF = os.path.join(tempfile.mkdtemp(), "t.rom")
+with open(ROMF, "wb") as f:
+    f.write(b"\x55\xaa" + bytes(range(2, 256)) * 255 + b"\0" * 254)
+os.environ["R600_GPU_OPTS"] = os.environ.get("R600_GPU_OPTS", "") + ",romfile=" + ROMF
 q = Q()
 try:
     # ---- PCI config ----
@@ -216,8 +220,17 @@ try:
     edid = bytes((q.rreg(0x7d74) >> 8) & 0xff for _ in range(128))
     check("HW I2C EDID header", edid[:8] == bytes([0, 255, 255, 255, 255, 255, 255, 0]), edid[:8].hex())
     check("HW I2C EDID checksum", sum(edid) & 0xff == 0)
-    # ROM_INDEX/ROM_DATA with no ROM -> zeros
-    q.wreg(0xa8, 0); check("ROM_DATA without rom reads 0", q.rreg(0xac) == 0)
+    # ROM_INDEX/ROM_DATA backed by the romfile (auto-increment)
+    q.wreg(0xa8, 0)
+    d0 = q.rreg(0xac); d1 = q.rreg(0xac)
+    check("ROM_DATA dword0 = 55AA..", d0 & 0xffff == 0xaa55, hex(d0))
+    check("ROM_DATA auto-increments", d1 == 0x07060504 + 0 or (d1 & 0xff) == 4, hex(d1))
+    q.wreg(0xa8, 0x20000); check("ROM_DATA past end reads 0", q.rreg(0xac) == 0)
+    # PCI ROM BAR (Lion path): enable via cfg 0x30 bit0 and read through the BAR
+    q.cfg_w(0x30, 0xfffff800); sz = (~q.cfg_r(0x30) + 1) & 0xffffffff
+    q.cfg_w(0x30, 0xfd000001)
+    rb = bytes(q.read(0xfd000000, 4))
+    check("PCI ROM BAR has 55AA", rb[:2] == b"\x55\xaa", rb.hex())
 finally:
     q.close()
     log = open(q.dir + "/qemu.log").read()

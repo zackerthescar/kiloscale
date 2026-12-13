@@ -236,3 +236,26 @@ int r600vk_dump_ppm(r600vk *rv, const char *path, const r600vk_surface *s, uint3
     free(px);
     return ret;
 }
+
+uint64_t r600vk_submit_point(r600vk *rv)
+{
+    rv_cmd_submit(rv);
+    return __atomic_add_fetch(&rv->point, 1, __ATOMIC_SEQ_CST);
+}
+
+uint64_t r600vk_completed_point(r600vk *rv)
+{
+    return __atomic_load_n(&rv->point, __ATOMIC_SEQ_CST);
+}
+
+int r600vk_wait_point(r600vk *rv, uint64_t p, uint64_t timeout_ns)
+{
+    (void)timeout_ns;
+    return r600vk_completed_point(rv) >= p ? 0 : -1;
+}
+
+int r600vk_sync_gart_upto(r600vk *rv, uint64_t p)
+{
+    (void)p;
+    return r600vk_sync_gart(rv);
+}

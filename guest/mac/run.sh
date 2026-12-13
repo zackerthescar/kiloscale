@@ -12,6 +12,7 @@
 #   ARCH=x86_64|i386       kernel arch (selects opencore-<os>[-arch32].img; default x86_64)
 #   MEM=4G SMP=2 DISK=path VNC=:7 (unix socket if VNC=unix) HEADLESS=1 (default)
 #   BOOT_ARGS="..."        override OpenCore boot-args (default "-v keepsyms=1 debug=0x100 arch=<ARCH>")
+#   PICKER_TIMEOUT=N       OpenCore picker timeout in s (default 3 = auto-boot default entry; 0 with INSTALL=1)
 #   REBUILD_ESP=0          reuse the existing ESP image instead of regenerating it
 #   SNAP=name              start with -loadvm name (qcow2 internal snapshot)
 #   EXTRA="..."            extra qemu args
@@ -37,7 +38,7 @@ else
     ESP=$IMG/opencore-$OSNAME.img
     R600ARG=
 fi
-[ -f "$ESP" ] && [ "${REBUILD_ESP:-1}" = 0 ] || python3 "$HERE/build-esp.py" --os "$OSNAME" ${R600ARG:-} ${BOOT_ARGS:+--boot-args "$BOOT_ARGS"} $([ "${ARCH:-x86_64}" = i386 ] && echo --arch32)
+[ -f "$ESP" ] && [ "${REBUILD_ESP:-1}" = 0 ] || python3 "$HERE/build-esp.py" --os "$OSNAME" ${R600ARG:-} ${BOOT_ARGS:+--boot-args "$BOOT_ARGS"} --timeout "${PICKER_TIMEOUT:-$([ "${INSTALL:-0}" = 1 ] && echo 0 || echo 3)}" $([ "${ARCH:-x86_64}" = i386 ] && echo --arch32)
 [ -f "$DISK" ] || qemu-img create -f qcow2 "$DISK" 60G
 [ -f "$VARS" ] || cp "$OVMF_FD/OVMF_VARS.fd" "$VARS" && chmod u+w "$VARS"
 

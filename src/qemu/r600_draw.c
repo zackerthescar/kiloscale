@@ -168,8 +168,10 @@ void r600_draw_flush_full(R600State *s)
     R600_DPRINTF(s, R600_DBG_RV, "rv wait_idle begin\n");
     r600vk_wait_idle(s->rv);
     s->draws_synced = s->draws;
+    s->draws_submitted = s->draws;
     qatomic_inc(&s->flush_serial);
     qemu_mutex_unlock(&s->rv_lock);
+    r600_fence_drain(s);
 }
 
 void r600_draw_flush(R600State *s)
@@ -198,7 +200,11 @@ static void snapshot_state(R600State *s, r600_draw *d, uint32_t kind,
         memcpy(d->alu_const[i], &s->regs[(R600_ALU_CONST_BASE + i * 0x1000) / 4],
                sizeof(d->alu_const[i]));
     }
-    memcpy(d->resource, &s->regs[R600_RESOURCE_BASE / 4], sizeof(d->resource));
+    /* resources are 7 dwords (0x1c bytes) apart in register space */
+    for (i = 0; i < R600_NUM_RESOURCES; i++) {
+        memcpy(d->resource[i], &s->regs[(R600_RESOURCE_BASE + i * 0x1c) / 4],
+               7 * sizeof(uint32_t));
+    }
     for (i = 0; i < 3; i++) {
         memcpy(d->sampler[i], &s->regs[(R600_SAMPLER_BASE + i * 18 * 12) / 4],
                sizeof(d->sampler[i]));

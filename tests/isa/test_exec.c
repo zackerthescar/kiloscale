@@ -15,7 +15,7 @@
 static vkrun *g_vk;
 static r600_chip g_chip = R600_CHIP_R600;
 static int g_fail, g_pass;
-static r600isa_output g_vs, g_vs_vte;
+static r600isa_output g_vs, g_vs_vte, g_vs_gl;
 static const unsigned SEL_XYZW[4] = { 0, 1, 2, 3 };
 
 static void init_key(r600isa_key *k, r600isa_stage st)
@@ -57,9 +57,14 @@ static int build_vs(void)
         printf("VS translate failed: %s\n", g_vs.log);
         return -1;
     }
-    key.pa_cl_vte_cntl = (1u << 8) | (1u << 9) | (1u << 10);      /* pre-divided xy/z, 1/w */
+    key.pa_cl_vte_cntl = (1u << 8) | (1u << 9);                   /* pre-divided xy/z, incoming w = 1/w (W0_FMT=0) */
     if (r600isa_translate(&key, &rd.base, &g_vs_vte)) {
         printf("VS(vte) translate failed: %s\n", g_vs_vte.log);
+        return -1;
+    }
+    key.pa_cl_vte_cntl = 0x43f;                                   /* Mesa GL: all scale/offset enables + W0_FMT, XY/Z_FMT=0 */
+    if (r600isa_translate(&key, &rd.base, &g_vs_gl)) {
+        printf("VS(gl vte) translate failed: %s\n", g_vs_gl.log);
         return -1;
     }
     return 0;
@@ -81,7 +86,7 @@ typedef struct tcase {
     unsigned nrt;
     bool cmp;                 /* depth-compare samplers */
     bool bits;                /* compare bit patterns (ints / NaNs) */
-    bool vte;                 /* use the pre-divided (window coordinate) VS */
+    unsigned vte;             /* 1: pre-divided window-coordinate VS, 2: Mesa GL VTE (0x43f) VS with w != 1 */
     const float *expect;      /* nrt*4 floats */
     float tol;
 } tcase;
@@ -105,7 +110,10 @@ static void run_case(tcase *t)
         return;
     }
     di_set_tri(t->di);
-    if (t->vte) {
+    if (t->vte == 2) {
+        static const float cp[3][4] = { { -2, -2, 0, 2 }, { 6, -2, 0, 2 }, { -2, 6, 0, 2 } };
+        memcpy(&t->di->stage[R600_STAGE_VS].cfile[8][0], cp, sizeof(cp));
+    } else if (t->vte) {
         /* window-space triangle (0,0) (2,0) (0,2); viewport_xform scale .5 offset .5 maps it to the same NDC */
         static const float wp[3][4] = { { 0, 0, 0, 1 }, { 2, 0, 0, 1 }, { 0, 2, 0, 1 } };
         static const float xf[6] = { 0.5f, 0.5f, 0.5f, 0.5f, 1.0f, 0.0f };
@@ -113,7 +121,10 @@ static void run_case(tcase *t)
         memcpy(t->di->viewport_xform, xf, sizeof(xf));
     }
     memset(&job, 0, sizeof(job));
-    job.vs = t->vte ? g_vs_vte.words : g_vs.words; job.nvs = t->vte ? g_vs_vte.nwords : g_vs.nwords;
+    {
+        const r600isa_output *vo = t->vte == 2 ? &g_vs_gl : t->vte ? &g_vs_vte : &g_vs;
+        job.vs = vo->words; job.nvs = vo->nwords;
+    }
     job.ps = ps.words; job.nps = ps.nwords;
     job.binds = ps.bindings; job.nbinds = ps.nbindings;
     job.tex = t->tex; job.ntex = t->ntex; job.compare_sampler = t->cmp;
@@ -1195,7 +1206,10 @@ static void test_vte(void)
     memset(&t, 0, sizeof(t));
     init_key(&t.key, R600ISA_STAGE_PS);
     t.name = "VS window-space position (PA_CL_VTE_CNTL XY/Z/W0 formats)";
-    t.p = p; t.di = di; t.expect = e; t.vte = true;
+    t.p = p; t.di = di; t.expect = e; t.vte = 1;
+    run_case(&t);
+    t.name = "VS clip-space position with normal w=2 and PA_CL_VTE_CNTL=0x43f (Mesa GL)";
+    t.vte = 2;
     run_case(&t);
     free(p); free(di);
 }
@@ -2029,6 +2043,7 @@ int main(void)
         printf("--- chip %d\n", (int)g_chip);
         r600isa_output_free(&g_vs);
         r600isa_output_free(&g_vs_vte);
+        r600isa_output_free(&g_vs_gl);
         run_all();
     }
     printf("%d passed, %d failed\n", g_pass, g_fail);

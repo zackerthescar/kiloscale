@@ -214,6 +214,15 @@ static rv_shader *shader_get(r600vk *rv, const r600isa_key *key, uint64_t main_a
                 r600isa_dump_to_dir(dd, key, &rd);
             }
         }
+        if (rv->trace && !ret) {
+            char *dis = r600isa_disasm(key->chip, &rd, R600ISA_PROG_MAIN);
+
+            if (dis) {
+                rv_log(rv, 2, "shader %s @%#" PRIx64 " (id %" PRIu64 "):\n%s", key->stage == R600ISA_STAGE_PS ? "PS" : "VS",
+                       main_addr, slot->id, dis);
+                free(dis);
+            }
+        }
         slot->reads = rc.reads;
         slot->nreads = rc.n;
         slot->stamp = ++rv->stamp;
@@ -714,7 +723,7 @@ static r600isa_tex_dim tex_dim_of(const uint32_t *res)
 static void fill_tex_keys(r600isa_key *key, const r600_draw *d, uint32_t first)
 {
     for (uint32_t i = 0; i < R600ISA_MAX_TEX; i++) {
-        const uint32_t *res = d->resource[first + i];
+        const uint32_t *res = r600_res_c(d, first + i);
         uint32_t nf = FLD(res[4], 8, 2), sgn = FLD(res[4], 0, 2);
 
         key->tex[i].dim = tex_dim_of(res);
@@ -776,16 +785,16 @@ static void fill_stage_drawinfo(r600vk *rv, const r600_draw *d, r600_drawinfo_st
         if (!sz16 || !base) {
             continue;
         }
-        st->kcache[i].addr = resolve_buffer(rv, base, (uint64_t)sz16 * 16, &eff);
+        st->kcache[i].addr = resolve_buffer(rv, base, (uint64_t)sz16 * 256, &eff);   /* size reg is in 256-byte units */
         st->kcache[i].size = st->kcache[i].addr ? eff : 0;
     }
     for (int i = 0; i < 16; i++) {
-        const uint32_t *res = d->resource[first + i];
+        const uint32_t *res = r600_res_c(d, first + i);
         uint32_t eff;
 
         if (FLD(res[6], 30, 2) != 3) {
             if (stage == R600_STAGE_VS) {
-                res = d->resource[R600_RES_FS_FIRST + i];
+                res = r600_res_c(d, R600_RES_FS_FIRST + i);
                 if (FLD(res[6], 30, 2) != 3) {
                     continue;
                 }
@@ -803,7 +812,7 @@ static void fill_stage_drawinfo(r600vk *rv, const r600_draw *d, r600_drawinfo_st
                          FLD(res[2], 29, 1) << 9 | FLD(res[2], 30, 2) << 10;
     }
     for (int u = 0; u < 16; u++) {
-        const uint32_t *res = d->resource[first + 18 + u];
+        const uint32_t *res = r600_res_c(d, first + 18 + u);
         uint32_t eff;
 
         if (FLD(res[6], 30, 2) != 3) {
@@ -865,7 +874,7 @@ static rect reg_rect(uint32_t tl, uint32_t br, int32_t wox, int32_t woy, bool us
 
 static int get_texture(r600vk *rv, const r600_draw *d, uint32_t res_id, rv_surf **out, bool *tmp)
 {
-    const uint32_t *res = d->resource[res_id];
+    const uint32_t *res = r600_res_c(d, res_id);
     rv_surf_req rq;
     rv_fmt f;
     uint64_t off, base = (uint64_t)res[2] << 8;
@@ -914,6 +923,51 @@ static int get_texture(r600vk *rv, const r600_draw *d, uint32_t res_id, rv_surf 
     return *out ? 0 : -1;
 }
 
+
+static bool peek_dev(r600vk *rv, uint64_t a, void *out, uint32_t n)
+{
+    if (a >= rv->vram_addr && a + n <= rv->vram_addr + rv->host.vram_size) {
+        memcpy(out, (uint8_t *)rv->host.vram + (a - rv->vram_addr), n);
+        return true;
+    }
+    if (a >= rv->up_addr && a + n <= rv->up_addr + RV_UPLOAD_SIZE) {
+        memcpy(out, rv->up_ptr + (a - rv->up_addr), n);
+        return true;
+    }
+    return false;
+}
+
+static void trace_geometry(r600vk *rv, const r600_drawinfo *di, bool indexed, VkDeviceSize idx_off, uint32_t nidx)
+{
+    static int budget = 6;
+    float kc[40] = { 0 }, vb[16] = { 0 };
+    uint32_t ix[12] = { 0 };
+    char buf[1200];
+    int n = 0;
+
+    if (budget-- <= 0) {
+        return;
+    }
+    peek_dev(rv, di->stage[R600_STAGE_VS].kcache[0].addr, kc, sizeof(kc));
+    peek_dev(rv, di->stage[R600_STAGE_VS].vtx[0].addr, vb, sizeof(vb));
+    if (indexed && nidx) {
+        memcpy(ix, rv->up_ptr + idx_off, sizeof(ix));
+    }
+    n += snprintf(buf + n, sizeof(buf) - n, "  geom: kc0=");
+    for (int i = 0; i < 40; i++) {
+        n += snprintf(buf + n, sizeof(buf) - n, "%g%s", kc[i], (i & 3) == 3 ? " | " : " ");
+    }
+    n += snprintf(buf + n, sizeof(buf) - n, "\n  vb0[stride %u]=", di->stage[R600_STAGE_VS].vtx[0].stride);
+    for (int i = 0; i < 16; i++) {
+        n += snprintf(buf + n, sizeof(buf) - n, "%g ", vb[i]);
+    }
+    n += snprintf(buf + n, sizeof(buf) - n, "\n  idx=");
+    for (int i = 0; i < 12; i++) {
+        n += snprintf(buf + n, sizeof(buf) - n, "%u ", ix[i]);
+    }
+    rv_log(rv, 2, "%s", buf);
+}
+
 static int draw_impl(r600vk *rv, const r600_draw *d)
 {
     prim_info pi;
@@ -931,6 +985,8 @@ static int draw_impl(r600vk *rv, const r600_draw *d)
     uint32_t spi_ctl;
     int ret = -1;
     uint32_t dctl = DCTX(d, R_DB_DEPTH_CONTROL);
+    uint32_t drc = DCTX(d, 0x28d0cu);               /* DB_RENDER_CONTROL */
+    bool zclear = drc & 1, sclear = drc & 2;
     uint32_t vte = DCTX(d, R_PA_CL_VTE_CNTL);
     uint32_t clipc = DCTX(d, R_PA_CL_CLIP_CNTL);
     uint32_t sc_mode = DCTX(d, R_PA_SU_SC_MODE_CNTL);
@@ -953,6 +1009,11 @@ static int draw_impl(r600vk *rv, const r600_draw *d)
         return -2;
     }
     rv->up_off = 0;
+    if (zclear || sclear) {
+        /* Hardware depth/stencil clear: emulate by forcing "always pass, write clear value". */
+        dctl = (sclear ? 1u : 0u) | (zclear ? (2u | 4u | (7u << 4)) : 0u) |
+               (sclear ? ((7u << 8) | (2u << 11) | (2u << 14) | (2u << 17)) : 0u);
+    }
     if (!rv->rect_gs) {
         VkShaderModuleCreateInfo ci = { .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
                                         .codeSize = sizeof(r600vk_rect_gs_spv), .pCode = r600vk_rect_gs_spv };
@@ -1090,10 +1151,10 @@ static int draw_impl(r600vk *rv, const r600_draw *d)
     vk_key.robust_buffers = true;
     fill_tex_keys(&vk_key, d, R600_RES_VS_FIRST);
     for (int i = 0; i < 16; i++) {
-        const uint32_t *res = d->resource[R600_RES_VS_FIRST + i];
+        const uint32_t *res = r600_res_c(d, R600_RES_VS_FIRST + i);
 
         if (FLD(res[6], 30, 2) != 3) {
-            res = d->resource[R600_RES_FS_FIRST + i];
+            res = r600_res_c(d, R600_RES_FS_FIRST + i);
         }
         if (FLD(res[6], 30, 2) == 3) {
             vk_key.vtx_fmt[i] = FLD(res[2], 20, 6) | FLD(res[2], 26, 2) << 6 | FLD(res[2], 28, 1) << 8 |
@@ -1181,7 +1242,7 @@ static int draw_impl(r600vk *rv, const r600_draw *d)
         pk.front_cw = (sc_mode >> 2) & 1;
         pk.poly_mode = pmode == 0 ? VK_POLYGON_MODE_POINT : pmode == 1 ? VK_POLYGON_MODE_LINE : VK_POLYGON_MODE_FILL;
         pk.depth_ctl = dctl;
-        pk.depth_clamp = (clipc & (1u << 26)) && (clipc & (1u << 27));
+        pk.depth_clamp = zclear || ((clipc & (1u << 26)) && (clipc & (1u << 27)));
         pk.depth_bias_en = (sc_mode & (3u << 11)) != 0;
     }
     pipe = pipe_get(rv, &pk, vs, ps, gs, false);
@@ -1322,6 +1383,11 @@ static int draw_impl(r600vk *rv, const r600_draw *d)
         }
         vpt.minDepth = zmin < 0 ? 0 : zmin > 1 ? 1 : zmin;
         vpt.maxDepth = zmax < 0 ? 0 : zmax > 1 ? 1 : zmax;
+        if (zclear) {
+            float cz = u2f(DCTX(d, 0x2802cu));
+
+            vpt.minDepth = vpt.maxDepth = cz < 0 ? 0 : cz > 1 ? 1 : cz;
+        }
 
         uint32_t wtl = DCTX(d, R_PA_SC_WIN_SCISSOR_TL);
         win = reg_rect(wtl, DCTX(d, R_PA_SC_WIN_SCISSOR_BR), wox, woy, !(wtl & (1u << 31)));
@@ -1387,6 +1453,55 @@ static int draw_impl(r600vk *rv, const r600_draw *d)
         }
     }
 
+    if (rv->trace) {
+        const float *c0v = di->stage[R600_STAGE_VS].kcache[0].addr ? NULL : NULL;
+        float vcb[8] = { 0 }, pcb[4] = { 0 };
+
+        (void)c0v;
+        for (int st = 0; st < 2; st++) {
+            const r600_drawinfo_buffer *kb = &di->stage[st == 0 ? R600_STAGE_PS : R600_STAGE_VS].kcache[0];
+            uint64_t off;
+
+            if (kb->addr >= rv->vram_addr && kb->addr < rv->vram_addr + rv->host.vram_size) {
+                off = kb->addr - rv->vram_addr;
+                memcpy(st ? vcb : pcb, (uint8_t *)rv->host.vram + off, st ? 32 : 16);
+            } else if (kb->addr >= rv->up_addr && kb->addr < rv->up_addr + RV_UPLOAD_SIZE) {
+                memcpy(st ? vcb : pcb, rv->up_ptr + (kb->addr - rv->up_addr), st ? 32 : 16);
+            }
+        }
+        rv_log(rv, 2, "  [vs id %" PRIu64 " ps id %" PRIu64 "] detail: vp=(%.1f,%.1f %.1fx%.1f z %.3f-%.3f) sc=(%d,%d %ux%u) nidx=%u fb=%ux%u nrt=%u zs=%d | "
+               "vs kc0 addr=%#" PRIx64 " sz=%u [%g %g %g %g | %g %g %g %g] | ps kc0 sz=%u [%g %g %g %g] | vs vtx0 sz=%u stride=%u | "
+               "binds vs=%u ps=%u | blend=%u/%#x cull=%u",
+               vs->id, ps ? ps->id : 0, vpt.x, vpt.y, vpt.width, vpt.height, vpt.minDepth, vpt.maxDepth, sc.offset.x, sc.offset.y,
+               sc.extent.width, sc.extent.height, nidx, fbw, fbh, nrt, zs != NULL,
+               di->stage[R600_STAGE_VS].kcache[0].addr, di->stage[R600_STAGE_VS].kcache[0].size,
+               vcb[0], vcb[1], vcb[2], vcb[3], vcb[4], vcb[5], vcb[6], vcb[7],
+               di->stage[R600_STAGE_PS].kcache[0].size, pcb[0], pcb[1], pcb[2], pcb[3],
+               di->stage[R600_STAGE_VS].vtx[0].size, di->stage[R600_STAGE_VS].vtx[0].stride,
+               vs->out.nbindings, ps ? ps->out.nbindings : 0, pk.blend_en[0], pk.blend[0][0], pk.cull);
+    }
+
+    if (rv->trace) {
+        char buf[400] = "";
+        int n = 0;
+
+        for (uint32_t r = 0; r < R600_NUM_RESOURCES && n < 360; r++) {
+            uint32_t ty = FLD(r600_res_c(d, r)[6], 30, 2);
+
+            if (ty) {
+                n += snprintf(buf + n, sizeof(buf) - n, " %u:t%u/%#x/%#x", r, ty, r600_res_c(d, r)[0], r600_res_c(d, r)[1]);
+            }
+        }
+        rv_log(rv, 2, "  resources:%s", buf);
+        if (nidx >= 100) {
+            trace_geometry(rv, di, indexed, idx_off, nidx);
+        }
+        rv_log(rv, 2, "  spi: ps_in_ctl0=%#x ctl1=%#x cntl[0..3]=%#x %#x %#x %#x vs_out_id[0..3]=%#x %#x %#x %#x shader_mask=%#x clip=%#x vte=%#x vsout=%#x",
+               ps_key.spi_ps_in_control_0, ps_key.spi_ps_in_control_1, ps_key.spi_ps_input_cntl[0], ps_key.spi_ps_input_cntl[1],
+               ps_key.spi_ps_input_cntl[2], ps_key.spi_ps_input_cntl[3], ps_key.spi_vs_out_id[0], ps_key.spi_vs_out_id[1],
+               ps_key.spi_vs_out_id[2], ps_key.spi_vs_out_id[3], ps_key.cb_shader_mask, clipc, vte, ps_key.pa_cl_vs_out_cntl);
+    }
+
     /* ---- record + submit ---- */
     if (rv_cmd_begin(rv)) {
         return -10;
@@ -1400,6 +1515,10 @@ static int draw_impl(r600vk *rv, const r600_draw *d)
         };
         const float *bc = (const float *)&DCTX(d, R_CB_BLEND_RED);
         uint32_t sr = DCTX(d, R_DB_STENCILREFMASK), sb = DCTX(d, R_DB_STENCILREFMASK_BF);
+
+        if (sclear) {
+            sr = sb = (DCTX(d, 0x28028u) & 0xff) | 0xff00u | 0xff0000u;
+        }
         float line_w = FLD(DCTX(d, R_PA_SU_LINE_CNTL), 0, 16) / 8.0f;
 
         for (uint32_t i = 0; i < nrt; i++) {

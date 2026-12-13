@@ -29,7 +29,9 @@ extern "C" {
 #define R600_CONTEXT_REG_END    0x30000u
 #define R600_ALU_CONST_BASE     0x30000u   /* SET_ALU_CONST: PS 0x30000, VS 0x31000, 256 vec4 each */
 #define R600_NUM_ALU_CONST_DW   1024u
-#define R600_RESOURCE_BASE      0x38000u   /* SET_RESOURCE: 8 dwords each */
+#define R600_RESOURCE_BASE      0x38000u   /* SET_RESOURCE: resource n lives at 0x38000 + 28*n (7 dwords: words 0..6;
+                                              * NOT 32-byte spaced!) */
+#define R600_RESOURCE_STRIDE    0x1cu
 #define R600_NUM_RESOURCES      352u       /* PS 0-159, VS 160-319, FS 320-335, GS 336-351 */
 #define R600_RES_PS_FIRST       0
 #define R600_RES_VS_FIRST       160
@@ -80,11 +82,23 @@ typedef struct r600_draw {
     uint32_t config[R600_CONFIG_DWORDS];
     uint32_t context[R600_CONTEXT_DWORDS];
     uint32_t alu_const[2][R600_NUM_ALU_CONST_DW];   /* [0]=PS, [1]=VS */
-    uint32_t resource[R600_NUM_RESOURCES][8];       /* SQ_TEX_RESOURCE/SQ_VTX_CONSTANT words */
+    /* SQ_TEX_RESOURCE/SQ_VTX_CONSTANT words 0..6 of resource n (word 7 unused); in register space the
+     * resources are 0x1c bytes apart (0x38000 + 28*n).  Use r600_res() to access. */
+    uint32_t resource[R600_NUM_RESOURCES][8];
     uint32_t sampler[3][R600_SAMPLERS_PER_STAGE][3];/* [PS,VS,GS] */
     uint32_t loop_const[3][32];
     uint32_t bool_const[3];
 } r600_draw;
+
+static inline uint32_t *r600_res(r600_draw *d, uint32_t id)
+{
+    return d->resource[id];
+}
+
+static inline const uint32_t *r600_res_c(const r600_draw *d, uint32_t id)
+{
+    return d->resource[id];
+}
 
 /* ---- host interface: everything the renderer needs from the emulator ---- */
 
@@ -150,6 +164,18 @@ void r600vk_dirty(r600vk *rv, uint64_t gpu_addr, uint64_t len);
 int r600vk_sync(r600vk *rv, uint64_t gpu_addr, uint64_t len);
 int r600vk_flush(r600vk *rv);
 int r600vk_wait_idle(r600vk *rv);
+/*
+ * Submission points (timeline).  r600vk_submit_point(): CP thread, submits pending work and returns a
+ * monotonic point P that is reached when all work recorded so far has finished.  completed_point() and
+ * wait_point() are thread-safe and do not need the caller's lock.  sync_gart_upto(p): after
+ * wait_point(p), write back GART-backed surfaces whose last writer <= p.
+ * (Current implementation executes each draw synchronously, so every returned point is already
+ * complete; the API is stable for the upcoming batched/async path.)
+ */
+uint64_t r600vk_submit_point(r600vk *rv);
+uint64_t r600vk_completed_point(r600vk *rv);
+int r600vk_wait_point(r600vk *rv, uint64_t p, uint64_t timeout_ns);
+int r600vk_sync_gart_upto(r600vk *rv, uint64_t p);
 /* Write back only GART/system-memory backed dirty surfaces (cheap fence path; VRAM surfaces are
  * written back on demand by r600vk_sync/scanout/copy). */
 int r600vk_sync_gart(r600vk *rv);

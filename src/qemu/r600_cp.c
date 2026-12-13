@@ -210,37 +210,38 @@ static void cp_event_write(CpExec *x, const uint32_t *p, uint32_t cnt)
 static void cp_event_write_eop(CpExec *x, const uint32_t *p, uint32_t cnt)
 {
     R600State *s = x->s;
-    uint64_t addr;
+    R600FenceOp op = { .irq = false };
     uint32_t data_sel, int_sel;
 
     if (cnt < 5) {
         return;
     }
-    r600_draw_flush_fence(s);
-    addr = gpu64(p[1] & ~3u, p[2]);
+    op.addr = gpu64(p[1] & ~3u, p[2]);
     data_sel = p[2] >> 29;
     int_sel = (p[2] >> 24) & 3;
     switch (data_sel) {
     case 1:
-        r600_gpu_write32(s, addr, p[3]);
+        op.kind = R600_FENCE_MEM;
+        op.nbytes = 4;
+        op.value = p[3];
         break;
     case 2:
-        r600_gpu_write64(s, addr, ((uint64_t)p[4] << 32) | p[3]);
+        op.kind = R600_FENCE_MEM;
+        op.nbytes = 8;
+        op.value = ((uint64_t)p[4] << 32) | p[3];
         break;
     case 3:
-        r600_gpu_write64(s, addr, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) / 10);
+        op.kind = R600_FENCE_TIMESTAMP;
         break;
     default:
+        op.kind = 0;
         break;
     }
+    op.irq = int_sel != 0;
     R600_DPRINTF(s, R600_DBG_CP, "EOP ev=0x%x addr=0x%" PRIx64 " dsel=%u isel=%u data=0x%x\n",
-                 p[0] & 0x3f, addr, data_sel, int_sel, p[3]);
-    if (int_sel) {
-        r600_wr(s, R6_CP_INT_STATUS, r600_rd(s, R6_CP_INT_STATUS) |
-                R6_TIME_STAMP_INT_STAT);
-        if (cp_cntl_int_enabled(s, R6_TIME_STAMP_INT_ENABLE | R6_RB_INT_ENABLE)) {
-            r600_ih_push(s, R600_IH_SRC_CP_EOP, 0, 0);
-        }
+                 p[0] & 0x3f, op.addr, data_sel, int_sel, p[3]);
+    if (op.kind || op.irq) {
+        r600_fence_post(s, &op);
     }
 }
 
@@ -341,13 +342,17 @@ static void cp_exec_pkt3(CpExec *x, uint32_t op, const uint32_t *p,
         break;
     case R6_PACKET3_MEM_WRITE:
         if (cnt >= 4) {
-            uint64_t addr = gpu64(p[0] & ~3u, p[1]);
+            R600FenceOp op = { .kind = R600_FENCE_MEM };
 
+            op.addr = gpu64(p[0] & ~3u, p[1]);
             if (p[1] & (1u << 18)) {
-                r600_gpu_write32(s, addr, p[2]);
+                op.nbytes = 4;
+                op.value = p[2];
             } else {
-                r600_gpu_write64(s, addr, ((uint64_t)p[3] << 32) | p[2]);
+                op.nbytes = 8;
+                op.value = ((uint64_t)p[3] << 32) | p[2];
             }
+            r600_fence_post(s, &op);
         }
         break;
     case R6_PACKET3_COPY_DW:
@@ -452,7 +457,17 @@ static void cp_exec_dwords(CpExec *x, const uint32_t *d, uint32_t n)
                 bool one = h & (1u << 15);
 
                 for (uint32_t k = 0; k < cnt; k++) {
-                    r600_reg_write_cp(s, one ? base : base + 4 * k, d[i + 1 + k]);
+                    uint32_t reg = one ? base : base + 4 * k;
+
+                    if (reg >= R6_SCRATCH_REG0 && reg <= R6_SCRATCH_REG7) {
+                        /* register fences (Mac X2000): ordered like EOP fences */
+                        R600FenceOp op = { .kind = R600_FENCE_REG, .reg = reg,
+                                           .value = d[i + 1 + k] };
+
+                        r600_fence_post(s, &op);
+                    } else {
+                        r600_reg_write_cp(s, reg, d[i + 1 + k]);
+                    }
                 }
             }
             i += cnt + 1;
@@ -771,6 +786,7 @@ static void *r600_gpu_thread(void *arg)
     R600State *s = arg;
 
     rcu_register_thread();
+    r600_set_cp_thread();
     qemu_mutex_lock(&s->gpu_lock);
     while (!s->gpu_stop) {
         bool cp = s->kick_cp, dma = s->kick_dma;
@@ -804,6 +820,7 @@ void r600_cp_init(R600State *s)
     qemu_thread_create(&s->gpu_thread, "r600-gpu", r600_gpu_thread, s,
                        QEMU_THREAD_JOINABLE);
     s->gpu_thread_running = true;
+    r600_fence_init(s);
 }
 
 void r600_cp_exit(R600State *s)
@@ -817,6 +834,7 @@ void r600_cp_exit(R600State *s)
     qemu_mutex_unlock(&s->gpu_lock);
     qemu_thread_join(&s->gpu_thread);
     s->gpu_thread_running = false;
+    r600_fence_exit(s);
     qemu_mutex_destroy(&s->gpu_lock);
     qemu_cond_destroy(&s->gpu_cond);
 }

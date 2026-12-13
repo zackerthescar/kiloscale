@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Boot a Mac guest in a given GPU mode, wait for ssh, collect diagnostics, shut down.
+#
+#   guest/mac/collect.sh [sl|lion] [mode]     mode: 0 (-vga std, default) | 1 (r600 only) | 2 (std + r600)
+#   env: WAIT=300 (s to wait for ssh) SETTLE=20 (s after ssh before collecting) EXTRA_CMDS="cmd;cmd"
+#        QEMU=path (override binary) NOSHUTDOWN=1 (leave VM running)
+# Output: guest/work/mac-results/<ts>-<os>-r600<mode>/ {ioreg.txt kextstat.txt system.log dmesg.txt
+#         ioreg-display.txt sysprof-displays.txt qemu.log screen.png ...}
+# Guest access: user kiloscale, key guest/work/ssh/id_rsa (see docs/guest-mac-notes.md); ssh needs legacy
+# algorithms for the old OpenSSH in 10.6/10.7.
+set -uo pipefail
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+ROOT=$(cd "$HERE/../.." && pwd)
+OSN=${1:-sl}; MODE=${2:-0}
+PORT=$([ "$OSN" = sl ] && echo 2222 || echo 2223)
+TS=$(date +%Y%m%d-%H%M%S)
+OUT=$ROOT/guest/work/mac-results/$TS-$OSN-r600$MODE
+mkdir -p "$OUT"
+SSH=(ssh -i "$ROOT/guest/work/ssh/id_rsa" -p "$PORT" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null
+     -o HostKeyAlgorithms=+ssh-rsa -o PubkeyAcceptedAlgorithms=+ssh-rsa
+     -o KexAlgorithms=+diffie-hellman-group1-sha1,diffie-hellman-group14-sha1
+     -o BatchMode=yes -o ConnectTimeout=10 -o LogLevel=ERROR kiloscale@127.0.0.1)
+g() { "${SSH[@]}" "$@"; }
+
+cd "$ROOT"
+OSNAME=$OSN R600=$MODE bash "$HERE/run.sh" > "$OUT/qemu.log" 2>&1 &
+QPID=$!
+trap 'kill $QPID 2>/dev/null' EXIT
+QMP=$ROOT/guest/images/$OSN.qmp
+
+shot() { python3 - "$QMP" "$1" <<'PY'
+import sys; sys.path.insert(0, "guest/common")
+import qmp
+try:
+    q = qmp.QMP(sys.argv[1], timeout=5); q.screendump(sys.argv[2]); q.f.close(); q.s.close()
+except Exception as e:
+    print("screendump failed:", e)
+PY
+}
+
+echo "waiting for ssh on :$PORT (up to ${WAIT:-300}s)..." >&2
+up=0
+for ((i = 0; i < ${WAIT:-300}; i += 5)); do
+    kill -0 $QPID 2>/dev/null || { echo "qemu exited early" >&2; break; }
+    if g true 2>/dev/null; then up=1; break; fi
+    sleep 5
+done
+if [ $up = 1 ]; then
+    sleep "${SETTLE:-20}"
+    g 'sw_vers; uname -a; date' > "$OUT/info.txt" 2>&1
+    g 'ioreg -l -w0' > "$OUT/ioreg.txt" 2>&1
+    g 'ioreg -l -w0 -r -c IOPCIDevice' > "$OUT/ioreg-pci.txt" 2>&1
+    g 'ioreg -l -w0 -r -c IOFramebuffer; ioreg -l -w0 -r -c IOAccelerator' > "$OUT/ioreg-display.txt" 2>&1
+    g 'kextstat' > "$OUT/kextstat.txt" 2>&1
+    g 'cat /var/log/system.log' > "$OUT/system.log" 2>&1
+    g 'sudo -n dmesg' > "$OUT/dmesg.txt" 2>&1
+    g 'system_profiler SPDisplaysDataType SPPCIDataType' > "$OUT/sysprof-displays.txt" 2>&1
+    g 'ls -la /Library/Logs/DiagnosticReports /Library/Logs/CrashReporter 2>/dev/null; sudo -n cat /Library/Logs/DiagnosticReports/*.crash /Library/Logs/DiagnosticReports/*.panic 2>/dev/null' > "$OUT/crashes.txt" 2>&1
+    [ -n "${EXTRA_CMDS:-}" ] && g "$EXTRA_CMDS" > "$OUT/extra.txt" 2>&1
+    echo "ssh collected" >&2
+else
+    echo "ssh never came up" >&2
+    echo "ssh timeout" > "$OUT/FAILED"
+fi
+shot "$OUT/screen.png"
+if [ -z "${NOSHUTDOWN:-}" ]; then
+    [ $up = 1 ] && g 'sudo -n shutdown -h now' >/dev/null 2>&1
+    for ((i = 0; i < 60; i += 2)); do kill -0 $QPID 2>/dev/null || break; sleep 2; done
+    kill -0 $QPID 2>/dev/null && { python3 - "$QMP" <<'PY'
+import sys; sys.path.insert(0, "guest/common")
+import qmp
+qmp.QMP(sys.argv[1], timeout=5).quit()
+PY
+    }
+fi
+trap - EXIT
+echo "results: $OUT" >&2
+echo "$OUT"
+[ $up = 1 ]
