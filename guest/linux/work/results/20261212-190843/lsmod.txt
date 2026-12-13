@@ -1,0 +1,82 @@
+Module                  Size  Used by
+edac_core             114688  0
+intel_rapl_msr         20480  0
+intel_rapl_common      53248  1 intel_rapl_msr
+kvm_amd               253952  0
+ccp                   200704  1 kvm_amd
+kvm                  1425408  1 kvm_amd
+iTCO_wdt               16384  1
+intel_pmc_bxt          16384  1 iTCO_wdt
+ppdev                  24576  0
+watchdog               49152  1 iTCO_wdt
+irqbypass              16384  1 kvm
+polyval_clmulni        12288  0
+ghash_clmulni_intel    12288  0
+i2c_i801               36864  0
+aesni_intel           102400  0
+i2c_smbus              20480  1 i2c_i801
+vga16fb                32768  0
+i2c_mux                20480  1 i2c_i801
+psmouse               225280  0
+vgastate               24576  1 vga16fb
+tiny_power_button      12288  0
+parport_pc             49152  0
+joydev                 28672  0
+parport                53248  2 parport_pc,ppdev
+evdev                  32768  2
+rtc_cmos               32768  1
+lpc_ich                28672  0
+intel_agp              24576  0
+intel_gtt              36864  1 intel_agp
+bochs                  24576  0
+button                 28672  0
+input_leds             16384  0
+mousedev               28672  0
+led_class              32768  1 input_leds
+mac_hid                16384  0
+serio_raw              20480  0
+sch_fq_codel           28672  1
+loop                   45056  0
+configfs               65536  1
+dmi_sysfs              32768  0
+qemu_fw_cfg            24576  0
+vsock_loopback         16384  0
+vmw_vsock_virtio_transport    24576  0
+vmw_vsock_virtio_transport_common    61440  2 vsock_loopback,vmw_vsock_virtio_transport
+vsock                  69632  3 vmw_vsock_virtio_transport_common,vsock_loopback,vmw_vsock_virtio_transport
+hid_generic            12288  0
+usbhid                 94208  0
+hid                   294912  2 usbhid,hid_generic
+sr_mod                 36864  0
+cdrom                  86016  1 sr_mod
+atkbd                  40960  0
+ahci                   57344  0
+libps2                 24576  2 atkbd,psmouse
+libahci                65536  1 ahci
+vivaldi_fmap           12288  1 atkbd
+libata                503808  2 libahci,ahci
+virtio_net            135168  0
+net_failover           24576  1 virtio_net
+i8042                  57344  0
+failover               16384  1 net_failover
+scsi_mod              344064  2 libata,sr_mod
+serio                  36864  6 serio_raw,atkbd,psmouse,i8042
+uhci_hcd               61440  0
+ehci_pci               20480  0
+scsi_common            16384  3 scsi_mod,libata,sr_mod
+ehci_hcd              110592  1 ehci_pci
+dm_mod                245760  0
+virtio_gpu            118784  0
+virtio_dma_buf         12288  1 virtio_gpu
+virtio_balloon         32768  0
+virtio_pci             65536  0
+virtio_pci_legacy_dev    16384  1 virtio_pci
+virtio_pci_modern_dev    24576  1 virtio_pci
+virtiofs               45056  5
+fuse                  290816  2 virtiofs
+virtio_console         49152  0
+virtio_rng             16384  0
+virtio                 32768  8 virtio_rng,virtio_console,virtio_balloon,virtiofs,vmw_vsock_virtio_transport,virtio_gpu,virtio_pci,virtio_net
+virtio_ring            61440  9 virtio_rng,virtio_console,virtio_balloon,virtiofs,vmw_vsock_virtio_transport,virtio_gpu,virtio_pci,virtio,virtio_net
+autofs4                61440  0
+rc=0

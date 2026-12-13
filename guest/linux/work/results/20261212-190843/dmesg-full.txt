@@ -1,0 +1,1672 @@
+[    0.000000] Linux version 6.18.67 (nixbld@localhost) (gcc (GCC) 16.2.0, GNU ld (GNU Binutils) 2.46) #1-NixOS SMP PREEMPT_DYNAMIC @1796515771
+[    0.000000] Command line: console=ttyS0,115200 drm.debug=0x1e log_buf_len=16M radeon.modeset=1 root=fstab loglevel=4 net.ifnames=0 lsm=landlock,yama,bpf init=/nix/store/npdcxqrjiwv1m4sf903p73v1sspbv9qv-nixos-system-kilo-guest-27.05pre1140914.5845f98838c9/init console=tty0 console=ttyS0,115200n8 modprobe.blacklist=radeon kilo.test=/repo/guest/linux/tests/basic.sh 
+[    0.000000] BIOS-provided physical RAM map:
+[    0.000000] BIOS-e820: [mem 0x0000000000000000-0x000000000009fbff] usable
+[    0.000000] BIOS-e820: [mem 0x000000000009fc00-0x000000000009ffff] reserved
+[    0.000000] BIOS-e820: [mem 0x00000000000f0000-0x00000000000fffff] reserved
+[    0.000000] BIOS-e820: [mem 0x0000000000100000-0x000000007ffddfff] usable
+[    0.000000] BIOS-e820: [mem 0x000000007ffde000-0x000000007fffffff] reserved
+[    0.000000] BIOS-e820: [mem 0x00000000b0000000-0x00000000bfffffff] reserved
+[    0.000000] BIOS-e820: [mem 0x00000000fed1c000-0x00000000fed1ffff] reserved
+[    0.000000] BIOS-e820: [mem 0x00000000feffc000-0x00000000feffffff] reserved
+[    0.000000] BIOS-e820: [mem 0x00000000fffc0000-0x00000000ffffffff] reserved
+[    0.000000] BIOS-e820: [mem 0x0000000100000000-0x000000017fffffff] usable
+[    0.000000] BIOS-e820: [mem 0x000000fd00000000-0x000000ffffffffff] reserved
+[    0.000000] NX (Execute Disable) protection: active
+[    0.000000] APIC: Static calls initialized
+[    0.000000] SMBIOS 2.8 present.
+[    0.000000] DMI: QEMU Standard PC (Q35 + ICH9, 2009), BIOS rel-1.17.0-0-gb52ca86e094d-prebuilt.qemu.org 04/01/2014
+[    0.000000] DMI: Memory slots populated: 1/1
+[    0.000000] Hypervisor detected: KVM
+[    0.000000] last_pfn = 0x7ffde max_arch_pfn = 0x400000000
+[    0.000000] kvm-clock: Using msrs 4b564d01 and 4b564d00
+[    0.000002] kvm-clock: using sched offset of 451388899 cycles
+[    0.000004] clocksource: kvm-clock: mask: 0xffffffffffffffff max_cycles: 0x1cd42e4dffb, max_idle_ns: 881590591483 ns
+[    0.000009] tsc: Detected 4399.976 MHz processor
+[    0.000490] e820: update [mem 0x00000000-0x00000fff] usable ==> reserved
+[    0.000494] e820: remove [mem 0x000a0000-0x000fffff] usable
+[    0.000498] last_pfn = 0x180000 max_arch_pfn = 0x400000000
+[    0.000567] MTRR map: 4 entries (3 fixed + 1 variable; max 19), built from 8 variable MTRRs
+[    0.000573] x86/PAT: Configuration [0-7]: WB  WC  UC- UC  WB  WP  UC- WT  
+[    0.000667] last_pfn = 0x7ffde max_arch_pfn = 0x400000000
+[    0.003191] found SMP MP-table at [mem 0x000f5470-0x000f547f]
+[    0.003210] Using GB pages for direct mapping
+[    0.151150] printk: log buffer data + meta data: 16777216 + 58720256 = 75497472 bytes
+[    0.151153] printk: early log buf free: 1046088(99%)
+[    0.151154] RAMDISK: [mem 0x7e59a000-0x7ffcffff]
+[    0.151164] ACPI: Early table checksum verification disabled
+[    0.151172] ACPI: RSDP 0x00000000000F5270 000014 (v00 BOCHS )
+[    0.151177] ACPI: RSDT 0x000000007FFE2506 000038 (v01 BOCHS  BXPC     00000001 BXPC 00000001)
+[    0.151182] ACPI: FACP 0x000000007FFE22E6 0000F4 (v03 BOCHS  BXPC     00000001 BXPC 00000001)
+[    0.151192] ACPI: DSDT 0x000000007FFE0040 0022A6 (v01 BOCHS  BXPC     00000001 BXPC 00000001)
+[    0.151197] ACPI: FACS 0x000000007FFE0000 000040
+[    0.151199] ACPI: APIC 0x000000007FFE23DA 000090 (v03 BOCHS  BXPC     00000001 BXPC 00000001)
+[    0.151200] ACPI: HPET 0x000000007FFE246A 000038 (v01 BOCHS  BXPC     00000001 BXPC 00000001)
+[    0.151202] ACPI: MCFG 0x000000007FFE24A2 00003C (v01 BOCHS  BXPC     00000001 BXPC 00000001)
+[    0.151203] ACPI: WAET 0x000000007FFE24DE 000028 (v01 BOCHS  BXPC     00000001 BXPC 00000001)
+[    0.151204] ACPI: Reserving FACP table memory at [mem 0x7ffe22e6-0x7ffe23d9]
+[    0.151206] ACPI: Reserving DSDT table memory at [mem 0x7ffe0040-0x7ffe22e5]
+[    0.151207] ACPI: Reserving FACS table memory at [mem 0x7ffe0000-0x7ffe003f]
+[    0.151207] ACPI: Reserving APIC table memory at [mem 0x7ffe23da-0x7ffe2469]
+[    0.151207] ACPI: Reserving HPET table memory at [mem 0x7ffe246a-0x7ffe24a1]
+[    0.151208] ACPI: Reserving MCFG table memory at [mem 0x7ffe24a2-0x7ffe24dd]
+[    0.151208] ACPI: Reserving WAET table memory at [mem 0x7ffe24de-0x7ffe2505]
+[    0.151665] No NUMA configuration found
+[    0.151666] Faking a node at [mem 0x0000000000000000-0x000000017fffffff]
+[    0.151670] NODE_DATA(0) allocated [mem 0x17b7f8780-0x17b7fdcff]
+[    0.151833] Zone ranges:
+[    0.151834]   DMA      [mem 0x0000000000001000-0x0000000000ffffff]
+[    0.151836]   DMA32    [mem 0x0000000001000000-0x00000000ffffffff]
+[    0.151838]   Normal   [mem 0x0000000100000000-0x000000017fffffff]
+[    0.151839]   Device   empty
+[    0.151839] Movable zone start for each node
+[    0.151840] Early memory node ranges
+[    0.151840]   node   0: [mem 0x0000000000001000-0x000000000009efff]
+[    0.151841]   node   0: [mem 0x0000000000100000-0x000000007ffddfff]
+[    0.151841]   node   0: [mem 0x0000000100000000-0x000000017fffffff]
+[    0.151842] Initmem setup node 0 [mem 0x0000000000001000-0x000000017fffffff]
+[    0.151878] On node 0, zone DMA: 1 pages in unavailable ranges
+[    0.152362] On node 0, zone DMA: 97 pages in unavailable ranges
+[    0.284277] On node 0, zone Normal: 34 pages in unavailable ranges
+[    0.285193] ACPI: PM-Timer IO Port: 0x608
+[    0.285212] ACPI: LAPIC_NMI (acpi_id[0xff] dfl dfl lint[0x1])
+[    0.285260] IOAPIC[0]: apic_id 0, version 17, address 0xfec00000, GSI 0-23
+[    0.285265] ACPI: INT_SRC_OVR (bus 0 bus_irq 0 global_irq 2 dfl dfl)
+[    0.285266] ACPI: INT_SRC_OVR (bus 0 bus_irq 5 global_irq 5 high level)
+[    0.285267] ACPI: INT_SRC_OVR (bus 0 bus_irq 9 global_irq 9 high level)
+[    0.285268] ACPI: INT_SRC_OVR (bus 0 bus_irq 10 global_irq 10 high level)
+[    0.285268] ACPI: INT_SRC_OVR (bus 0 bus_irq 11 global_irq 11 high level)
+[    0.285270] ACPI: Using ACPI (MADT) for SMP configuration information
+[    0.285271] ACPI: HPET id: 0x8086a201 base: 0xfed00000
+[    0.285276] TSC deadline timer available
+[    0.285279] CPU topo: Max. logical packages:   1
+[    0.285279] CPU topo: Max. logical dies:       1
+[    0.285280] CPU topo: Max. dies per package:   1
+[    0.285282] CPU topo: Max. threads per core:   1
+[    0.285282] CPU topo: Num. cores per package:     4
+[    0.285282] CPU topo: Num. threads per package:   4
+[    0.285283] CPU topo: Allowing 4 present CPUs plus 0 hotplug CPUs
+[    0.285306] kvm-guest: APIC: eoi() replaced with kvm_guest_apic_eoi_write()
+[    0.285326] kvm-guest: KVM setup pv remote TLB flush
+[    0.285333] kvm-guest: setup PV sched yield
+[    0.285342] PM: hibernation: Registered nosave memory: [mem 0x00000000-0x00000fff]
+[    0.285344] PM: hibernation: Registered nosave memory: [mem 0x0009f000-0x000fffff]
+[    0.285345] PM: hibernation: Registered nosave memory: [mem 0x7ffde000-0xffffffff]
+[    0.285346] [mem 0xc0000000-0xfed1bfff] available for PCI devices
+[    0.285347] Booting paravirtualized kernel on KVM
+[    0.285350] clocksource: refined-jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 1910969940391419 ns
+[    0.289264] setup_percpu: NR_CPUS:512 nr_cpumask_bits:4 nr_cpu_ids:4 nr_node_ids:1
+[    0.293386] percpu: Embedded 98 pages/cpu s278528 r8192 d114688 u524288
+[    0.293392] pcpu-alloc: s278528 r8192 d114688 u524288 alloc=1*2097152
+[    0.293394] pcpu-alloc: [0] 0 1 2 3 
+[    0.293452] kvm-guest: PV spinlocks enabled
+[    0.293455] PV qspinlock hash table entries: 256 (order: 0, 4096 bytes, linear)
+[    0.293459] Kernel command line: console=ttyS0,115200 drm.debug=0x1e log_buf_len=16M radeon.modeset=1 root=fstab loglevel=4 net.ifnames=0 lsm=landlock,yama,bpf init=/nix/store/npdcxqrjiwv1m4sf903p73v1sspbv9qv-nixos-system-kilo-guest-27.05pre1140914.5845f98838c9/init console=tty0 console=ttyS0,115200n8 modprobe.blacklist=radeon kilo.test=/repo/guest/linux/tests/basic.sh 
+[    0.293740] random: crng init done
+[    0.301771] Dentry cache hash table entries: 524288 (order: 10, 4194304 bytes, linear)
+[    0.305791] Inode-cache hash table entries: 262144 (order: 9, 2097152 bytes, linear)
+[    0.305905] software IO TLB: area num 4.
+[    0.440097] Fallback order for Node 0: 0 
+[    0.440105] Built 1 zonelists, mobility grouping on.  Total pages: 1048444
+[    0.440107] Policy zone: Normal
+[    0.444750] mem auto-init: stack:all(zero), heap alloc:on, heap free:off
+[    0.450768] SLUB: HWalign=64, Order=0-3, MinObjects=0, CPUs=4, Nodes=1
+[    0.467363] allocated 8388608 bytes of page_ext
+[    0.477210] ftrace: allocating 49140 entries in 192 pages
+[    0.477213] ftrace: allocated 192 pages with 2 groups
+[    0.478368] Dynamic Preempt: lazy
+[    0.478660] rcu: Preemptible hierarchical RCU implementation.
+[    0.478661] rcu: 	RCU event tracing is enabled.
+[    0.478662] rcu: 	RCU restricting CPUs from NR_CPUS=512 to nr_cpu_ids=4.
+[    0.478664] 	Trampoline variant of Tasks RCU enabled.
+[    0.478664] 	Rude variant of Tasks RCU enabled.
+[    0.478664] 	Tracing variant of Tasks RCU enabled.
+[    0.478665] rcu: RCU calculated value of scheduler-enlistment delay is 100 jiffies.
+[    0.478666] rcu: Adjusting geometry for rcu_fanout_leaf=16, nr_cpu_ids=4
+[    0.478701] RCU Tasks: Setting shift to 2 and lim to 1 rcu_task_cb_adjust=1 rcu_task_cpu_ids=4.
+[    0.478704] RCU Tasks Rude: Setting shift to 2 and lim to 1 rcu_task_cb_adjust=1 rcu_task_cpu_ids=4.
+[    0.478705] RCU Tasks Trace: Setting shift to 2 and lim to 1 rcu_task_cb_adjust=1 rcu_task_cpu_ids=4.
+[    0.482887] NR_IRQS: 33024, nr_irqs: 456, preallocated irqs: 16
+[    0.483264] rcu: srcu_init: Setting srcu_struct sizes based on contention.
+[    0.483272] clocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 1911260446275000 ns
+[    0.483486] kfence: initialized - using 2097152 bytes for 255 objects at 0x(____ptrval____)-0x(____ptrval____)
+[    0.492366] Console: colour VGA+ 80x25
+[    0.492371] printk: legacy console [tty0] enabled
+[    0.492455] printk: legacy console [ttyS0] enabled
+[    0.492512] ACPI: Core revision 20250807
+[    0.492898] clocksource: hpet: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 19112604467 ns
+[    0.493045] APIC: Switch to symmetric I/O mode setup
+[    0.493391] x2apic enabled
+[    0.493825] APIC: Switched APIC routing to: physical x2apic
+[    0.493831] kvm-guest: APIC: send_IPI_mask() replaced with kvm_send_ipi_mask()
+[    0.493837] kvm-guest: APIC: send_IPI_mask_allbutself() replaced with kvm_send_ipi_mask_allbutself()
+[    0.493839] kvm-guest: setup PV IPIs
+[    0.495609] ..TIMER: vector=0x30 apic1=0 pin1=2 apic2=-1 pin2=-1
+[    0.495646] clocksource: tsc-early: mask: 0xffffffffffffffff max_cycles: 0x3f6c4fe86ce, max_idle_ns: 440795351910 ns
+[    0.495654] Calibrating delay loop (skipped) preset value.. 8799.95 BogoMIPS (lpj=4399976)
+[    0.495860] x86/cpu: User Mode Instruction Prevention (UMIP) activated
+[    0.496707] Last level iTLB entries: 4KB 512, 2MB 255, 4MB 127
+[    0.496710] Last level dTLB entries: 4KB 512, 2MB 255, 4MB 127, 1GB 0
+[    0.496714] mitigations: Enabled attack vectors: user_kernel, user_user, guest_host, guest_guest, SMT mitigations: auto
+[    0.496719] Speculative Store Bypass: Mitigation: Speculative Store Bypass disabled via prctl
+[    0.496721] Transient Scheduler Attacks: Vulnerable: No microcode
+[    0.496722] Spectre V2 : Mitigation: Enhanced / Automatic IBRS
+[    0.496722] Speculative Return Stack Overflow: Mitigation: IBPB on VMEXIT only
+[    0.496723] Spectre V1 : Mitigation: usercopy/swapgs barriers and __user pointer sanitization
+[    0.496732] Spectre V2 : Enabling IBPB for BPF
+[    0.496735] Spectre V2 : mitigation: Enabling conditional Indirect Branch Prediction Barrier
+[    0.496776] x86/fpu: Supporting XSAVE feature 0x001: 'x87 floating point registers'
+[    0.496779] x86/fpu: Supporting XSAVE feature 0x002: 'SSE registers'
+[    0.496780] x86/fpu: Supporting XSAVE feature 0x004: 'AVX registers'
+[    0.496781] x86/fpu: Supporting XSAVE feature 0x020: 'AVX-512 opmask'
+[    0.496782] x86/fpu: Supporting XSAVE feature 0x040: 'AVX-512 Hi256'
+[    0.496782] x86/fpu: Supporting XSAVE feature 0x080: 'AVX-512 ZMM_Hi256'
+[    0.496783] x86/fpu: Supporting XSAVE feature 0x200: 'Protection Keys User registers'
+[    0.496784] x86/fpu: Supporting XSAVE feature 0x800: 'Control-flow User registers'
+[    0.496784] x86/fpu: Supporting XSAVE feature 0x1000: 'Control-flow Kernel registers (KVM only)'
+[    0.496785] x86/fpu: xstate_offset[2]:  576, xstate_sizes[2]:  256
+[    0.496787] x86/fpu: xstate_offset[5]:  832, xstate_sizes[5]:   64
+[    0.496788] x86/fpu: xstate_offset[6]:  896, xstate_sizes[6]:  512
+[    0.496788] x86/fpu: xstate_offset[7]: 1408, xstate_sizes[7]: 1024
+[    0.496789] x86/fpu: xstate_offset[9]: 2432, xstate_sizes[9]:    8
+[    0.496790] x86/fpu: xstate_offset[11]: 2440, xstate_sizes[11]:   16
+[    0.496790] x86/fpu: xstate_offset[12]: 2456, xstate_sizes[12]:   24
+[    0.496791] x86/fpu: Enabled xstate features 0x1ae7, context size is 2480 bytes, using 'compacted' format.
+[    0.514956] Freeing SMP alternatives memory: 48K
+[    0.514961] pid_max: default: 32768 minimum: 301
+[    0.515027] LSM: initializing lsm=lockdown,capability,landlock,yama,bpf,ima
+[    0.515113] landlock: Up and running.
+[    0.515115] Yama: becoming mindful.
+[    0.515245] LSM support for eBPF active
+[    0.515280] VFS: Disk quotas dquot_6.6.0
+[    0.515295] VFS: Dquot-cache hash table entries: 512 (order 0, 4096 bytes)
+[    0.515454] Mount-cache hash table entries: 8192 (order: 4, 65536 bytes, linear)
+[    0.515585] Mountpoint-cache hash table entries: 8192 (order: 4, 65536 bytes, linear)
+[    0.517321] smpboot: CPU0: AMD Ryzen 9 9900X 12-Core Processor (family: 0x1a, model: 0x44, stepping: 0x0)
+[    0.517651] Performance Events: Fam17h+ core perfctr, AMD PMU driver.
+[    0.517666] ... version:                   2
+[    0.517668] ... bit width:                 48
+[    0.517669] ... generic counters:          6
+[    0.517669] ... generic bitmap:            000000000000003f
+[    0.517670] ... fixed-purpose counters:    0
+[    0.517670] ... fixed-purpose bitmap:      0000000000000000
+[    0.517671] ... value mask:                0000ffffffffffff
+[    0.517671] ... max period:                00007fffffffffff
+[    0.517672] ... global_ctrl mask:          000000000000003f
+[    0.517782] signal: max sigframe size: 3376
+[    0.518006] rcu: Hierarchical SRCU implementation.
+[    0.518008] rcu: 	Max phase no-delay instances is 400.
+[    0.518236] Timer migration: 1 hierarchy levels; 8 children per group; 1 crossnode level
+[    0.519229] smp: Bringing up secondary CPUs ...
+[    0.519872] smpboot: x86: Booting SMP configuration:
+[    0.519874] .... node  #0, CPUs:      #1 #2 #3
+[    0.522693] smp: Brought up 1 node, 4 CPUs
+[    0.522696] smpboot: Total of 4 processors activated (35199.80 BogoMIPS)
+[    0.523740] Memory: 3882224K/4193776K available (18275K kernel code, 5435K rwdata, 13724K rodata, 6732K init, 3956K bss, 296492K reserved, 0K cma-reserved)
+[    0.524154] devtmpfs: initialized
+[    0.525037] x86/mm: Memory block size: 128MB
+[    0.526725] posixtimers hash table entries: 2048 (order: 3, 32768 bytes, linear)
+[    0.526859] futex hash table entries: 1024 (65536 bytes on 1 NUMA nodes, total 64 KiB, linear).
+[    0.526989] pinctrl core: initialized pinctrl subsystem
+[    0.527378] PM: RTC time: 03:08:43, date: 2026-12-13
+[    0.532322] NET: Registered PF_NETLINK/PF_ROUTE protocol family
+[    0.533539] DMA: preallocated 512 KiB GFP_KERNEL pool for atomic allocations
+[    0.533577] DMA: preallocated 512 KiB GFP_KERNEL|GFP_DMA pool for atomic allocations
+[    0.534615] DMA: preallocated 512 KiB GFP_KERNEL|GFP_DMA32 pool for atomic allocations
+[    0.534625] audit: initializing netlink subsys (disabled)
+[    0.535170] audit: type=2000 audit(1797131324.659:1): state=initialized audit_enabled=0 res=1
+[    0.535170] thermal_sys: Registered thermal governor 'fair_share'
+[    0.535656] thermal_sys: Registered thermal governor 'bang_bang'
+[    0.535658] thermal_sys: Registered thermal governor 'step_wise'
+[    0.535659] thermal_sys: Registered thermal governor 'user_space'
+[    0.535659] thermal_sys: Registered thermal governor 'power_allocator'
+[    0.535672] cpuidle: using governor menu
+[    0.536799] acpiphp: ACPI Hot Plug PCI Controller Driver version: 0.5
+[    0.537149] PCI: ECAM [mem 0xb0000000-0xbfffffff] (base 0xb0000000) for domain 0000 [bus 00-ff]
+[    0.537155] PCI: ECAM [mem 0xb0000000-0xbfffffff] reserved as E820 entry
+[    0.537165] PCI: Using configuration type 1 for base access
+[    0.537411] kprobes: kprobe jump-optimization is enabled. All kprobes are optimized if possible.
+[    0.538864] HugeTLB: registered 1.00 GiB page size, pre-allocated 0 pages
+[    0.538864] HugeTLB: 16380 KiB vmemmap can be freed for a 1.00 GiB page
+[    0.538864] HugeTLB: registered 2.00 MiB page size, pre-allocated 0 pages
+[    0.538864] HugeTLB: 28 KiB vmemmap can be freed for a 2.00 MiB page
+[    0.541444] ACPI: Added _OSI(Module Device)
+[    0.541447] ACPI: Added _OSI(Processor Device)
+[    0.541448] ACPI: Added _OSI(Processor Aggregator Device)
+[    0.543586] ACPI: 1 ACPI AML tables successfully acquired and loaded
+[    0.546789] ACPI: Interpreter enabled
+[    0.546799] ACPI: PM: (supports S0 S3 S4 S5)
+[    0.546800] ACPI: Using IOAPIC for interrupt routing
+[    0.546912] PCI: Using host bridge windows from ACPI; if necessary, use "pci=nocrs" and report a bug
+[    0.546914] PCI: Using E820 reservations for host bridge windows
+[    0.546984] ACPI: Enabled 2 GPEs in block 00 to 3F
+[    0.551086] ACPI: PCI Root Bridge [PCI0] (domain 0000 [bus 00-ff])
+[    0.551093] acpi PNP0A08:00: _OSC: OS supports [ExtendedConfig ASPM ClockPM Segments MSI HPX-Type3]
+[    0.551153] acpi PNP0A08:00: _OSC: platform does not support [PCIeHotplug LTR]
+[    0.551225] acpi PNP0A08:00: _OSC: OS now controls [PME AER PCIeCapability]
+[    0.551991] PCI host bridge to bus 0000:00
+[    0.552006] pci_bus 0000:00: root bus resource [io  0x0000-0x0cf7 window]
+[    0.552009] pci_bus 0000:00: root bus resource [io  0x0d00-0xffff window]
+[    0.552010] pci_bus 0000:00: root bus resource [mem 0x000a0000-0x000bffff window]
+[    0.552011] pci_bus 0000:00: root bus resource [mem 0x80000000-0xafffffff window]
+[    0.552012] pci_bus 0000:00: root bus resource [mem 0xc0000000-0xfebfffff window]
+[    0.552012] pci_bus 0000:00: root bus resource [mem 0xe0000000000-0xe07ffffffff window]
+[    0.552013] pci_bus 0000:00: root bus resource [bus 00-ff]
+[    0.552376] pci 0000:00:00.0: [8086:29c0] type 00 class 0x060000 conventional PCI endpoint
+[    0.553326] pci 0000:00:01.0: [1234:1111] type 00 class 0x030000 conventional PCI endpoint
+[    0.556620] pci 0000:00:01.0: BAR 0 [mem 0xfd000000-0xfdffffff pref]
+[    0.556686] pci 0000:00:01.0: BAR 2 [mem 0xfebd0000-0xfebd0fff]
+[    0.556734] pci 0000:00:01.0: ROM [mem 0xfebc0000-0xfebcffff pref]
+[    0.557091] pci 0000:00:01.0: Video device with shadowed ROM at [mem 0x000c0000-0x000dffff]
+[    0.559520] pci 0000:00:02.0: [1af4:1005] type 00 class 0x00ff00 conventional PCI endpoint
+[    0.560544] pci 0000:00:02.0: BAR 0 [io  0xc040-0xc05f]
+[    0.560559] pci 0000:00:02.0: BAR 1 [mem 0xfebd1000-0xfebd1fff]
+[    0.560607] pci 0000:00:02.0: BAR 4 [mem 0xe0000000000-0xe0000003fff 64bit pref]
+[    0.561631] pci 0000:00:03.0: [1af4:1000] type 00 class 0x020000 conventional PCI endpoint
+[    0.562669] pci 0000:00:03.0: BAR 0 [io  0xc060-0xc07f]
+[    0.562684] pci 0000:00:03.0: BAR 1 [mem 0xfebd2000-0xfebd2fff]
+[    0.563109] pci 0000:00:03.0: BAR 4 [mem 0xe0000004000-0xe0000007fff 64bit pref]
+[    0.563125] pci 0000:00:03.0: ROM [mem 0xfeb80000-0xfebbffff pref]
+[    0.564230] pci 0000:00:04.0: [1af4:105a] type 00 class 0x018000 conventional PCI endpoint
+[    0.565283] pci 0000:00:04.0: BAR 1 [mem 0xfebd3000-0xfebd3fff]
+[    0.565342] pci 0000:00:04.0: BAR 4 [mem 0xe0000008000-0xe000000bfff 64bit pref]
+[    0.566374] pci 0000:00:05.0: [1af4:105a] type 00 class 0x018000 conventional PCI endpoint
+[    0.568370] pci 0000:00:05.0: BAR 1 [mem 0xfebd4000-0xfebd4fff]
+[    0.568418] pci 0000:00:05.0: BAR 4 [mem 0xe000000c000-0xe000000ffff 64bit pref]
+[    0.569410] pci 0000:00:06.0: [1af4:105a] type 00 class 0x018000 conventional PCI endpoint
+[    0.570383] pci 0000:00:06.0: BAR 1 [mem 0xfebd5000-0xfebd5fff]
+[    0.570431] pci 0000:00:06.0: BAR 4 [mem 0xe0000010000-0xe0000013fff 64bit pref]
+[    0.571445] pci 0000:00:07.0: [1af4:105a] type 00 class 0x018000 conventional PCI endpoint
+[    0.572369] pci 0000:00:07.0: BAR 1 [mem 0xfebd6000-0xfebd6fff]
+[    0.572422] pci 0000:00:07.0: BAR 4 [mem 0xe0000014000-0xe0000017fff 64bit pref]
+[    0.573550] pci 0000:00:08.0: [1af4:105a] type 00 class 0x018000 conventional PCI endpoint
+[    0.574680] pci 0000:00:08.0: BAR 1 [mem 0xfebd7000-0xfebd7fff]
+[    0.574728] pci 0000:00:08.0: BAR 4 [mem 0xe0000018000-0xe000001bfff 64bit pref]
+[    0.576437] pci 0000:00:1d.0: [8086:2934] type 00 class 0x0c0300 conventional PCI endpoint
+[    0.577249] pci 0000:00:1d.0: BAR 4 [io  0xc080-0xc09f]
+[    0.577557] pci 0000:00:1d.1: [8086:2935] type 00 class 0x0c0300 conventional PCI endpoint
+[    0.578365] pci 0000:00:1d.1: BAR 4 [io  0xc0a0-0xc0bf]
+[    0.578650] pci 0000:00:1d.2: [8086:2936] type 00 class 0x0c0300 conventional PCI endpoint
+[    0.579436] pci 0000:00:1d.2: BAR 4 [io  0xc0c0-0xc0df]
+[    0.579832] pci 0000:00:1d.7: [8086:293a] type 00 class 0x0c0320 conventional PCI endpoint
+[    0.580669] pci 0000:00:1d.7: BAR 0 [mem 0xfebd8000-0xfebd8fff]
+[    0.580999] pci 0000:00:1f.0: [8086:2918] type 00 class 0x060100 conventional PCI endpoint
+[    0.581578] pci 0000:00:1f.0: quirk: [io  0x0600-0x067f] claimed by ICH6 ACPI/GPIO/TCO
+[    0.581949] pci 0000:00:1f.2: [8086:2922] type 00 class 0x010601 conventional PCI endpoint
+[    0.583051] pci 0000:00:1f.2: BAR 4 [io  0xc0e0-0xc0ff]
+[    0.583066] pci 0000:00:1f.2: BAR 5 [mem 0xfebd9000-0xfebd9fff]
+[    0.583694] pci 0000:00:1f.3: [8086:2930] type 00 class 0x0c0500 conventional PCI endpoint
+[    0.584499] pci 0000:00:1f.3: BAR 4 [io  0x0700-0x073f]
+[    0.589917] ACPI: PCI: Interrupt link LNKA configured for IRQ 10
+[    0.590080] ACPI: PCI: Interrupt link LNKB configured for IRQ 10
+[    0.590217] ACPI: PCI: Interrupt link LNKC configured for IRQ 11
+[    0.590350] ACPI: PCI: Interrupt link LNKD configured for IRQ 11
+[    0.590471] ACPI: PCI: Interrupt link LNKE configured for IRQ 10
+[    0.590587] ACPI: PCI: Interrupt link LNKF configured for IRQ 10
+[    0.590712] ACPI: PCI: Interrupt link LNKG configured for IRQ 11
+[    0.590833] ACPI: PCI: Interrupt link LNKH configured for IRQ 11
+[    0.590880] ACPI: PCI: Interrupt link GSIA configured for IRQ 16
+[    0.590896] ACPI: PCI: Interrupt link GSIB configured for IRQ 17
+[    0.590914] ACPI: PCI: Interrupt link GSIC configured for IRQ 18
+[    0.590932] ACPI: PCI: Interrupt link GSID configured for IRQ 19
+[    0.590947] ACPI: PCI: Interrupt link GSIE configured for IRQ 20
+[    0.590956] ACPI: PCI: Interrupt link GSIF configured for IRQ 21
+[    0.590960] ACPI: PCI: Interrupt link GSIG configured for IRQ 22
+[    0.590973] ACPI: PCI: Interrupt link GSIH configured for IRQ 23
+[    0.593805] iommu: Default domain type: Translated
+[    0.593805] iommu: DMA domain TLB invalidation policy: lazy mode
+[    0.594236] ACPI: bus type USB registered
+[    0.594325] usbcore: registered new interface driver usbfs
+[    0.594345] usbcore: registered new interface driver hub
+[    0.594361] usbcore: registered new device driver usb
+[    0.596524] NetLabel: Initializing
+[    0.596530] NetLabel:  domain hash size = 128
+[    0.596536] NetLabel:  protocols = UNLABELED CIPSOv4 CALIPSO
+[    0.596587] NetLabel:  unlabeled traffic allowed by default
+[    0.596602] PCI: Using ACPI for IRQ routing
+[    0.672776] PCI: pci_cache_line_size set to 64 bytes
+[    0.673079] e820: reserve RAM buffer [mem 0x0009fc00-0x0009ffff]
+[    0.673274] e820: reserve RAM buffer [mem 0x7ffde000-0x7fffffff]
+[    0.673883] pci 0000:00:01.0: vgaarb: setting as boot VGA device
+[    0.673883] pci 0000:00:01.0: vgaarb: bridge control possible
+[    0.673883] pci 0000:00:01.0: vgaarb: VGA device added: decodes=io+mem,owns=io+mem,locks=none
+[    0.673883] vgaarb: loaded
+[    0.673918] hpet0: at MMIO 0xfed00000, IRQs 2, 8, 0
+[    0.673928] hpet0: 3 comparators, 64-bit 100.000000 MHz counter
+[    0.676779] clocksource: Switched to clocksource kvm-clock
+[    0.679065] pnp: PnP ACPI init
+[    0.679260] ACPI: IRQ 4 override to edge(!), high(!)
+[    0.679404] system 00:04: [mem 0xb0000000-0xbfffffff window] has been reserved
+[    0.679811] pnp: PnP ACPI: found 5 devices
+[    0.687737] clocksource: acpi_pm: mask: 0xffffff max_cycles: 0xffffff, max_idle_ns: 2085701024 ns
+[    0.687872] NET: Registered PF_INET protocol family
+[    0.688769] IP idents hash table entries: 65536 (order: 7, 524288 bytes, linear)
+[    0.702867] tcp_listen_portaddr_hash hash table entries: 2048 (order: 3, 32768 bytes, linear)
+[    0.702891] Table-perturb hash table entries: 65536 (order: 6, 262144 bytes, linear)
+[    0.702915] TCP established hash table entries: 32768 (order: 6, 262144 bytes, linear)
+[    0.704718] TCP bind hash table entries: 32768 (order: 8, 1048576 bytes, linear)
+[    0.704754] TCP: Hash tables configured (established 32768 bind 32768)
+[    0.704842] MPTCP token hash table entries: 4096 (order: 5, 98304 bytes, linear)
+[    0.704867] UDP hash table entries: 2048 (order: 5, 131072 bytes, linear)
+[    0.704885] UDP-Lite hash table entries: 2048 (order: 5, 131072 bytes, linear)
+[    0.704983] NET: Registered PF_UNIX/PF_LOCAL protocol family
+[    0.705003] NET: Registered PF_XDP protocol family
+[    0.705035] pci_bus 0000:00: resource 4 [io  0x0000-0x0cf7 window]
+[    0.705038] pci_bus 0000:00: resource 5 [io  0x0d00-0xffff window]
+[    0.705039] pci_bus 0000:00: resource 6 [mem 0x000a0000-0x000bffff window]
+[    0.705040] pci_bus 0000:00: resource 7 [mem 0x80000000-0xafffffff window]
+[    0.705040] pci_bus 0000:00: resource 8 [mem 0xc0000000-0xfebfffff window]
+[    0.705041] pci_bus 0000:00: resource 9 [mem 0xe0000000000-0xe07ffffffff window]
+[    0.705475] ACPI: \_SB_.GSIA: Enabled at IRQ 16
+[    0.706116] ACPI: \_SB_.GSIB: Enabled at IRQ 17
+[    0.706688] ACPI: \_SB_.GSIC: Enabled at IRQ 18
+[    0.707142] ACPI: \_SB_.GSID: Enabled at IRQ 19
+[    0.707581] PCI: CLS 0 bytes, default 64
+[    0.707668] PCI-DMA: Using software bounce buffering for IO (SWIOTLB)
+[    0.707673] software IO TLB: mapped [mem 0x000000007a59a000-0x000000007e59a000] (64MB)
+[    0.707762] clocksource: tsc: mask: 0xffffffffffffffff max_cycles: 0x3f6c4fe86ce, max_idle_ns: 440795351910 ns
+[    0.707893] Trying to unpack rootfs image as initramfs...
+[    0.715751] Initialise system trusted keyrings
+[    0.715808] Key type blacklist registered
+[    0.715980] workingset: timestamp_bits=40 max_order=20 bucket_order=0
+[    0.716286] integrity: Platform Keyring initialized
+[    0.716303] integrity: Machine keyring initialized
+[    0.720550] Key type asymmetric registered
+[    0.720561] Asymmetric key parser 'x509' registered
+[    0.720656] Block layer SCSI generic (bsg) driver version 0.4 loaded (major 248)
+[    0.720813] io scheduler mq-deadline registered
+[    0.720815] io scheduler kyber registered
+[    0.723890] Serial: 8250/16550 driver, 4 ports, IRQ sharing enabled
+[    0.724161] 00:03: ttyS0 at I/O 0x3f8 (irq = 4, base_baud = 115200) is a 16550A
+[    0.724895] Linux agpgart interface v0.103
+[    0.724942] ACPI: bus type drm_connector registered
+[    0.725906] usbcore: registered new interface driver usbserial_generic
+[    0.725912] usbserial: USB Serial support registered for generic
+[    0.725921] amd_pstate: The CPPC feature is supported but currently disabled by the BIOS.
+               Please enable it if your BIOS has the CPPC option.
+[    0.725926] amd_pstate: the _CPC object is not present in SBIOS or ACPI disabled
+[    0.726082] drop_monitor: Initializing network drop monitor service
+[    0.726213] NET: Registered PF_INET6 protocol family
+[    0.727023] Segment Routing with IPv6
+[    0.727033] In-situ OAM (IOAM) with IPv6
+[    0.727727] IPI shorthand broadcast: enabled
+[    0.729762] sched_clock: Marking stable (718002638, 11380068)->(731504510, -2121804)
+[    0.730158] registered taskstats version 1
+[    0.730364] Loading compiled-in X.509 certificates
+[    0.736311] Demotion targets for Node 0: null
+[    0.736480] Key type .fscrypt registered
+[    0.736482] Key type fscrypt-provisioning registered
+[    0.736585] ima: No TPM chip found, activating TPM-bypass!
+[    0.736593] ima: Allocated hash algorithm: sha1
+[    0.736636] ima: No architecture policies found
+[    0.736873] PM:   Magic number: 6:394:108
+[    0.737474] RAS: Correctable Errors collector initialized.
+[    0.739108] clk: Disabling unused clocks
+[    0.739120] PM: genpd: Disabling unused power domains
+[    0.973807] Freeing initrd memory: 26840K
+[    0.976723] Freeing unused decrypted memory: 2028K
+[    0.981914] Freeing unused kernel image (initmem) memory: 6732K
+[    0.982065] Write protecting the kernel read-only data: 32768k
+[    0.982296] Freeing unused kernel image (text/rodata gap) memory: 156K
+[    0.982845] Freeing unused kernel image (rodata/data gap) memory: 612K
+[    1.000120] x86/mm: Checked W+X mappings: passed, no W+X pages found.
+[    1.000136] Run /init as init process
+[    1.000144]   with arguments:
+[    1.000146]     /init
+[    1.000147]   with environment:
+[    1.000147]     HOME=/
+[    1.000147]     TERM=linux
+[    1.347974] autofs4: module verification failed: signature and/or required key missing - tainting kernel
+[    1.348959] systemd[1]: Inserted module 'autofs4'
+[    1.368967] fuse: init (API version 7.45)
+[    1.374627] ACPI: \_SB_.GSIG: Enabled at IRQ 22
+[    1.377073] ACPI: \_SB_.GSIH: Enabled at IRQ 23
+[    1.378460] ACPI: \_SB_.GSIE: Enabled at IRQ 20
+[    1.380133] virtiofs virtio2: discovered new tag: nix-store
+[    1.381196] virtiofs virtio2: virtio_fs_setup_dax: No cache capability
+[    1.392903] ACPI: \_SB_.GSIF: Enabled at IRQ 21
+[    1.394577] virtiofs virtio3: discovered new tag: results
+[    1.395680] virtiofs virtio3: virtio_fs_setup_dax: No cache capability
+[    1.398144] virtiofs virtio4: discovered new tag: repo
+[    1.399217] virtiofs virtio4: virtio_fs_setup_dax: No cache capability
+[    1.401611] virtiofs virtio5: discovered new tag: shared
+[    1.402782] virtiofs virtio5: virtio_fs_setup_dax: No cache capability
+[    1.405641] virtiofs virtio6: discovered new tag: xchg
+[    1.406737] virtiofs virtio6: virtio_fs_setup_dax: No cache capability
+[    1.415103] systemd[1]: Successfully made /usr/ read-only.
+[    2.084210] systemd[1]: systemd 262.2 running in system mode (+PAM +AUDIT -SELINUX +APPARMOR +IMA +IPE +SMACK +SECCOMP -GNUTLS +OPENSSL +ACL +BLKID +CURL +ELFUTILS +FIDO2 +IDN2 +KMOD +LIBCRYPTSETUP +LIBCRYPTSETUP_PLUGINS +LIBFDISK +PCRE2 +PWQUALITY +P11KIT +QRENCODE +TPM2 +BZIP2 +LZ4 +XZ +ZLIB +ZSTD +BPF_FRAMEWORK -BTF -XKBCOMMON +UTMP +LIBARCHIVE)
+[    2.084219] systemd[1]: Detected virtualization kvm.
+[    2.084235] systemd[1]: Detected architecture x86-64.
+[    2.084238] systemd[1]: Running in initrd.
+[    2.085939] systemd[1]: Initializing machine ID from random generator.
+[    2.086017] systemd[1]: Hostname set to <kilo-guest>.
+[    2.142867] systemd[1]: bpf-restrict-fs: LSM BPF program attached
+[    2.162919] systemd[1]: Queued start job for default target Initrd Default Target.
+[    2.170553] systemd[1]: Created slice Slice /system/modprobe.
+[    2.171746] systemd[1]: Started Dispatch Password Requests to Console Directory Watch.
+[    2.173124] systemd[1]: Reached target Initrd Root Device.
+[    2.174157] systemd[1]: Reached target Path Units.
+[    2.175080] systemd[1]: Reached target Slice Units.
+[    2.176011] systemd[1]: Reached target Swaps.
+[    2.176856] systemd[1]: Reached target Timer Units.
+[    2.177837] systemd[1]: Listening on D-Bus System Message Bus Socket.
+[    2.179042] systemd[1]: Listening on Journal Socket (/dev/log).
+[    2.180156] systemd[1]: Listening on Journal Sockets.
+[    2.181129] systemd[1]: TPM PCR Measurements skipped, unmet condition check ConditionSecurity=measured-os
+[    2.181167] systemd[1]: Listening on udev Kernel Socket.
+[    2.182298] systemd[1]: Listening on udev Varlink Socket.
+[    2.183345] systemd[1]: Reached target Socket Units.
+[    2.184997] systemd[1]: Starting Create List of Static Device Nodes...
+[    2.186904] systemd[1]: Starting Load Kernel Module configfs...
+[    2.189178] systemd[1]: Starting Journal Service...
+[    2.190909] systemd[1]: Starting Load Kernel Modules...
+[    2.193523] systemd[1]: Early TPM SRK Setup skipped, unmet condition check ConditionSecurity=measured-os
+[    2.194549] systemd[1]: Starting Coldplug All udev Devices...
+[    2.197052] systemd[1]: Finished Create List of Static Device Nodes.
+[    2.198465] systemd[1]: modprobe@configfs.service: Deactivated successfully.
+[    2.198601] systemd[1]: Finished Load Kernel Module configfs.
+[    2.199815] systemd[1]: Kernel Configuration File System skipped, unmet condition check ConditionPathExists=/sys/kernel/config
+[    2.201464] systemd[1]: Starting Create Static Device Nodes in /dev gracefully...
+[    2.202622] systemd-journald[88]: Collecting audit messages is disabled.
+[    2.214447] systemd[1]: Finished Create Static Device Nodes in /dev gracefully.
+[    2.217027] systemd[1]: Starting Create Static Device Nodes in /dev...
+[    2.222344] device-mapper: core: CONFIG_IMA_DISABLE_HTABLE is disabled. Duplicate IMA measurements will not be recorded in the IMA log.
+[    2.222482] device-mapper: ioctl: 4.50.0-ioctl (2025-04-28) initialised: dm-devel@lists.linux.dev
+[    2.227543] systemd[1]: Finished Load Kernel Modules.
+[    2.228729] systemd[1]: Started Journal Service.
+[    2.304915] ehci-pci 0000:00:1d.7: EHCI Host Controller
+[    2.304932] ehci-pci 0000:00:1d.7: new USB bus registered, assigned bus number 1
+[    2.305302] ehci-pci 0000:00:1d.7: irq 19, io mem 0xfebd8000
+[    2.310634] ehci-pci 0000:00:1d.7: USB 2.0 started, EHCI 1.00
+[    2.310798] usb usb1: New USB device found, idVendor=1d6b, idProduct=0002, bcdDevice= 6.18
+[    2.310801] usb usb1: New USB device strings: Mfr=3, Product=2, SerialNumber=1
+[    2.310802] usb usb1: Product: EHCI Host Controller
+[    2.310803] usb usb1: Manufacturer: Linux 6.18.67 ehci_hcd
+[    2.310804] usb usb1: SerialNumber: 0000:00:1d.7
+[    2.310932] hub 1-0:1.0: USB hub found
+[    2.310948] hub 1-0:1.0: 6 ports detected
+[    2.313770] uhci_hcd 0000:00:1d.0: UHCI Host Controller
+[    2.313780] uhci_hcd 0000:00:1d.0: new USB bus registered, assigned bus number 2
+[    2.313886] uhci_hcd 0000:00:1d.0: detected 2 ports
+[    2.314121] uhci_hcd 0000:00:1d.0: irq 16, io port 0x0000c080
+[    2.314323] i8042: PNP: PS/2 Controller [PNP0303:KBD,PNP0f13:MOU] at 0x60,0x64 irq 1,12
+[    2.314638] usb usb2: New USB device found, idVendor=1d6b, idProduct=0001, bcdDevice= 6.18
+[    2.314650] usb usb2: New USB device strings: Mfr=3, Product=2, SerialNumber=1
+[    2.314652] usb usb2: Product: UHCI Host Controller
+[    2.314670] usb usb2: Manufacturer: Linux 6.18.67 uhci_hcd
+[    2.314672] usb usb2: SerialNumber: 0000:00:1d.0
+[    2.315932] SCSI subsystem initialized
+[    2.316041] serio: i8042 KBD port at 0x60,0x64 irq 1
+[    2.316047] serio: i8042 AUX port at 0x60,0x64 irq 12
+[    2.322075] hub 2-0:1.0: USB hub found
+[    2.322084] hub 2-0:1.0: 2 ports detected
+[    2.322729] uhci_hcd 0000:00:1d.1: UHCI Host Controller
+[    2.322745] uhci_hcd 0000:00:1d.1: new USB bus registered, assigned bus number 3
+[    2.322783] uhci_hcd 0000:00:1d.1: detected 2 ports
+[    2.322974] uhci_hcd 0000:00:1d.1: irq 17, io port 0x0000c0a0
+[    2.323753] usb usb3: New USB device found, idVendor=1d6b, idProduct=0001, bcdDevice= 6.18
+[    2.323757] usb usb3: New USB device strings: Mfr=3, Product=2, SerialNumber=1
+[    2.323758] usb usb3: Product: UHCI Host Controller
+[    2.323759] usb usb3: Manufacturer: Linux 6.18.67 uhci_hcd
+[    2.323759] usb usb3: SerialNumber: 0000:00:1d.1
+[    2.323830] hub 3-0:1.0: USB hub found
+[    2.323834] hub 3-0:1.0: 2 ports detected
+[    2.325986] uhci_hcd 0000:00:1d.2: UHCI Host Controller
+[    2.327921] uhci_hcd 0000:00:1d.2: new USB bus registered, assigned bus number 4
+[    2.328013] uhci_hcd 0000:00:1d.2: detected 2 ports
+[    2.328778] uhci_hcd 0000:00:1d.2: irq 18, io port 0x0000c0c0
+[    2.329349] usb usb4: New USB device found, idVendor=1d6b, idProduct=0001, bcdDevice= 6.18
+[    2.329353] usb usb4: New USB device strings: Mfr=3, Product=2, SerialNumber=1
+[    2.329354] usb usb4: Product: UHCI Host Controller
+[    2.329355] usb usb4: Manufacturer: Linux 6.18.67 uhci_hcd
+[    2.329355] usb usb4: SerialNumber: 0000:00:1d.2
+[    2.332653] hub 4-0:1.0: USB hub found
+[    2.332680] hub 4-0:1.0: 2 ports detected
+[    2.333180] libata version 3.00 loaded.
+[    2.340064] input: AT Translated Set 2 keyboard as /devices/platform/i8042/serio0/input/input0
+[    2.344923] ahci 0000:00:1f.2: AHCI vers 0001.0000, 32 command slots, 1.5 Gbps, SATA mode
+[    2.344927] ahci 0000:00:1f.2: 6/6 ports implemented (port mask 0x3f)
+[    2.344928] ahci 0000:00:1f.2: flags: 64bit ncq only 
+[    2.348002] scsi host0: ahci
+[    2.348710] scsi host1: ahci
+[    2.349166] scsi host2: ahci
+[    2.350424] scsi host3: ahci
+[    2.351278] scsi host4: ahci
+[    2.351560] scsi host5: ahci
+[    2.351681] ata1: SATA max UDMA/133 abar m4096@0xfebd9000 port 0xfebd9100 irq 44 lpm-pol 1
+[    2.351692] ata2: SATA max UDMA/133 abar m4096@0xfebd9000 port 0xfebd9180 irq 44 lpm-pol 1
+[    2.351702] ata3: SATA max UDMA/133 abar m4096@0xfebd9000 port 0xfebd9200 irq 44 lpm-pol 1
+[    2.351712] ata4: SATA max UDMA/133 abar m4096@0xfebd9000 port 0xfebd9280 irq 44 lpm-pol 1
+[    2.351722] ata5: SATA max UDMA/133 abar m4096@0xfebd9000 port 0xfebd9300 irq 44 lpm-pol 1
+[    2.351737] ata6: SATA max UDMA/133 abar m4096@0xfebd9000 port 0xfebd9380 irq 44 lpm-pol 1
+[    2.550461] usb 1-1: new high-speed USB device number 2 using ehci-pci
+[    2.660609] ata1: SATA link down (SStatus 0 SControl 300)
+[    2.660984] ata2: SATA link down (SStatus 0 SControl 300)
+[    2.661199] ata4: SATA link down (SStatus 0 SControl 300)
+[    2.661572] ata5: SATA link down (SStatus 0 SControl 300)
+[    2.661874] ata3: SATA link up 1.5 Gbps (SStatus 113 SControl 300)
+[    2.661979] ata3.00: ATAPI: QEMU DVD-ROM, 2.5+, max UDMA/100
+[    2.661983] ata3.00: applying bridge limits
+[    2.662100] ata3.00: configured for UDMA/100
+[    2.662598] scsi 2:0:0:0: CD-ROM            QEMU     QEMU DVD-ROM     2.5+ PQ: 0 ANSI: 5
+[    2.668322] ata6: SATA link down (SStatus 0 SControl 300)
+[    2.679297] usb 1-1: New USB device found, idVendor=0627, idProduct=0001, bcdDevice= 0.00
+[    2.679300] usb 1-1: New USB device strings: Mfr=1, Product=3, SerialNumber=10
+[    2.679302] usb 1-1: Product: QEMU USB Tablet
+[    2.679303] usb 1-1: Manufacturer: QEMU
+[    2.679303] usb 1-1: SerialNumber: 28754-0000:00:1d.7-1
+[    2.688260] hid: raw HID events driver (C) Jiri Kosina
+[    2.694692] usbcore: registered new interface driver usbhid
+[    2.694694] usbhid: USB HID core driver
+[    2.696443] input: QEMU QEMU USB Tablet as /devices/pci0000:00/0000:00:1d.7/usb1/1-1/1-1:1.0/0003:0627:0001.0001/input/input2
+[    2.696496] hid-generic 0003:0627:0001.0001: input,hidraw0: USB HID v0.01 Mouse [QEMU QEMU USB Tablet] on usb-0000:00:1d.7-1/input0
+[    2.698709] sr 2:0:0:0: [sr0] scsi3-mmc drive: 4x/4x cd/rw xa/form2 tray
+[    2.727557] cdrom: Uniform CD-ROM driver Revision: 3.20
+[    2.741595] sr 2:0:0:0: Attached scsi CD-ROM sr0
+[    4.735799] systemd-journald[88]: Received SIGTERM from PID 1 (systemd).
+[    5.097417] NET: Registered PF_VSOCK protocol family
+[    5.790452] systemd[1]: systemd 262.2 running in system mode (+PAM +AUDIT -SELINUX +APPARMOR +IMA +IPE +SMACK +SECCOMP -GNUTLS +OPENSSL +ACL +BLKID +CURL +ELFUTILS +FIDO2 +IDN2 +KMOD +LIBCRYPTSETUP +LIBCRYPTSETUP_PLUGINS +LIBFDISK +PCRE2 +PWQUALITY +P11KIT +QRENCODE +TPM2 +BZIP2 +LZ4 +XZ +ZLIB +ZSTD +BPF_FRAMEWORK -BTF -XKBCOMMON +UTMP +LIBARCHIVE)
+[    5.790461] systemd[1]: Detected virtualization kvm.
+[    5.790477] systemd[1]: Detected architecture x86-64.
+[    5.790520] systemd[1]: Detected first boot.
+[    5.792584] systemd[1]: Initializing machine ID from random generator.
+[    5.834125] systemd[1]: bpf-restrict-fs: LSM BPF program attached
+[    5.876526] systemd[1]: Applying preset policy.
+[    5.969569] systemd[1]: Populated /etc with preset unit settings.
+[    6.176004] systemd[1]: initrd-switch-root.service: Deactivated successfully.
+[    6.176062] systemd[1]: Stopped initrd-switch-root.service.
+[    6.177557] systemd[1]: systemd-journald.service: Scheduled restart job, restart counter is at 1.
+[    6.177803] systemd[1]: Created slice Slice /system/getty.
+[    6.178804] systemd[1]: Created slice Slice /system/serial-getty.
+[    6.179851] systemd[1]: Created slice User and Session Slice.
+[    6.180610] systemd[1]: Started Dispatch Password Requests to Console Directory Watch.
+[    6.181669] systemd[1]: Started Forward Password Requests to Wall Directory Watch.
+[    6.182604] systemd[1]: Reached target Local Encrypted Volumes.
+[    6.183349] systemd[1]: Stopped target initrd-fs.target.
+[    6.184044] systemd[1]: Stopped target initrd-root-fs.target.
+[    6.184776] systemd[1]: Stopped target initrd-switch-root.target.
+[    6.185544] systemd[1]: Reached target Virtual Machines and Containers.
+[    6.186435] systemd[1]: Reached target Path Units.
+[    6.187071] systemd[1]: Reached target Remote File Systems.
+[    6.187784] systemd[1]: Reached target Slice Units.
+[    6.188430] systemd[1]: Reached target Swaps.
+[    6.189929] systemd[1]: Listening on Query the User Interactively for a Password.
+[    6.192555] systemd[1]: Listening on Process Core Dump Socket.
+[    6.194850] systemd[1]: Listening on Credential Encryption/Decryption.
+[    6.196618] systemd[1]: Listening on Factory Reset Management.
+[    6.197402] systemd[1]: Listening on Hostname Service Socket.
+[    6.199579] systemd[1]: Starting Journal Log Access Socket...
+[    6.200550] systemd[1]: Listening on Journal Audit Socket.
+[    6.202985] systemd[1]: Listening on Console Output Muting Service Socket.
+[    6.203971] systemd[1]: Listening on Userspace Out-Of-Memory (OOM) Killer Socket.
+[    6.204945] systemd[1]: TPM PCR Measurements skipped, unmet condition check ConditionSecurity=measured-os
+[    6.204983] systemd[1]: Make TPM PCR Policy skipped, unmet condition check ConditionSecurity=measured-uki
+[    6.208990] systemd[1]: Listening on Disk Repartitioning Service Socket.
+[    6.209900] systemd[1]: Listening on udev Varlink Socket.
+[    6.211175] systemd[1]: Mounting Huge Pages File System...
+[    6.212272] systemd[1]: Mounting POSIX Message Queue File System...
+[    6.213618] systemd[1]: Mounting Kernel Debug File System...
+[    6.221878] systemd[1]: Mounting Kernel Trace File System...
+[    6.223422] systemd[1]: Starting Create List of Static Device Nodes...
+[    6.225956] systemd[1]: Starting Load Kernel Module configfs...
+[    6.226888] systemd[1]: Load Kernel Module drm skipped, unmet condition check ConditionKernelModuleLoaded=!drm
+[    6.226903] systemd[1]: Load Kernel Module efi_pstore skipped, unmet condition check ConditionKernelModuleLoaded=!efi_pstore
+[    6.226955] systemd[1]: Load Kernel Module fuse skipped, unmet condition check ConditionKernelModuleLoaded=!fuse
+[    6.227805] systemd[1]: Mounting FUSE Control File System...
+[    6.228495] systemd[1]: Clear Stale Hibernate Storage Info skipped, unmet condition check ConditionPathExists=/sys/firmware/efi/efivars/HibernateLocation-8cf2644b-4b0b-428f-9387-6d876050dc67
+[    6.229292] systemd[1]: Starting Journal Service...
+[    6.230911] systemd[1]: Starting Load Kernel Modules...
+[    6.234697] systemd[1]: Starting Userspace Out-Of-Memory (OOM) Killer...
+[    6.236131] systemd[1]: Starting Remount Root and Kernel File Systems...
+[    6.237081] systemd[1]: Early TPM SRK Setup skipped, unmet condition check ConditionSecurity=measured-os
+[    6.240344] systemd[1]: Starting Coldplug All udev Devices...
+[    6.247279] systemd[1]: Listening on Journal Log Access Socket.
+[    6.257594] systemd[1]: Mounted Huge Pages File System.
+[    6.258679] systemd[1]: Finished Create List of Static Device Nodes.
+[    6.260321] systemd[1]: Starting Create Static Device Nodes in /dev gracefully...
+[    6.268219] systemd[1]: modprobe@configfs.service: Deactivated successfully.
+[    6.273183] systemd[1]: Finished Load Kernel Module configfs.
+[    6.275822] systemd[1]: Mounted POSIX Message Queue File System.
+[    6.276709] systemd[1]: Mounted Kernel Debug File System.
+[    6.278176] systemd-journald[317]: Collecting audit messages is enabled.
+[    6.278209] systemd[1]: Mounting Kernel Configuration File System...
+[    6.286645] systemd[1]: Started Journal Service.
+[    6.295203] loop: module loaded
+[    6.318616] systemd-journald[317]: Received client request to flush runtime journal.
+[    6.485971] bochs-drm 0000:00:01.0: vgaarb: deactivate vga console
+[    6.490221] Console: switching to colour dummy device 80x25
+[    6.490895] [drm] Found bochs VGA, ID 0xb0c5.
+[    6.490897] [drm] Framebuffer size 16384 kB @ 0xfd000000, mmio @ 0xfebd0000.
+[    6.492238] bochs-drm 0000:00:01.0: [drm:drm_sysfs_connector_add] [CONNECTOR:37:Virtual-1] adding connector to sysfs
+[    6.492315] bochs-drm 0000:00:01.0: [drm:drm_sysfs_connector_hotplug_event] [CONNECTOR:37:Virtual-1] generating connector hotplug event
+[    6.492334] bochs-drm 0000:00:01.0: [drm] Registered 1 planes with drm panic
+[    6.493098] [drm] Initialized bochs-drm 1.0.0 for 0000:00:01.0 on minor 0
+[    6.493806] bochs-drm 0000:00:01.0: [drm:drm_client_modeset_probe] 
+[    6.493818] bochs-drm 0000:00:01.0: [drm:drm_helper_probe_single_connector_modes] [CONNECTOR:37:Virtual-1]
+[    6.493836] bochs-drm 0000:00:01.0: [drm:drm_helper_probe_single_connector_modes] [CONNECTOR:37:Virtual-1] status updated from unknown to connected
+[    6.493894] bochs-drm 0000:00:01.0: [drm:bochs_connector_helper_get_modes [bochs]] Found EDID data blob.
+[    6.495348] bochs-drm 0000:00:01.0: [drm:update_display_info.part.0] [CONNECTOR:37:Virtual-1] Assigning EDID-1.4 digital sink color depth as 8 bpc.
+[    6.495363] bochs-drm 0000:00:01.0: [drm:update_display_info.part.0] [CONNECTOR:37:Virtual-1] ELD monitor QEMU Monitor
+[    6.495365] bochs-drm 0000:00:01.0: [drm:update_display_info.part.0] [CONNECTOR:37:Virtual-1] ELD size 32, SAD count 0
+[    6.495494] bochs-drm 0000:00:01.0: [drm:drm_mode_prune_invalid] Rejected mode: "5120x2160": 50 742500 5120 6216 6304 6600 2160 2168 2178 2250 0x40 0x5 (MEM)
+[    6.495503] bochs-drm 0000:00:01.0: [drm:drm_mode_prune_invalid] Rejected mode: "4096x2160": 50 594000 4096 5064 5152 5280 2160 2168 2178 2250 0x40 0x5 (MEM)
+[    6.495505] bochs-drm 0000:00:01.0: [drm:drm_mode_prune_invalid] Rejected mode: "3840x2160": 50 594000 3840 4896 4984 5280 2160 2168 2178 2250 0x40 0x5 (MEM)
+[    6.495512] bochs-drm 0000:00:01.0: [drm:drm_mode_prune_invalid] Rejected mode: "3840x2160": 60 594000 3840 4016 4104 4400 2160 2168 2178 2250 0x40 0x5 (MEM)
+[    6.495514] bochs-drm 0000:00:01.0: [drm:drm_mode_prune_invalid] Rejected mode: "3840x2160": 60 593407 3840 4016 4104 4400 2160 2168 2178 2250 0x40 0x5 (MEM)
+[    6.495516] bochs-drm 0000:00:01.0: [drm:drm_helper_probe_single_connector_modes] [CONNECTOR:37:Virtual-1] probed modes:
+[    6.495517] bochs-drm 0000:00:01.0: [drm:drm_helper_probe_single_connector_modes] Probed mode: "1280x800": 75 107300 1280 1600 1638 1728 800 804 808 828 0x48 0xa
+[    6.495519] bochs-drm 0000:00:01.0: [drm:drm_helper_probe_single_connector_modes] Probed mode: "1920x1440": 60 234000 1920 2048 2256 2600 1440 1441 1444 1500 0x40 0x6
+[    6.495520] bochs-drm 0000:00:01.0: [drm:drm_helper_probe_single_connector_modes] Probed mode: "2560x1080": 50 185625 2560 3108 3152 3300 1080 1084 1089 1125 0x40 0x5
+[    6.495521] bochs-drm 0000:00:01.0: [drm:drm_helper_probe_single_connector_modes] Probed mode: "1856x1392": 60 218250 1856 1952 2176 2528 1392 1393 1396 1439 0x40 0x6
+[    6.495522] bochs-drm 0000:00:01.0: [drm:drm_helper_probe_single_connector_modes] Probed mode: "1792x1344": 60 204750 1792 1920 2120 2448 1344 1345 1348 1394 0x40 0x6
+[    6.495523] bochs-drm 0000:00:01.0: [drm:drm_helper_probe_single_connector_modes] Probed mode: "2048x1152": 60 162000 2048 2074 2154 2250 1152 1153 1156 1200 0x40 0x5
+[    6.495523] bochs-drm 0000:00:01.0: [drm:drm_helper_probe_single_connector_modes] Probed mode: "1920x1200": 60 193250 1920 2056 2256 2592 1200 1203 1209 1245 0x40 0x6
+[    6.495524] bochs-drm 0000:00:01.0: [drm:drm_helper_probe_single_connector_modes] Probed mode: "1920x1080": 60 148500 1920 2008 2052 2200 1080 1084 1089 1125 0x40 0xa
+[    6.495525] bochs-drm 0000:00:01.0: [drm:drm_helper_probe_single_connector_modes] Probed mode: "1920x1080": 50 148500 1920 2448 2492 2640 1080 1084 1089 1125 0x40 0x5
+[    6.495526] bochs-drm 0000:00:01.0: [drm:drm_helper_probe_single_connector_modes] Probed mode: "1600x1200": 60 162000 1600 1664 1856 2160 1200 1201 1204 1250 0x40 0x5
+[    6.495527] bochs-drm 0000:00:01.0: [drm:drm_helper_probe_single_connector_modes] Probed mode: "1680x1050": 60 146250 1680 1784 1960 2240 1050 1053 1059 1089 0x40 0x6
+[    6.495528] bochs-drm 0000:00:01.0: [drm:drm_helper_probe_single_connector_modes] Probed mode: "1400x1050": 60 121750 1400 1488 1632 1864 1050 1053 1057 1089 0x40 0x6
+[    6.495528] bochs-drm 0000:00:01.0: [drm:drm_helper_probe_single_connector_modes] Probed mode: "1280x1024": 60 108000 1280 1328 1440 1688 1024 1025 1028 1066 0x40 0x5
+[    6.495529] bochs-drm 0000:00:01.0: [drm:drm_helper_probe_single_connector_modes] Probed mode: "1440x900": 60 106500 1440 1520 1672 1904 900 903 909 934 0x40 0x6
+[    6.495530] bochs-drm 0000:00:01.0: [drm:drm_helper_probe_single_connector_modes] Probed mode: "1280x960": 60 108000 1280 1376 1488 1800 960 961 964 1000 0x40 0x5
+[    6.495531] bochs-drm 0000:00:01.0: [drm:drm_helper_probe_single_connector_modes] Probed mode: "1360x768": 60 85500 1360 1424 1536 1792 768 771 777 795 0x40 0x5
+[    6.495532] bochs-drm 0000:00:01.0: [drm:drm_helper_probe_single_connector_modes] Probed mode: "1280x768": 60 79500 1280 1344 1472 1664 768 771 778 798 0x40 0x6
+[    6.495533] bochs-drm 0000:00:01.0: [drm:drm_helper_probe_single_connector_modes] Probed mode: "1024x768": 60 65000 1024 1048 1184 1344 768 771 777 806 0x40 0xa
+[    6.495539] bochs-drm 0000:00:01.0: [drm:drm_helper_probe_single_connector_modes] Probed mode: "800x600": 60 40000 800 840 968 1056 600 601 605 628 0x40 0x5
+[    6.495541] bochs-drm 0000:00:01.0: [drm:drm_helper_probe_single_connector_modes] Probed mode: "640x480": 60 25200 640 656 752 800 480 490 492 525 0x40 0xa
+[    6.495542] bochs-drm 0000:00:01.0: [drm:drm_helper_probe_single_connector_modes] Probed mode: "640x480": 60 25175 640 656 752 800 480 490 492 525 0x40 0xa
+[    6.495543] bochs-drm 0000:00:01.0: [drm:drm_client_modeset_probe] [CONNECTOR:37:Virtual-1] enabled? yes
+[    6.495553] bochs-drm 0000:00:01.0: [drm:drm_client_modeset_probe] Not using firmware configuration
+[    6.495557] bochs-drm 0000:00:01.0: [drm:drm_client_modeset_probe] [CONNECTOR:37:Virtual-1] found preferred mode: 1280x800
+[    6.495559] bochs-drm 0000:00:01.0: [drm:drm_client_modeset_probe] picking CRTCs for 8192x8192 config
+[    6.495561] bochs-drm 0000:00:01.0: [drm:drm_client_modeset_probe] [CRTC:35:crtc-0] desired mode 1280x800 set (0,0)
+[    6.495575] bochs-drm 0000:00:01.0: [drm:__drm_fb_helper_initial_config_and_unlock] test CRTC 0 primary plane
+[    6.495587] bochs-drm 0000:00:01.0: [drm:drm_fbdev_shmem_driver_fbdev_probe] surface width(1280), height(800) and bpp(32)
+[    6.495623] bochs-drm 0000:00:01.0: [drm:drm_mode_addfb2] [FB:39]
+[    6.496074] input: Power Button as /devices/platform/LNXPWRBN:00/input/input3
+[    6.496796] fbcon: bochs-drmdrmfb (fb0) is primary device
+[    6.497048] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 000000003621879e
+[    6.497060] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 00000000200365c9 state to 000000003621879e
+[    6.497067] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 000000006e10ca2b state to 000000003621879e
+[    6.497075] bochs-drm 0000:00:01.0: [drm:drm_atomic_set_mode_for_crtc] Set [MODE:1280x800] for [CRTC:35:crtc-0] state 000000006e10ca2b
+[    6.497078] bochs-drm 0000:00:01.0: [drm:drm_atomic_set_crtc_for_plane] Link [PLANE:33:plane-0] state 00000000200365c9 to [CRTC:35:crtc-0]
+[    6.497080] bochs-drm 0000:00:01.0: [drm:drm_atomic_set_fb_for_plane] Set [FB:39] for [PLANE:33:plane-0] state 00000000200365c9
+[    6.497085] bochs-drm 0000:00:01.0: [drm:drm_atomic_add_affected_connectors] Adding all current connectors for [CRTC:35:crtc-0] to 000000003621879e
+[    6.497093] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_connector_state] Added [CONNECTOR:37:Virtual-1] 00000000c17a20c7 state to 000000003621879e
+[    6.497094] bochs-drm 0000:00:01.0: [drm:drm_atomic_set_crtc_for_connector] Link [CONNECTOR:37:Virtual-1] state 00000000c17a20c7 to [CRTC:35:crtc-0]
+[    6.497096] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 000000003621879e
+[    6.497107] bochs-drm 0000:00:01.0: [drm:drm_atomic_helper_check_modeset] [CRTC:35:crtc-0] mode changed
+[    6.497110] bochs-drm 0000:00:01.0: [drm:drm_atomic_helper_check_modeset] [CRTC:35:crtc-0] enable changed
+[    6.497111] bochs-drm 0000:00:01.0: [drm:drm_atomic_helper_check_modeset] [CRTC:35:crtc-0] active changed
+[    6.497123] bochs-drm 0000:00:01.0: [drm:drm_atomic_helper_check_modeset] Updating routing for [CONNECTOR:37:Virtual-1]
+[    6.497126] bochs-drm 0000:00:01.0: [drm:drm_atomic_helper_check_modeset] [CONNECTOR:37:Virtual-1] using [ENCODER:36:Virtual-36] on [CRTC:35:crtc-0]
+[    6.497127] bochs-drm 0000:00:01.0: [drm:drm_atomic_helper_check_modeset] [CRTC:35:crtc-0] needs all connectors, enable: y, active: y
+[    6.497128] bochs-drm 0000:00:01.0: [drm:drm_atomic_add_affected_connectors] Adding all current connectors for [CRTC:35:crtc-0] to 000000003621879e
+[    6.497130] bochs-drm 0000:00:01.0: [drm:drm_atomic_add_affected_planes] Adding all current planes for [CRTC:35:crtc-0] to 000000003621879e
+[    6.497131] bochs-drm 0000:00:01.0: [drm:drm_atomic_add_encoder_bridges] Adding all bridges for [encoder:36:Virtual-36] to 000000003621879e
+[    6.497143] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 000000003621879e
+[    6.497167] bochs-drm 0000:00:01.0: [drm:drm_atomic_helper_commit_crtc_set_mode] modeset on [CRTC:35:crtc-0]
+[    6.497170] [drm:bochs_crtc_helper_mode_set_nofb [bochs]] 1280x800 @ 32 bpp, vy 3276
+[    6.498827] bochs-drm 0000:00:01.0: [drm:drm_atomic_helper_commit_crtc_set_mode] modeset on [ENCODER:36:Virtual-36]
+[    6.502213] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[    6.502245] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[    6.502256] bochs-drm 0000:00:01.0: [drm:drm_atomic_helper_commit_crtc_enable] enabling [CRTC:35:crtc-0]
+[    6.502260] [drm:bochs_crtc_helper_atomic_enable [bochs]] hw_blank 0
+[    6.502279] bochs-drm 0000:00:01.0: [drm:drm_atomic_helper_commit_encoder_bridge_pre_enable] pre-enabling bridges [ENCODER:36:Virtual-36]
+[    6.502283] bochs-drm 0000:00:01.0: [drm:drm_atomic_helper_commit_encoder_bridge_enable] enabling [ENCODER:36:Virtual-36]
+[    6.502293] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 000000003621879e
+[    6.502299] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 000000003621879e
+[    6.502303] Console: switching to colour frame buffer device 160x50
+[    6.502324] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 000000003621879e
+[    6.502327] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 00000000f85f770f state to 000000003621879e
+[    6.502330] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 00000000da7c8498 state to 000000003621879e
+[    6.502332] bochs-drm 0000:00:01.0: [drm:drm_atomic_set_fb_for_plane] Set [FB:39] for [PLANE:33:plane-0] state 00000000f85f770f
+[    6.502333] bochs-drm 0000:00:01.0: [drm:drm_atomic_add_affected_connectors] Adding all current connectors for [CRTC:35:crtc-0] to 000000003621879e
+[    6.502335] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_connector_state] Added [CONNECTOR:37:Virtual-1] 000000006390526d state to 000000003621879e
+[    6.502337] bochs-drm 0000:00:01.0: [drm:drm_atomic_set_crtc_for_connector] Link [CONNECTOR:37:Virtual-1] state 000000006390526d to [NOCRTC]
+[    6.502338] bochs-drm 0000:00:01.0: [drm:drm_atomic_set_crtc_for_connector] Link [CONNECTOR:37:Virtual-1] state 000000006390526d to [CRTC:35:crtc-0]
+[    6.502340] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 000000003621879e
+[    6.502342] bochs-drm 0000:00:01.0: [drm:drm_atomic_helper_check_modeset] Updating routing for [CONNECTOR:37:Virtual-1]
+[    6.502344] bochs-drm 0000:00:01.0: [drm:drm_atomic_helper_check_modeset] [CONNECTOR:37:Virtual-1] keeps [ENCODER:36:Virtual-36], now on [CRTC:35:crtc-0]
+[    6.502345] bochs-drm 0000:00:01.0: [drm:drm_atomic_add_encoder_bridges] Adding all bridges for [encoder:36:Virtual-36] to 000000003621879e
+[    6.502346] bochs-drm 0000:00:01.0: [drm:drm_atomic_add_encoder_bridges] Adding all bridges for [encoder:36:Virtual-36] to 000000003621879e
+[    6.502349] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 000000003621879e
+[    6.502390] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 000000003fb35acc
+[    6.502550] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[    6.502572] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[    6.502583] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 000000003621879e
+[    6.502586] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 000000003621879e
+[    6.502726] lpc_ich 0000:00:1f.0: I/O space for GPIO uninitialized
+[    6.504120] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 00000000c17a20c7 state to 000000003fb35acc
+[    6.504125] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 000000006e10ca2b state to 000000003fb35acc
+[    6.504127] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 000000003fb35acc
+[    6.504130] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 000000003fb35acc
+[    6.504142] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[    6.504166] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[    6.504179] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 000000003fb35acc
+[    6.504188] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 000000003fb35acc
+[    6.504191] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 000000003fb35acc
+[    6.504194] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 00000000f85f770f state to 000000003fb35acc
+[    6.504196] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 00000000da7c8498 state to 000000003fb35acc
+[    6.504197] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 000000003fb35acc
+[    6.504199] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 000000003fb35acc
+[    6.504335] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[    6.504361] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[    6.504375] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 000000003fb35acc
+[    6.504398] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 000000003fb35acc
+[    6.505146] bochs-drm 0000:00:01.0: [drm] fb0: bochs-drmdrmfb frame buffer device
+[    6.506063] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 000000003fb35acc
+[    6.506069] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 00000000c17a20c7 state to 000000003fb35acc
+[    6.506081] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 000000006e10ca2b state to 000000003fb35acc
+[    6.506087] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 000000003fb35acc
+[    6.506094] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 000000003fb35acc
+[    6.506126] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[    6.506152] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[    6.506165] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 000000003fb35acc
+[    6.506171] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 000000003fb35acc
+[    6.506609] mousedev: PS/2 mouse device common for all mice
+[    6.507208] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 00000000279b34a8
+[    6.507214] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 00000000aeca752e state to 00000000279b34a8
+[    6.507216] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 00000000e368e41e state to 00000000279b34a8
+[    6.507218] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 00000000279b34a8
+[    6.507220] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 00000000279b34a8
+[    6.507227] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[    6.507249] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[    6.507260] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 00000000279b34a8
+[    6.507264] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 00000000279b34a8
+[    6.509348] ACPI: button: Power Button [PWRF]
+[    6.509809] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 0000000016d309e0
+[    6.509821] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 000000001301529a state to 0000000016d309e0
+[    6.509829] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 000000005c3119ea state to 0000000016d309e0
+[    6.509836] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 0000000016d309e0
+[    6.509841] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 0000000016d309e0
+[    6.509891] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[    6.509912] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[    6.509922] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 0000000016d309e0
+[    6.509927] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 0000000016d309e0
+[    6.516716] parport_pc 00:02: reported by Plug and Play ACPI
+[    6.516742] rtc_cmos PNP0B00:00: RTC can wake from S4
+[    6.517417] parport0: PC-style at 0x378, irq 7 [PCSPP(,...)]
+[    6.518463] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 00000000279b34a8
+[    6.518468] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 00000000b97e10b7 state to 00000000279b34a8
+[    6.518470] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 00000000a3afab40 state to 00000000279b34a8
+[    6.518472] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 00000000279b34a8
+[    6.518480] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 00000000279b34a8
+[    6.518498] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[    6.518520] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[    6.518532] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 00000000279b34a8
+[    6.518537] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 00000000279b34a8
+[    6.521245] rtc_cmos PNP0B00:00: registered as rtc0
+[    6.521855] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 00000000279b34a8
+[    6.521860] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 00000000ae996218 state to 00000000279b34a8
+[    6.521863] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 00000000a4f813c2 state to 00000000279b34a8
+[    6.521865] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 00000000279b34a8
+[    6.521868] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 00000000279b34a8
+[    6.521876] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[    6.521902] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[    6.521913] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 00000000279b34a8
+[    6.521918] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 00000000279b34a8
+[    6.522142] rtc_cmos PNP0B00:00: setting system clock to 2026-12-13T03:08:49 UTC (1797131329)
+[    6.523025] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 00000000279b34a8
+[    6.523030] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 00000000b97e10b7 state to 00000000279b34a8
+[    6.523032] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 00000000a3afab40 state to 00000000279b34a8
+[    6.523033] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 00000000279b34a8
+[    6.523035] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 00000000279b34a8
+[    6.523043] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[    6.523064] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[    6.523074] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 00000000279b34a8
+[    6.523078] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 00000000279b34a8
+[    6.532869] systemd-journald[317]: Time jumped backwards, rotating.
+[    6.533558] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 0000000016d309e0
+[    6.533562] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 00000000af180dcc state to 0000000016d309e0
+[    6.533565] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 000000005986c772 state to 0000000016d309e0
+[    6.533566] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 0000000016d309e0
+[    6.533574] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 0000000016d309e0
+[    6.533582] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[    6.533603] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[    6.533613] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 0000000016d309e0
+[    6.533617] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 0000000016d309e0
+[    6.533716] rtc_cmos PNP0B00:00: alarms up to one day, y3k, 242 bytes nvram, hpet irqs
+[    6.534530] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 00000000279b34a8
+[    6.534535] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 00000000ae996218 state to 00000000279b34a8
+[    6.534537] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 00000000a4f813c2 state to 00000000279b34a8
+[    6.534538] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 00000000279b34a8
+[    6.534541] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 00000000279b34a8
+[    6.534552] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[    6.534573] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[    6.534583] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 00000000279b34a8
+[    6.534587] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 00000000279b34a8
+[    6.535001] input: VirtualPS/2 VMware VMMouse as /devices/platform/i8042/serio1/input/input5
+[    6.535897] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 00000000d8eca0e4
+[    6.535903] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 00000000f13fb3e0 state to 00000000d8eca0e4
+[    6.535906] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 000000008950d8af state to 00000000d8eca0e4
+[    6.535907] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 00000000d8eca0e4
+[    6.535909] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 00000000d8eca0e4
+[    6.535930] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[    6.535952] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[    6.535962] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 00000000d8eca0e4
+[    6.535967] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 00000000d8eca0e4
+[    6.541524] input: VirtualPS/2 VMware VMMouse as /devices/platform/i8042/serio1/input/input4
+[    6.542424] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 00000000d8eca0e4
+[    6.542429] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 00000000e56a11b8 state to 00000000d8eca0e4
+[    6.542432] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 00000000b38ce993 state to 00000000d8eca0e4
+[    6.542433] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 00000000d8eca0e4
+[    6.542436] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 00000000d8eca0e4
+[    6.542447] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[    6.542474] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[    6.542485] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 00000000d8eca0e4
+[    6.542489] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 00000000d8eca0e4
+[    6.549051] i801_smbus 0000:00:1f.3: SMBus using PCI interrupt
+[    6.549647] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 00000000385f0470
+[    6.549652] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 00000000f13fb3e0 state to 00000000385f0470
+[    6.549654] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 000000004e383501 state to 00000000385f0470
+[    6.549662] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 00000000385f0470
+[    6.549665] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 00000000385f0470
+[    6.549676] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[    6.549696] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[    6.549707] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 00000000385f0470
+[    6.549711] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 00000000385f0470
+[    6.552920] i2c i2c-0: Memory type 0x07 not supported yet, not instantiating SPD
+[    6.553666] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 00000000385f0470
+[    6.553671] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 00000000e56a11b8 state to 00000000385f0470
+[    6.553673] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 00000000b38ce993 state to 00000000385f0470
+[    6.553675] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 00000000385f0470
+[    6.553677] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 00000000385f0470
+[    6.553688] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[    6.553711] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[    6.553729] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 00000000385f0470
+[    6.553733] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 00000000385f0470
+[    6.571876] ppdev: user-space parallel port driver
+[    6.572491] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 00000000fe9ff3e9
+[    6.572498] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 00000000f85f770f state to 00000000fe9ff3e9
+[    6.572502] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 0000000068aea975 state to 00000000fe9ff3e9
+[    6.572504] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 00000000fe9ff3e9
+[    6.572507] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 00000000fe9ff3e9
+[    6.572520] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[    6.572544] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[    6.572562] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 00000000fe9ff3e9
+[    6.572567] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 00000000fe9ff3e9
+[    6.587048] iTCO_wdt iTCO_wdt.0.auto: Found a ICH9 TCO device (Version=2, TCOBASE=0x0660)
+[    6.587950] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 00000000385f0470
+[    6.587958] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 00000000f13fb3e0 state to 00000000385f0470
+[    6.587961] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 000000004e383501 state to 00000000385f0470
+[    6.587963] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 00000000385f0470
+[    6.587966] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 00000000385f0470
+[    6.587976] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[    6.588011] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[    6.588022] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 00000000385f0470
+[    6.588026] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 00000000385f0470
+[    6.588103] iTCO_wdt iTCO_wdt.0.auto: initialized. heartbeat=30 sec (nowayout=0)
+[    6.588850] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 00000000385f0470
+[    6.588855] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 00000000acc62c42 state to 00000000385f0470
+[    6.588857] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 00000000e5364e62 state to 00000000385f0470
+[    6.588865] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 00000000385f0470
+[    6.588868] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 00000000385f0470
+[    6.588879] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[    6.588899] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[    6.588910] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 00000000385f0470
+[    6.588914] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 00000000385f0470
+[    6.635171] kvm_amd: TSC scaling supported
+[    6.635616] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 000000007c9c80dc
+[    6.635624] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 0000000076cacb8e state to 000000007c9c80dc
+[    6.635628] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 000000003c8fb25a state to 000000007c9c80dc
+[    6.635629] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 000000007c9c80dc
+[    6.635634] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 000000007c9c80dc
+[    6.635647] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[    6.635677] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[    6.635689] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 000000007c9c80dc
+[    6.635694] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 000000007c9c80dc
+[    6.635705] kvm_amd: Nested Virtualization enabled
+[    6.636207] kvm_amd: Nested Paging enabled
+[    6.636648] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 000000007c9c80dc
+[    6.636653] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 00000000f55cebc8 state to 000000007c9c80dc
+[    6.636655] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 00000000b116629f state to 000000007c9c80dc
+[    6.636656] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 000000007c9c80dc
+[    6.636658] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 000000007c9c80dc
+[    6.636672] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[    6.636694] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[    6.636705] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 000000007c9c80dc
+[    6.636709] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 000000007c9c80dc
+[    6.636720] kvm_amd: LBR virtualization supported
+[    6.637244] kvm_amd: Virtual VMLOAD VMSAVE supported
+[    6.637793] kvm_amd: Virtual GIF supported
+[    6.637794] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 000000007c9c80dc
+[    6.638218] kvm_amd: Virtual NMI enabled
+[    6.638840] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 0000000076cacb8e state to 000000007c9c80dc
+[    6.638850] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 000000003c8fb25a state to 000000007c9c80dc
+[    6.638860] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 000000007c9c80dc
+[    6.638873] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 000000007c9c80dc
+[    6.638906] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[    6.638938] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[    6.638955] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 000000007c9c80dc
+[    6.638965] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 000000007c9c80dc
+[    6.638980] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 000000007c9c80dc
+[    6.638987] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 00000000f55cebc8 state to 000000007c9c80dc
+[    6.639001] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 00000000b116629f state to 000000007c9c80dc
+[    6.639007] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 000000007c9c80dc
+[    6.639026] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 000000007c9c80dc
+[    6.639362] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[    6.639410] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[    6.639427] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 000000007c9c80dc
+[    6.639437] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 000000007c9c80dc
+[    6.656793] EDAC MC: Ver: 3.0.0
+[    6.657398] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 00000000fe9ff3e9
+[    6.657405] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 000000002fb0a6ec state to 00000000fe9ff3e9
+[    6.657408] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 00000000cbf06638 state to 00000000fe9ff3e9
+[    6.657410] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 00000000fe9ff3e9
+[    6.657414] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 00000000fe9ff3e9
+[    6.657581] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[    6.657605] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[    6.657617] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 00000000fe9ff3e9
+[    6.657621] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 00000000fe9ff3e9
+[    6.659199] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 000000004fa85f50
+[    6.659204] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 00000000f13fb3e0 state to 000000004fa85f50
+[    6.659207] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 000000004e383501 state to 000000004fa85f50
+[    6.659208] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 000000004fa85f50
+[    6.659211] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 000000004fa85f50
+[    6.659215] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[    6.659237] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[    6.659248] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 000000004fa85f50
+[    6.659252] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 000000004fa85f50
+[    6.702419] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 00000000fe9ff3e9
+[    6.702425] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 00000000b874b827 state to 00000000fe9ff3e9
+[    6.702428] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 00000000efc25dc8 state to 00000000fe9ff3e9
+[    6.702433] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 00000000fe9ff3e9
+[    6.702437] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 00000000fe9ff3e9
+[    6.702443] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[    6.702468] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[    6.702480] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 00000000fe9ff3e9
+[    6.702485] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 00000000fe9ff3e9
+[    6.910530] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 00000000dc51e872
+[    6.910546] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 00000000aa39eb09 state to 00000000dc51e872
+[    6.910552] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 00000000402506c5 state to 00000000dc51e872
+[    6.910555] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 00000000dc51e872
+[    6.910571] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 00000000dc51e872
+[    6.910582] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[    6.910633] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[    6.910656] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 00000000dc51e872
+[    6.910664] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 00000000dc51e872
+[    7.118519] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 000000009b1ec598
+[    7.118537] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 00000000b874b827 state to 000000009b1ec598
+[    7.118544] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 00000000efc25dc8 state to 000000009b1ec598
+[    7.118548] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 000000009b1ec598
+[    7.118556] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 000000009b1ec598
+[    7.118567] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[    7.118636] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[    7.118669] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 000000009b1ec598
+[    7.118682] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 000000009b1ec598
+[    7.327426] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 000000007c9c80dc
+[    7.327437] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 0000000076cacb8e state to 000000007c9c80dc
+[    7.327442] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 000000003c8fb25a state to 000000007c9c80dc
+[    7.327444] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 000000007c9c80dc
+[    7.327450] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 000000007c9c80dc
+[    7.327458] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[    7.327493] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[    7.327509] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 000000007c9c80dc
+[    7.327515] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 000000007c9c80dc
+[    7.535410] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 00000000bb99421e
+[    7.535420] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 000000003c483b87 state to 00000000bb99421e
+[    7.535424] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 00000000d6605dd0 state to 00000000bb99421e
+[    7.535426] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 00000000bb99421e
+[    7.535432] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 00000000bb99421e
+[    7.535440] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[    7.535469] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[    7.535483] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 00000000bb99421e
+[    7.535488] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 00000000bb99421e
+[    7.742406] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 0000000069d674ca
+[    7.742416] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 00000000aa39eb09 state to 0000000069d674ca
+[    7.742419] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 00000000dec85828 state to 0000000069d674ca
+[    7.742421] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 0000000069d674ca
+[    7.742426] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 0000000069d674ca
+[    7.742434] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[    7.742467] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[    7.742479] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 0000000069d674ca
+[    7.742484] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 0000000069d674ca
+[    7.950430] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 00000000b6995459
+[    7.950444] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 00000000527110d9 state to 00000000b6995459
+[    7.950454] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 000000006f16bf72 state to 00000000b6995459
+[    7.950456] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 00000000b6995459
+[    7.950461] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 00000000b6995459
+[    7.950469] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[    7.950494] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[    7.950506] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 00000000b6995459
+[    7.950511] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 00000000b6995459
+[    8.158433] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 0000000021f90ad3
+[    8.158444] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 00000000aa39eb09 state to 0000000021f90ad3
+[    8.158449] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 00000000ba55e89c state to 0000000021f90ad3
+[    8.158450] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 0000000021f90ad3
+[    8.158455] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 0000000021f90ad3
+[    8.158463] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[    8.158495] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[    8.158508] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 0000000021f90ad3
+[    8.158513] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 0000000021f90ad3
+[    8.367406] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 000000001728b092
+[    8.367416] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 0000000093d83a70 state to 000000001728b092
+[    8.367421] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 00000000f686fb19 state to 000000001728b092
+[    8.367423] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 000000001728b092
+[    8.367428] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 000000001728b092
+[    8.367436] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[    8.367461] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[    8.367473] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 000000001728b092
+[    8.367478] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 000000001728b092
+[    8.574424] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 00000000b5f4f10d
+[    8.574434] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 00000000e7963ddd state to 00000000b5f4f10d
+[    8.574438] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 00000000670f3db9 state to 00000000b5f4f10d
+[    8.574440] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 00000000b5f4f10d
+[    8.574445] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 00000000b5f4f10d
+[    8.574453] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[    8.574478] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[    8.574491] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 00000000b5f4f10d
+[    8.574495] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 00000000b5f4f10d
+[    8.782507] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 0000000020de9342
+[    8.782524] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 0000000093d83a70 state to 0000000020de9342
+[    8.782530] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 00000000f686fb19 state to 0000000020de9342
+[    8.782533] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 0000000020de9342
+[    8.782540] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 0000000020de9342
+[    8.782551] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[    8.782607] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[    8.782629] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 0000000020de9342
+[    8.782638] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 0000000020de9342
+[    8.990462] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 00000000465a45b6
+[    8.990475] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 00000000e7963ddd state to 00000000465a45b6
+[    8.990480] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 00000000670f3db9 state to 00000000465a45b6
+[    8.990487] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 00000000465a45b6
+[    8.990493] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 00000000465a45b6
+[    8.990502] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[    8.990536] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[    8.990549] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 00000000465a45b6
+[    8.990553] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 00000000465a45b6
+[    9.198482] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 00000000900bd0d8
+[    9.198499] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 0000000093d83a70 state to 00000000900bd0d8
+[    9.198506] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 00000000f686fb19 state to 00000000900bd0d8
+[    9.198509] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 00000000900bd0d8
+[    9.198516] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 00000000900bd0d8
+[    9.198527] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[    9.198582] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[    9.198607] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 00000000900bd0d8
+[    9.198616] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 00000000900bd0d8
+[    9.406439] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 000000006fccaa53
+[    9.406451] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 00000000e7963ddd state to 000000006fccaa53
+[    9.406456] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 00000000670f3db9 state to 000000006fccaa53
+[    9.406458] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 000000006fccaa53
+[    9.406464] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 000000006fccaa53
+[    9.406472] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[    9.406511] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[    9.406526] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 000000006fccaa53
+[    9.406532] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 000000006fccaa53
+[    9.614458] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 0000000063219167
+[    9.614471] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 00000000527110d9 state to 0000000063219167
+[    9.614482] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 00000000e71778f8 state to 0000000063219167
+[    9.614486] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 0000000063219167
+[    9.614492] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 0000000063219167
+[    9.614502] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[    9.614542] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[    9.614557] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 0000000063219167
+[    9.614564] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 0000000063219167
+[    9.822507] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 00000000e0ab3288
+[    9.822527] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 0000000093d83a70 state to 00000000e0ab3288
+[    9.822535] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 00000000f686fb19 state to 00000000e0ab3288
+[    9.822539] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 00000000e0ab3288
+[    9.822547] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 00000000e0ab3288
+[    9.822560] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[    9.822626] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[    9.822655] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 00000000e0ab3288
+[    9.822667] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 00000000e0ab3288
+[   10.030512] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 0000000099affdf3
+[   10.030533] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 000000002e1332cc state to 0000000099affdf3
+[   10.030541] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 00000000c1017213 state to 0000000099affdf3
+[   10.030544] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 0000000099affdf3
+[   10.030552] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 0000000099affdf3
+[   10.030577] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[   10.030643] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[   10.030672] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 0000000099affdf3
+[   10.030682] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 0000000099affdf3
+[   10.238488] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 00000000a6824171
+[   10.238507] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 0000000093d83a70 state to 00000000a6824171
+[   10.238515] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 00000000f686fb19 state to 00000000a6824171
+[   10.238519] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 00000000a6824171
+[   10.238527] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 00000000a6824171
+[   10.238539] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[   10.238605] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[   10.238633] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 00000000a6824171
+[   10.238644] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 00000000a6824171
+[   10.446509] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 0000000064b3ff3d
+[   10.446528] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 000000007e1a25c4 state to 0000000064b3ff3d
+[   10.446536] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 000000002ddc66a9 state to 0000000064b3ff3d
+[   10.446539] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 0000000064b3ff3d
+[   10.446558] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 0000000064b3ff3d
+[   10.446575] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[   10.446640] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[   10.446669] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 0000000064b3ff3d
+[   10.446681] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 0000000064b3ff3d
+[   10.654425] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 00000000419986ce
+[   10.654437] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 0000000098de59e3 state to 00000000419986ce
+[   10.654441] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 0000000087935591 state to 00000000419986ce
+[   10.654443] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 00000000419986ce
+[   10.654449] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 00000000419986ce
+[   10.654458] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[   10.654488] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[   10.654504] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 00000000419986ce
+[   10.654510] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 00000000419986ce
+[   10.862452] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 000000001114a0b1
+[   10.862465] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 000000007e1a25c4 state to 000000001114a0b1
+[   10.862470] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 000000002ddc66a9 state to 000000001114a0b1
+[   10.862472] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 000000001114a0b1
+[   10.862478] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 000000001114a0b1
+[   10.862489] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[   10.862528] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[   10.862544] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 000000001114a0b1
+[   10.862549] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 000000001114a0b1
+[   11.070465] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 0000000071805e91
+[   11.070478] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 0000000098de59e3 state to 0000000071805e91
+[   11.070483] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 0000000087935591 state to 0000000071805e91
+[   11.070485] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 0000000071805e91
+[   11.070491] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 0000000071805e91
+[   11.070500] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[   11.070547] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[   11.070563] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 0000000071805e91
+[   11.070568] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 0000000071805e91
+[   11.278491] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 00000000df0ed322
+[   11.278510] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 000000002e1332cc state to 00000000df0ed322
+[   11.278518] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 00000000c1017213 state to 00000000df0ed322
+[   11.278522] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 00000000df0ed322
+[   11.278530] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 00000000df0ed322
+[   11.278543] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[   11.278603] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[   11.278639] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 00000000df0ed322
+[   11.278651] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 00000000df0ed322
+[   11.486452] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 0000000084e28435
+[   11.486465] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 000000005dbc923f state to 0000000084e28435
+[   11.486471] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 00000000a8366a52 state to 0000000084e28435
+[   11.486473] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 0000000084e28435
+[   11.486479] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 0000000084e28435
+[   11.486488] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[   11.486530] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[   11.486546] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 0000000084e28435
+[   11.486552] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 0000000084e28435
+[   11.694458] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 0000000064820925
+[   11.694472] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 000000002e1332cc state to 0000000064820925
+[   11.694476] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 00000000c1017213 state to 0000000064820925
+[   11.694478] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 0000000064820925
+[   11.694484] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 0000000064820925
+[   11.694493] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[   11.694530] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[   11.694545] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 0000000064820925
+[   11.694551] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 0000000064820925
+[   11.902456] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 0000000057d282e8
+[   11.902474] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 000000005dbc923f state to 0000000057d282e8
+[   11.902480] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 00000000a8366a52 state to 0000000057d282e8
+[   11.902482] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 0000000057d282e8
+[   11.902488] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 0000000057d282e8
+[   11.902497] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[   11.902538] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[   11.902553] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 0000000057d282e8
+[   11.902559] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 0000000057d282e8
+[   12.110449] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 000000002b09bda2
+[   12.110462] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 000000002e1332cc state to 000000002b09bda2
+[   12.110468] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 00000000c1017213 state to 000000002b09bda2
+[   12.110470] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 000000002b09bda2
+[   12.110476] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 000000002b09bda2
+[   12.110485] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[   12.110524] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[   12.110540] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 000000002b09bda2
+[   12.110551] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 000000002b09bda2
+[   12.318523] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 000000000a6bea26
+[   12.318551] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 000000007e1a25c4 state to 000000000a6bea26
+[   12.318560] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 000000002ddc66a9 state to 000000000a6bea26
+[   12.318564] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 000000000a6bea26
+[   12.318572] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 000000000a6bea26
+[   12.318585] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[   12.318653] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[   12.318686] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 000000000a6bea26
+[   12.318701] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 000000000a6bea26
+[   12.526473] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 000000004b36802f
+[   12.526487] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 0000000013f01658 state to 000000004b36802f
+[   12.526492] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 0000000087935591 state to 000000004b36802f
+[   12.526494] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 000000004b36802f
+[   12.526500] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 000000004b36802f
+[   12.526509] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[   12.526549] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[   12.526564] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 000000004b36802f
+[   12.526570] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 000000004b36802f
+[   12.734456] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 0000000052cc9719
+[   12.734469] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 000000007e1a25c4 state to 0000000052cc9719
+[   12.734473] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 000000002ddc66a9 state to 0000000052cc9719
+[   12.734476] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 0000000052cc9719
+[   12.734481] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 0000000052cc9719
+[   12.734491] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[   12.734531] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[   12.734546] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 0000000052cc9719
+[   12.734552] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 0000000052cc9719
+[   12.942422] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 00000000419986ce
+[   12.942435] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 0000000013f01658 state to 00000000419986ce
+[   12.942439] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 0000000087935591 state to 00000000419986ce
+[   12.942442] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 00000000419986ce
+[   12.942447] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 00000000419986ce
+[   12.942456] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[   12.942494] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[   12.942510] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 00000000419986ce
+[   12.942516] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 00000000419986ce
+[   13.150448] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 0000000035e0e823
+[   13.150462] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 000000007e1a25c4 state to 0000000035e0e823
+[   13.150466] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 000000002ddc66a9 state to 0000000035e0e823
+[   13.150476] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 0000000035e0e823
+[   13.150483] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 0000000035e0e823
+[   13.150492] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[   13.150532] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[   13.150548] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 0000000035e0e823
+[   13.150554] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 0000000035e0e823
+[   13.358471] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 0000000015d5c001
+[   13.358484] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 0000000013f01658 state to 0000000015d5c001
+[   13.358490] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 0000000087935591 state to 0000000015d5c001
+[   13.358492] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 0000000015d5c001
+[   13.358497] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 0000000015d5c001
+[   13.358506] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[   13.358548] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[   13.358563] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 0000000015d5c001
+[   13.358569] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 0000000015d5c001
+[   13.566540] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 00000000ab95aedf
+[   13.566560] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 000000005dbc923f state to 00000000ab95aedf
+[   13.566568] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 00000000a8366a52 state to 00000000ab95aedf
+[   13.566572] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 00000000ab95aedf
+[   13.566580] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 00000000ab95aedf
+[   13.566593] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[   13.566655] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[   13.566682] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 00000000ab95aedf
+[   13.566694] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 00000000ab95aedf
+[   13.768552] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 00000000395fd96b
+[   13.768564] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 0000000028dd3119 state to 00000000395fd96b
+[   13.768569] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 0000000090dd0d82 state to 00000000395fd96b
+[   13.768571] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 00000000395fd96b
+[   13.768578] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 00000000395fd96b
+[   13.768590] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[   13.768631] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[   13.768646] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 00000000395fd96b
+[   13.768653] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 00000000395fd96b
+[   13.768656] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 00000000395fd96b
+[   13.768658] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 000000004afc3234 state to 00000000395fd96b
+[   13.768660] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 000000001788ed58 state to 00000000395fd96b
+[   13.768662] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 00000000395fd96b
+[   13.768664] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 00000000395fd96b
+[   13.768674] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[   13.768697] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[   13.768710] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 00000000395fd96b
+[   13.768714] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 00000000395fd96b
+[   13.768716] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 00000000395fd96b
+[   13.768718] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 0000000028dd3119 state to 00000000395fd96b
+[   13.768720] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 0000000090dd0d82 state to 00000000395fd96b
+[   13.768721] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 00000000395fd96b
+[   13.768723] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 00000000395fd96b
+[   13.768723] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 00000000452bc4b0
+[   13.768726] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[   13.768748] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[   13.768760] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 00000000395fd96b
+[   13.768764] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 00000000395fd96b
+[   13.768767] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 00000000395fd96b
+[   13.768767] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 000000007e1a25c4 state to 00000000452bc4b0
+[   13.768774] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 000000002ddc66a9 state to 00000000452bc4b0
+[   13.768778] bochs-drm 0000:00:01.0: [drm:drm_atomic_set_fb_for_plane] Set [FB:39] for [PLANE:33:plane-0] state 000000007e1a25c4
+[   13.768782] bochs-drm 0000:00:01.0: [drm:drm_atomic_add_affected_connectors] Adding all current connectors for [CRTC:35:crtc-0] to 00000000452bc4b0
+[   13.768787] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_connector_state] Added [CONNECTOR:37:Virtual-1] 00000000aab25fc9 state to 00000000452bc4b0
+[   13.768791] bochs-drm 0000:00:01.0: [drm:drm_atomic_set_crtc_for_connector] Link [CONNECTOR:37:Virtual-1] state 00000000aab25fc9 to [NOCRTC]
+[   13.768794] bochs-drm 0000:00:01.0: [drm:drm_atomic_set_crtc_for_connector] Link [CONNECTOR:37:Virtual-1] state 00000000aab25fc9 to [CRTC:35:crtc-0]
+[   13.768798] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 00000000452bc4b0
+[   13.768802] bochs-drm 0000:00:01.0: [drm:drm_atomic_helper_check_modeset] Updating routing for [CONNECTOR:37:Virtual-1]
+[   13.768806] bochs-drm 0000:00:01.0: [drm:drm_atomic_helper_check_modeset] [CONNECTOR:37:Virtual-1] keeps [ENCODER:36:Virtual-36], now on [CRTC:35:crtc-0]
+[   13.768809] bochs-drm 0000:00:01.0: [drm:drm_atomic_add_encoder_bridges] Adding all bridges for [encoder:36:Virtual-36] to 00000000452bc4b0
+[   13.768812] bochs-drm 0000:00:01.0: [drm:drm_atomic_add_encoder_bridges] Adding all bridges for [encoder:36:Virtual-36] to 00000000452bc4b0
+[   13.768817] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 00000000452bc4b0
+[   13.769048] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[   13.769123] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[   13.769151] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 00000000452bc4b0
+[   13.769163] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 00000000452bc4b0
+[   13.769169] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 000000004afc3234 state to 00000000395fd96b
+[   13.769175] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 000000001788ed58 state to 00000000395fd96b
+[   13.769178] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 00000000395fd96b
+[   13.769186] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 00000000395fd96b
+[   13.769192] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[   13.769217] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[   13.769229] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 00000000395fd96b
+[   13.769233] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 00000000395fd96b
+[   13.769237] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 00000000395fd96b
+[   13.769240] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 00000000ae6dd907 state to 00000000395fd96b
+[   13.769242] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 000000004d684300 state to 00000000395fd96b
+[   13.769244] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 00000000395fd96b
+[   13.769246] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 00000000395fd96b
+[   13.769274] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[   13.769301] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[   13.769315] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 00000000395fd96b
+[   13.769321] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 00000000395fd96b
+[   13.769324] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 00000000395fd96b
+[   13.769327] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 000000004afc3234 state to 00000000395fd96b
+[   13.769329] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 000000001788ed58 state to 00000000395fd96b
+[   13.769331] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 00000000395fd96b
+[   13.769334] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 00000000395fd96b
+[   13.769365] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[   13.769413] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[   13.769427] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 00000000395fd96b
+[   13.769432] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 00000000395fd96b
+[   13.769436] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 00000000395fd96b
+[   13.769439] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 00000000ae6dd907 state to 00000000395fd96b
+[   13.769441] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 000000004d684300 state to 00000000395fd96b
+[   13.769450] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 00000000395fd96b
+[   13.769453] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 00000000395fd96b
+[   13.769495] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[   13.769518] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[   13.769531] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 00000000395fd96b
+[   13.769536] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 00000000395fd96b
+[   13.769538] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 00000000395fd96b
+[   13.769540] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 000000004afc3234 state to 00000000395fd96b
+[   13.769542] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 000000001788ed58 state to 00000000395fd96b
+[   13.769543] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 00000000395fd96b
+[   13.769545] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 00000000395fd96b
+[   13.769630] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[   13.769695] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[   13.769714] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 00000000395fd96b
+[   13.769718] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 00000000395fd96b
+[   13.769721] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 00000000395fd96b
+[   13.769729] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 00000000ae6dd907 state to 00000000395fd96b
+[   13.769732] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 000000004d684300 state to 00000000395fd96b
+[   13.769734] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 00000000395fd96b
+[   13.769736] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 00000000395fd96b
+[   13.769923] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[   13.769949] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[   13.769961] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 00000000395fd96b
+[   13.769967] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 00000000395fd96b
+[   13.769969] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 00000000395fd96b
+[   13.769972] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 000000004afc3234 state to 00000000395fd96b
+[   13.769974] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 000000001788ed58 state to 00000000395fd96b
+[   13.769975] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 00000000395fd96b
+[   13.769977] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 00000000395fd96b
+[   13.770202] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[   13.770231] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[   13.770246] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 00000000395fd96b
+[   13.770252] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 00000000395fd96b
+[   13.775407] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 000000001728b092
+[   13.775413] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 0000000087f95d76 state to 000000001728b092
+[   13.775416] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 00000000234fef62 state to 000000001728b092
+[   13.775418] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 000000001728b092
+[   13.775421] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 000000001728b092
+[   13.775425] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[   13.775452] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[   13.775466] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 000000001728b092
+[   13.775471] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 000000001728b092
+[   13.777075] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 00000000419986ce
+[   13.777086] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 000000006390526d state to 00000000419986ce
+[   13.777092] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 00000000e71778f8 state to 00000000419986ce
+[   13.777095] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 00000000419986ce
+[   13.777100] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 00000000419986ce
+[   13.777311] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[   13.777365] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[   13.777413] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 00000000419986ce
+[   13.777419] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 00000000419986ce
+[   13.777478] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 00000000419986ce
+[   13.777490] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 0000000052be28d7 state to 00000000419986ce
+[   13.777492] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 00000000ba55e89c state to 00000000419986ce
+[   13.777494] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 00000000419986ce
+[   13.777496] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 00000000419986ce
+[   13.777500] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[   13.777526] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[   13.777539] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 00000000419986ce
+[   13.777544] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 00000000419986ce
+[   13.777547] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 00000000419986ce
+[   13.777549] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 000000006390526d state to 00000000419986ce
+[   13.777551] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 00000000e71778f8 state to 00000000419986ce
+[   13.777552] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 00000000419986ce
+[   13.777554] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 00000000419986ce
+[   13.777558] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[   13.777582] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[   13.777595] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 00000000419986ce
+[   13.777600] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 00000000419986ce
+[   13.777673] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 00000000419986ce
+[   13.777676] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 0000000052be28d7 state to 00000000419986ce
+[   13.777678] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 00000000ba55e89c state to 00000000419986ce
+[   13.777679] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 00000000419986ce
+[   13.777681] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 00000000419986ce
+[   13.777684] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[   13.777710] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[   13.777723] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 00000000419986ce
+[   13.777728] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 00000000419986ce
+[   13.794480] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 000000001728b092
+[   13.794489] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 00000000cdb394b9 state to 000000001728b092
+[   13.794493] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 000000005005d417 state to 000000001728b092
+[   13.794495] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 000000001728b092
+[   13.794499] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 000000001728b092
+[   13.794523] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[   13.794552] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[   13.794568] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 000000001728b092
+[   13.794574] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 000000001728b092
+[   13.818535] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 00000000395fd96b
+[   13.818547] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 00000000ae6dd907 state to 00000000395fd96b
+[   13.818551] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 000000004d684300 state to 00000000395fd96b
+[   13.818565] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 00000000395fd96b
+[   13.818571] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 00000000395fd96b
+[   13.818580] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[   13.818636] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[   13.818651] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 00000000395fd96b
+[   13.818658] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 00000000395fd96b
+[   13.839665] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 00000000395fd96b
+[   13.839675] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 00000000e2f55ee8 state to 00000000395fd96b
+[   13.839679] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 000000008f1372d3 state to 00000000395fd96b
+[   13.839681] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 00000000395fd96b
+[   13.839686] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 00000000395fd96b
+[   13.839697] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[   13.839764] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[   13.839781] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 00000000395fd96b
+[   13.839788] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 00000000395fd96b
+[   13.982467] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 000000007c9c80dc
+[   13.982483] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 0000000049b80b1f state to 000000007c9c80dc
+[   13.982490] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 00000000337d47b0 state to 000000007c9c80dc
+[   13.982494] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 000000007c9c80dc
+[   13.982502] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 000000007c9c80dc
+[   13.982513] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[   13.982571] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[   13.982600] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 000000007c9c80dc
+[   13.982611] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 000000007c9c80dc
+[   14.190481] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 00000000e1135992
+[   14.190500] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 00000000536a184b state to 00000000e1135992
+[   14.190508] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 000000002603b429 state to 00000000e1135992
+[   14.190512] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 00000000e1135992
+[   14.190520] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 00000000e1135992
+[   14.190529] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[   14.190572] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[   14.190588] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 00000000e1135992
+[   14.190593] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 00000000e1135992
+[   14.398512] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 00000000bfad7f5d
+[   14.398531] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 000000006390526d state to 00000000bfad7f5d
+[   14.398540] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 00000000e71778f8 state to 00000000bfad7f5d
+[   14.398543] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 00000000bfad7f5d
+[   14.398552] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 00000000bfad7f5d
+[   14.398577] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[   14.398646] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[   14.398675] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 00000000bfad7f5d
+[   14.398687] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 00000000bfad7f5d
+[   14.606499] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 00000000f12b3f91
+[   14.606519] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 00000000f76bf5b1 state to 00000000f12b3f91
+[   14.606528] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 00000000ba55e89c state to 00000000f12b3f91
+[   14.606532] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 00000000f12b3f91
+[   14.606540] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 00000000f12b3f91
+[   14.606552] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[   14.606620] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[   14.606650] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 00000000f12b3f91
+[   14.606671] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 00000000f12b3f91
+[   14.814510] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 000000009051ddbd
+[   14.814529] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 000000006390526d state to 000000009051ddbd
+[   14.814536] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 00000000e71778f8 state to 000000009051ddbd
+[   14.814540] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 000000009051ddbd
+[   14.814548] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 000000009051ddbd
+[   14.814561] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[   14.814627] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[   14.814656] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 000000009051ddbd
+[   14.814667] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 000000009051ddbd
+[   15.022487] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 00000000c16d6ada
+[   15.022506] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 00000000f76bf5b1 state to 00000000c16d6ada
+[   15.022514] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 00000000ba55e89c state to 00000000c16d6ada
+[   15.022518] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 00000000c16d6ada
+[   15.022526] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 00000000c16d6ada
+[   15.022539] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[   15.022604] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[   15.022633] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 00000000c16d6ada
+[   15.022644] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 00000000c16d6ada
+[   15.230462] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 00000000e37be3da
+[   15.230475] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 000000006390526d state to 00000000e37be3da
+[   15.230480] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 00000000e71778f8 state to 00000000e37be3da
+[   15.230482] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 00000000e37be3da
+[   15.230488] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 00000000e37be3da
+[   15.230497] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[   15.230538] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[   15.230554] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 00000000e37be3da
+[   15.230565] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 00000000e37be3da
+[   15.438450] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 00000000a74822a8
+[   15.438463] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 00000000f76bf5b1 state to 00000000a74822a8
+[   15.438468] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 00000000ba55e89c state to 00000000a74822a8
+[   15.438470] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 00000000a74822a8
+[   15.438475] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 00000000a74822a8
+[   15.438484] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[   15.438525] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[   15.438541] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 00000000a74822a8
+[   15.438547] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 00000000a74822a8
+[   15.646497] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 000000007d7cdadb
+[   15.646518] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 000000006390526d state to 000000007d7cdadb
+[   15.646526] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 00000000e71778f8 state to 000000007d7cdadb
+[   15.646529] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 000000007d7cdadb
+[   15.646538] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 000000007d7cdadb
+[   15.646550] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[   15.646617] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[   15.646646] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 000000007d7cdadb
+[   15.646656] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 000000007d7cdadb
+[   15.854455] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 00000000d0f444f9
+[   15.854474] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 00000000f76bf5b1 state to 00000000d0f444f9
+[   15.854480] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 00000000ba55e89c state to 00000000d0f444f9
+[   15.854482] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 00000000d0f444f9
+[   15.854488] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 00000000d0f444f9
+[   15.854498] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[   15.854540] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[   15.854556] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 00000000d0f444f9
+[   15.854562] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 00000000d0f444f9
+[   16.062483] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 000000003c60a0d4
+[   16.062503] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 000000006390526d state to 000000003c60a0d4
+[   16.062510] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 00000000e71778f8 state to 000000003c60a0d4
+[   16.062514] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 000000003c60a0d4
+[   16.062524] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 000000003c60a0d4
+[   16.062536] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[   16.062595] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[   16.062624] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 000000003c60a0d4
+[   16.062634] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 000000003c60a0d4
+[   16.270450] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 0000000048f6c675
+[   16.270468] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 00000000f76bf5b1 state to 0000000048f6c675
+[   16.270474] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 00000000ba55e89c state to 0000000048f6c675
+[   16.270477] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 0000000048f6c675
+[   16.270483] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 0000000048f6c675
+[   16.270492] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[   16.270533] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[   16.270549] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 0000000048f6c675
+[   16.270554] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 0000000048f6c675
+[   16.478451] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 000000009483b899
+[   16.478465] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 00000000b3d3ed39 state to 000000009483b899
+[   16.478469] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 000000009a94afbd state to 000000009483b899
+[   16.478472] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 000000009483b899
+[   16.478477] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 000000009483b899
+[   16.478487] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[   16.478534] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[   16.478563] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 000000009483b899
+[   16.478575] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 000000009483b899
+[   16.686491] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 000000004eead461
+[   16.686509] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 00000000f96432f8 state to 000000004eead461
+[   16.686515] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 000000003b3d48d1 state to 000000004eead461
+[   16.686518] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 000000004eead461
+[   16.686525] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 000000004eead461
+[   16.686538] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[   16.686586] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[   16.686605] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 000000004eead461
+[   16.686612] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 000000004eead461
+[   16.894453] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 00000000020a2987
+[   16.894466] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 000000006390526d state to 00000000020a2987
+[   16.894477] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 00000000e71778f8 state to 00000000020a2987
+[   16.894481] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 00000000020a2987
+[   16.894486] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 00000000020a2987
+[   16.894496] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[   16.894536] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[   16.894552] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 00000000020a2987
+[   16.894559] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 00000000020a2987
+[   17.102496] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 00000000692c46b5
+[   17.102515] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 00000000f052c49e state to 00000000692c46b5
+[   17.102523] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 000000002ddc66a9 state to 00000000692c46b5
+[   17.102539] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 00000000692c46b5
+[   17.102549] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 00000000692c46b5
+[   17.102560] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[   17.102601] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[   17.102617] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 00000000692c46b5
+[   17.102622] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 00000000692c46b5
+[   17.310500] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 000000005f571d37
+[   17.310519] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 000000006390526d state to 000000005f571d37
+[   17.310527] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 00000000e71778f8 state to 000000005f571d37
+[   17.310530] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 000000005f571d37
+[   17.310539] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 000000005f571d37
+[   17.310552] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[   17.310619] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[   17.310648] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 000000005f571d37
+[   17.310659] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 000000005f571d37
+[   17.518487] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 00000000f8994d77
+[   17.518509] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 00000000f052c49e state to 00000000f8994d77
+[   17.518519] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 000000002ddc66a9 state to 00000000f8994d77
+[   17.518524] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 00000000f8994d77
+[   17.518534] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 00000000f8994d77
+[   17.518548] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[   17.518594] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[   17.518610] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 00000000f8994d77
+[   17.518616] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 00000000f8994d77
+[   17.726490] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 000000007e1caac9
+[   17.726509] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 0000000049b80b1f state to 000000007e1caac9
+[   17.726517] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 00000000337d47b0 state to 000000007e1caac9
+[   17.726521] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 000000007e1caac9
+[   17.726529] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 000000007e1caac9
+[   17.726542] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[   17.726603] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[   17.726632] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 000000007e1caac9
+[   17.726644] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 000000007e1caac9
+[   17.934518] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 000000007c9c80dc
+[   17.934537] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 00000000c3b73d79 state to 000000007c9c80dc
+[   17.934545] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 00000000b0ccdcb4 state to 000000007c9c80dc
+[   17.934549] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 000000007c9c80dc
+[   17.934575] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 000000007c9c80dc
+[   17.934589] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[   17.934709] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[   17.934761] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 000000007c9c80dc
+[   17.934797] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 000000007c9c80dc
+[   18.142482] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 0000000064a36ed2
+[   18.142498] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 0000000049b80b1f state to 0000000064a36ed2
+[   18.142505] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 00000000337d47b0 state to 0000000064a36ed2
+[   18.142509] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 0000000064a36ed2
+[   18.142516] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 0000000064a36ed2
+[   18.142527] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[   18.142582] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[   18.142610] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 0000000064a36ed2
+[   18.142621] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 0000000064a36ed2
+[   18.350462] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 0000000076cc27b9
+[   18.350477] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 00000000c3b73d79 state to 0000000076cc27b9
+[   18.350483] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 00000000b0ccdcb4 state to 0000000076cc27b9
+[   18.350486] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 0000000076cc27b9
+[   18.350492] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 0000000076cc27b9
+[   18.350504] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[   18.350549] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[   18.350568] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 0000000076cc27b9
+[   18.350574] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 0000000076cc27b9
+[   18.558451] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 00000000516a613c
+[   18.558464] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 000000006390526d state to 00000000516a613c
+[   18.558469] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 00000000e71778f8 state to 00000000516a613c
+[   18.558471] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 00000000516a613c
+[   18.558477] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 00000000516a613c
+[   18.558487] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[   18.558530] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[   18.558546] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 00000000516a613c
+[   18.558553] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 00000000516a613c
+[   18.766447] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_init] Allocated atomic state 00000000e9a0c8d5
+[   18.766460] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_plane_state] Added [PLANE:33:plane-0] 00000000b8ea0c11 state to 00000000e9a0c8d5
+[   18.766465] bochs-drm 0000:00:01.0: [drm:drm_atomic_get_crtc_state] Added [CRTC:35:crtc-0] 0000000087935591 state to 00000000e9a0c8d5
+[   18.766468] bochs-drm 0000:00:01.0: [drm:drm_atomic_check_only] checking 00000000e9a0c8d5
+[   18.766474] bochs-drm 0000:00:01.0: [drm:drm_atomic_commit] committing 00000000e9a0c8d5
+[   18.766483] [drm:bochs_primary_plane_helper_atomic_update [bochs]] x 0, y 0, addr 0 -> offset 0, vx 0, vy 0
+[   18.766524] [drm:bochs_primary_plane_helper_atomic_update [bochs]] format XR24
+[   18.766539] bochs-drm 0000:00:01.0: [drm:drm_atomic_state_default_clear] Clearing atomic state 00000000e9a0c8d5
+[   18.766551] bochs-drm 0000:00:01.0: [drm:__drm_atomic_state_free] Freeing atomic state 00000000e9a0c8d5

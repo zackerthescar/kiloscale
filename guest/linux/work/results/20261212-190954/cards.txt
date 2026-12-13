@@ -1,0 +1,1 @@
+/sys/class/drm/card*: cat: '/sys/class/drm/card*/device/vendor': No such file or directory cat: '/sys/class/drm/card*/device/device': No such file or directory 

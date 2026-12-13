@@ -1,0 +1,2 @@
+timeout: failed to run command ‘vulkaninfo’: No such file or directory
+rc=127

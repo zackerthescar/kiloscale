@@ -1,0 +1,1 @@
+Linux kilo-guest 6.18.67 #1-NixOS SMP PREEMPT_DYNAMIC @1796515771 x86_64 GNU/Linux

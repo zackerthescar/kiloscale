@@ -1,0 +1,11 @@
+insmod /run/booted-system/kernel-modules/lib/modules/6.18.67/kernel/drivers/platform/x86/wmi.ko.xz 
+insmod /run/booted-system/kernel-modules/lib/modules/6.18.67/kernel/drivers/acpi/video.ko.xz 
+insmod /run/booted-system/kernel-modules/lib/modules/6.18.67/kernel/drivers/i2c/algos/i2c-algo-bit.ko.xz 
+insmod /run/booted-system/kernel-modules/lib/modules/6.18.67/kernel/drivers/media/cec/core/cec.ko.xz 
+insmod /run/booted-system/kernel-modules/lib/modules/6.18.67/kernel/drivers/gpu/drm/display/drm_display_helper.ko.xz 
+insmod /run/booted-system/kernel-modules/lib/modules/6.18.67/kernel/drivers/gpu/drm/ttm/ttm.ko.xz 
+insmod /run/booted-system/kernel-modules/lib/modules/6.18.67/kernel/drivers/gpu/drm/drm_ttm_helper.ko.xz 
+insmod /run/booted-system/kernel-modules/lib/modules/6.18.67/kernel/drivers/gpu/drm/drm_suballoc_helper.ko.xz 
+insmod /run/booted-system/kernel-modules/lib/modules/6.18.67/kernel/drivers/gpu/drm/drm_exec.ko.xz 
+insmod /run/booted-system/kernel-modules/lib/modules/6.18.67/kernel/drivers/gpu/drm/radeon/radeon.ko.xz modeset=1 
+rc=0

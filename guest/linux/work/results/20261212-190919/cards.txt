@@ -1,0 +1,2 @@
+/sys/class/drm/card0: 0x1234 0x1111 
+/sys/class/drm/card0-Virtual-1: cat: /sys/class/drm/card0-Virtual-1/device/vendor: No such file or directory cat: /sys/class/drm/card0-Virtual-1/device/device: Is a directory 

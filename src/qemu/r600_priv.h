@@ -1,0 +1,224 @@
+/*
+ * KiloScale R600-family GPU: device-internal declarations.
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#ifndef R600_PRIV_H
+#define R600_PRIV_H
+
+#include "qemu/osdep.h"
+#include "qemu/thread.h"
+#include "qemu/timer.h"
+#include "qemu/units.h"
+#include "qom/object.h"
+#include "hw/pci/pci_device.h"
+#include "hw/i2c/bitbang_i2c.h"
+#include "hw/display/i2c-ddc.h"
+#include "ui/console.h"
+#include "system/memory.h"
+#include "ui/surface.h"
+
+#include "r600d.h"
+#include "r600_common.h"
+
+#define TYPE_R600 "r600"
+OBJECT_DECLARE_SIMPLE_TYPE(R600State, R600)
+
+/* Register file: BAR2 only exposes 64 KiB, MM_INDEX reaches the rest. */
+#define R600_REG_SPACE   0x40000
+#define R600_REG_DW      (R600_REG_SPACE / 4)
+#define R600_MMIO_SIZE   0x10000
+
+#define R600_NUM_CRTC    2
+#define R600_NUM_DDC     4
+
+/* Debug trace categories (device property "debug"). */
+#define R600_DBG_REG     0x01
+#define R600_DBG_CP      0x02
+#define R600_DBG_IRQ     0x04
+#define R600_DBG_DISPLAY 0x08
+#define R600_DBG_MC      0x10
+#define R600_DBG_DMA     0x20
+
+#define R600_DPRINTF(s, cat, fmt, ...) \
+    do { \
+        if ((s)->debug & (cat)) { \
+            qemu_log("r600: " fmt, ## __VA_ARGS__); \
+        } \
+    } while (0)
+
+/* IH source ids (r600_irq_process) */
+#define R600_IH_SRC_D1_VBLANK_VLINE  1
+#define R600_IH_SRC_D2_VBLANK_VLINE  5
+#define R600_IH_SRC_D1_PFLIP         9
+#define R600_IH_SRC_D2_PFLIP         11
+#define R600_IH_SRC_HPD              19
+#define R600_IH_SRC_CP_RB            176
+#define R600_IH_SRC_CP_EOP           181
+#define R600_IH_SRC_DMA_TRAP         224
+#define R600_IH_SRC_GUI_IDLE         233
+
+typedef struct R600Crtc {
+    R600State *s;
+    int idx;
+    QemuConsole *con;
+    QEMUTimer vblank_timer;
+    bool timer_running;
+    int64_t vblank_epoch_ns;      /* time of last start of frame */
+    int64_t frame_ns;
+
+    /* scanout state last pushed to the console */
+    bool active;
+    uint32_t width, height, stride, format;
+    uint64_t fb_offset;
+    DisplaySurface *surface;
+    bool tiled_surface;
+    uint8_t *detile_buf;
+
+    /* hardware cursor */
+    uint32_t cur_crc;
+    bool cur_defined;
+    bool cur_visible;
+    int cur_x, cur_y;
+    uint8_t cur_cache[64 * 64 * 4];
+} R600Crtc;
+
+/* One command ring executed by the GPU thread */
+typedef struct R600Draw R600Draw;
+
+struct R600State {
+    PCIDevice parent_obj;
+
+    MemoryRegion vram;
+    MemoryRegion mmio;
+    MemoryRegion io;
+    uint8_t *vram_ptr;
+    uint64_t vram_size;
+
+    /* properties */
+    uint32_t vram_mb;
+    uint32_t debug;
+    uint32_t ddc_mask;      /* which GPIO DDC blocks have the monitor */
+    uint32_t hpd_mask;      /* which HPD pins sense a monitor */
+    uint32_t heads;
+    uint32_t chip_family;   /* r600_chip */
+    I2CDDCState ddc;
+    I2CBus *i2c_bus;
+    bitbang_i2c_interface bb[R600_NUM_DDC];
+
+    /* register file */
+    uint32_t regs[R600_REG_DW];
+    uint32_t mm_index;
+    uint32_t pcie_port_index;
+    uint32_t pcie_port[256];
+    uint32_t rcu_index;
+    uint32_t rcu_data[256];
+    uint32_t smc_index;
+    uint32_t uvd_ctx_index;
+    uint32_t uvd_ctx[256];
+    uint32_t pif_index;
+    uint32_t pif[256];
+    uint32_t mc_ind_index;
+    uint32_t mc_ind[256];
+    uint32_t ucode_addr[4];
+    uint8_t unk_logged[R600_REG_DW / 8];
+
+    /* GPU thread (CP + DMA) */
+    QemuThread gpu_thread;
+    QemuMutex gpu_lock;
+    QemuCond gpu_cond;
+    bool gpu_thread_running;
+    bool gpu_stop;
+    bool kick_cp;
+    bool kick_dma;
+    bool cp_idle;
+    bool dma_idle;
+    bool cp_reset;
+    uint32_t cp_rptr;        /* dwords */
+    uint32_t dma_rptr;       /* bytes */
+    uint32_t cp_gen_ctr;     /* bumped on CP reset / RPTR load */
+    uint32_t cp_set_index_type;
+    uint32_t cp_num_instances;
+    uint64_t cp_index_base;
+    uint32_t cp_predicate;
+    uint64_t draws;
+
+    /* interrupts */
+    QemuMutex ih_lock;
+    QEMUBH *irq_bh;
+    bool irq_level;
+    uint32_t ih_rptr;
+    uint32_t ih_wptr;
+
+    /* display */
+    R600Crtc crtc[R600_NUM_CRTC];
+    uint32_t vblank_status[R600_NUM_CRTC];
+    uint32_t vline_status[R600_NUM_CRTC];
+    uint32_t grph_int_status[R600_NUM_CRTC];
+    uint32_t hpd_int_status;     /* bit per pin */
+};
+
+/* r600.c */
+uint32_t r600_reg_read(R600State *s, uint32_t off);
+void r600_reg_write(R600State *s, uint32_t off, uint32_t val);
+void r600_reg_write_cp(R600State *s, uint32_t off, uint32_t val);
+void r600_update_irq(R600State *s);
+void r600_raise_irq(R600State *s);
+
+/* r600_mc.c */
+bool r600_mc_xlate(R600State *s, uint64_t gpu_addr, uint64_t *addr,
+                   bool *is_vram);
+bool r600_gpu_read(R600State *s, uint64_t gpu_addr, void *buf, size_t len);
+bool r600_gpu_write(R600State *s, uint64_t gpu_addr, const void *buf,
+                    size_t len);
+bool r600_gpu_read32(R600State *s, uint64_t gpu_addr, uint32_t *val);
+bool r600_gpu_write32(R600State *s, uint64_t gpu_addr, uint32_t val);
+bool r600_gpu_write64(R600State *s, uint64_t gpu_addr, uint64_t val);
+bool r600_gpu_copy(R600State *s, uint64_t dst, uint64_t src, size_t len);
+bool r600_vram_range(R600State *s, uint64_t gpu_addr, uint64_t *off);
+uint64_t r600_fb_start(R600State *s);
+
+/* r600_ih.c */
+void r600_ih_init(R600State *s);
+void r600_ih_reset(R600State *s);
+bool r600_ih_push(R600State *s, uint32_t src_id, uint32_t src_data,
+                  uint32_t ring_id);
+void r600_ih_reg_write(R600State *s, uint32_t off, uint32_t val);
+uint32_t r600_ih_reg_read(R600State *s, uint32_t off);
+bool r600_ih_pending(R600State *s);
+
+/* r600_display.c */
+void r600_display_init(R600State *s, Error **errp);
+void r600_display_exit(R600State *s);
+void r600_display_reset(R600State *s);
+bool r600_display_reg_read(R600State *s, uint32_t off, uint32_t *val);
+bool r600_display_reg_write(R600State *s, uint32_t off, uint32_t val);
+void r600_ddc_update(R600State *s, int block);
+
+/* r600_cp.c */
+void r600_cp_init(R600State *s);
+void r600_cp_exit(R600State *s);
+void r600_cp_reset(R600State *s);
+void r600_cp_kick(R600State *s);
+void r600_dma_kick(R600State *s);
+void r600_cp_reg_write(R600State *s, uint32_t off, uint32_t val);
+uint32_t r600_cp_reg_read(R600State *s, uint32_t off);
+
+/* r600_draw.c: 3D state capture and renderer hook */
+void r600_draw_init(R600State *s);
+void r600_draw_exit(R600State *s);
+void r600_draw_submit(R600State *s, uint32_t opcode, const uint32_t *pkt,
+                      uint32_t ndw);
+void r600_draw_flush(R600State *s);
+
+static inline uint32_t r600_rd(R600State *s, uint32_t off)
+{
+    return qatomic_read(&s->regs[off >> 2]);
+}
+
+static inline void r600_wr(R600State *s, uint32_t off, uint32_t val)
+{
+    qatomic_set(&s->regs[off >> 2], val);
+}
+
+#endif

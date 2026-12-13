@@ -1,3 +1,8 @@
 r600_qemu_files += files(
   'r600.c',
+  'r600_mc.c',
+  'r600_ih.c',
+  'r600_cp.c',
+  'r600_draw.c',
+  'r600_display.c',
 )

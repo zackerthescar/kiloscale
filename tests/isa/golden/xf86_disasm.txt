@@ -1,0 +1,270 @@
+=== solid_vs_r6 (12 dw)
+000  00000004 81000000  VTX              ADDR(4) CNT(1)
+      0  VFETCH R1.xy01, R0.x, RID:0 FMT(32_32_FLOAT SCALED SIGNED) MFC:7 OFFSET:0
+001  0000A03C 94000688  EXPORT_DONE      POS 60 R1.xyzw ES:0
+002  00004000 14200688  EXPORT_DONE      PARAM 0 R0.xyzw ES:0 EOP
+=== solid_ps_r6 (12 dw)
+000  00000002 A00C0000  ALU              ADDR(2) CNT(4)
+      0  x: MOV_SAT R0.x, C0.x
+         y: MOV_SAT R0.y, C0.y
+         z: MOV_SAT R0.z, C0.z
+         w: MOV_SAT R0.w, C0.w LAST
+001  00000000 94200688  EXPORT_DONE      PIXEL 0 R0.xyzw ES:0 EOP
+=== copy_vs_r6 (16 dw)
+000  00000004 81000400  VTX              ADDR(4) CNT(2)
+      0  VFETCH R1.xy01, R0.x, RID:0 FMT(32_32_FLOAT SCALED SIGNED) MFC:15 OFFSET:0
+      1  VFETCH R0.xy01, R0.x, RID:0 FMT(32_32_FLOAT SCALED SIGNED) MFC:7 OFFSET:8
+001  0000A03C 94000688  EXPORT_DONE      POS 60 R1.xyzw ES:0
+002  00004000 14200688  EXPORT_DONE      PARAM 0 R0.xyzw ES:0 EOP
+=== copy_ps_r6 (8 dw)
+000  00000002 80800000  TEX              ADDR(2) CNT(1)
+      0  SAMPLE R0.xyzw, R0.xy01, t0, s0
+001  00000000 94200688  EXPORT_DONE      PIXEL 0 R0.xyzw ES:0 EOP
+=== xv_vs_r6 (20 dw)
+000  00000006 81000400  VTX              ADDR(6) CNT(2)
+      0  VFETCH R1.xy01, R0.x, RID:0 FMT(32_32_FLOAT SCALED SIGNED) MFC:15 OFFSET:0
+      1  VFETCH R0.xy01, R0.x, RID:0 FMT(32_32_FLOAT SCALED SIGNED) MFC:7 OFFSET:8
+001  00000004 A0040000  ALU              ADDR(4) CNT(2)
+      0  x: MUL R0.x, R0.x, C0.x
+         y: MUL R0.y, R0.y, C0.y LAST
+002  8000A03C 94000688  EXPORT_DONE      POS 60 R1.xyzw ES:2
+003  80004000 14200688  EXPORT_DONE      PARAM 0 R0.xyzw ES:2 EOP
+=== xv_ps_r6 (56 dw)
+000  00000010 09000200  CALL             ADDR(16) COND(BOOL b0)
+001  00000018 09000300  CALL             ADDR(24) COND(NOT_BOOL b0)
+002  00000004 A02C0000  ALU              ADDR(4) CNT(12)
+      0  x: MULADD R2.x, C0.w, R1.x, C0.x
+         y: MULADD R2.y, C0.w, R1.x, C0.y
+         z: MULADD R2.z, C0.w, R1.x, C0.z
+         w: MULADD R2.w, 0.0, 0.0, 1.0 LAST
+      1  x: MULADD R2.x, C1.x, R1.y, PV.x
+         y: MULADD R2.y, C1.y, R1.y, PV.y
+         z: MULADD R2.z, C1.z, R1.y, PV.z
+         w: MULADD R2.w, 0.0, 0.0, 1.0 LAST
+      2  x: MULADD_SAT R2.x, C2.x, R1.z, PV.x
+         y: MULADD_SAT R2.y, C2.y, R1.z, PV.y
+         z: MULADD_SAT R2.z, C2.z, R1.z, PV.z
+         w: MULADD_SAT R2.w, 0.0, 0.0, 1.0 LAST
+003  80010000 94200688  EXPORT_DONE      PIXEL 0 R2.xyzw ES:2 EOP
+016  00000012 80800800  TEX              ADDR(18) CNT(3)
+      0  SAMPLE R1.x__1, R0.xy01, t0, s0 CT:NNNN
+      1  SAMPLE R1.__x_, R0.xy01, t1, s1 CT:NNNN
+      2  SAMPLE R1._x__, R0.xy01, t2, s2 CT:NNNN
+017  00000000 8A000000  RET             
+024  0000001A 80800000  TEX              ADDR(26) CNT(1)
+      0  SAMPLE R1.xyz1, R0.xy01, t0, s0 CT:NNNN
+025  00000000 8A000000  RET             
+=== comp_vs_r6 (108 dw)
+000  00000003 09000200  CALL             ADDR(3) COND(BOOL b0)
+001  00000009 09000300  CALL             ADDR(9) COND(NOT_BOOL b0)
+002  00000000 80200000  NOP              EOP
+003  0000002C 81000800  VTX              ADDR(44) CNT(3)
+      0  VFETCH R2.xy01, R0.x, RID:0 FMT(32_32_FLOAT SCALED SIGNED) MFC:23 OFFSET:0
+      1  VFETCH R1.xy10, R0.x, RID:0 FMT(32_32_FLOAT SCALED SIGNED) MFC:7 OFFSET:8
+      2  VFETCH R0.xy10, R0.x, RID:0 FMT(32_32_FLOAT SCALED SIGNED) MFC:7 OFFSET:16
+004  0000000E A04C0000  ALU              ADDR(14) CNT(20)
+      0  x: DOT4 R3.x, R1.x, C0.x
+         y: DOT4 ____, R1.y, C0.y
+         z: DOT4 ____, R1.z, C0.z
+         w: DOT4 ____, R1.w, C0.w LAST
+      1  x: DOT4 ____, R1.x, C1.x
+         y: DOT4 R3.y, R1.y, C1.y
+         z: DOT4 ____, R1.z, C1.z
+         w: DOT4 ____, R1.w, C1.w LAST
+      2  x: DOT4 R4.x, R0.x, C2.x
+         y: DOT4 ____, R0.y, C2.y
+         z: DOT4 ____, R0.z, C2.z
+         w: DOT4 ____, R0.w, C2.w LAST
+      3  x: DOT4 ____, R0.x, C3.x
+         y: DOT4 R4.y, R0.y, C3.y
+         z: DOT4 ____, R0.z, C3.z
+         w: DOT4 ____, R0.w, C3.w LAST
+      4  x: MUL R1.x, R3.x, C0.w LAST
+      5  y: MUL R1.y, R3.y, C1.w LAST
+      6  x: MUL R0.x, R4.x, C2.w LAST
+      7  y: MUL R0.y, R4.y, C3.w LAST
+005  0001203C 94000B08  EXPORT_DONE      POS 60 R2.xy01 ES:0
+006  0000C000 13800B08  EXPORT           PARAM 0 R1.xy01 ES:0
+007  00004001 14000B08  EXPORT_DONE      PARAM 1 R0.xy01 ES:0
+008  00000000 8A000000  RET             
+009  00000032 81000400  VTX              ADDR(50) CNT(2)
+      0  VFETCH R1.xy01, R0.x, RID:0 FMT(32_32_FLOAT SCALED SIGNED) MFC:15 OFFSET:0
+      1  VFETCH R0.xy10, R0.x, RID:0 FMT(32_32_FLOAT SCALED SIGNED) MFC:7 OFFSET:8
+010  00000022 A0240000  ALU              ADDR(34) CNT(10)
+      0  x: DOT4 R2.x, R0.x, C0.x
+         y: DOT4 ____, R0.y, C0.y
+         z: DOT4 ____, R0.z, C0.z
+         w: DOT4 ____, R0.w, C0.w LAST
+      1  x: DOT4 ____, R0.x, C1.x
+         y: DOT4 R2.y, R0.y, C1.y
+         z: DOT4 ____, R0.z, C1.z
+         w: DOT4 ____, R0.w, C1.w LAST
+      2  x: MUL R0.x, R2.x, C0.w LAST
+      3  y: MUL R0.y, R2.y, C1.w LAST
+011  0000A03C 94000B08  EXPORT_DONE      POS 60 R1.xy01 ES:0
+012  00004000 14000B08  EXPORT_DONE      PARAM 0 R0.xy01 ES:0
+013  00000000 8A000000  RET             
+=== comp_ps_r6 (60 dw)
+000  0000000A 09000208  CALL             ADDR(10) COND(BOOL b1)
+001  0000000C 09000308  CALL             ADDR(12) COND(NOT_BOOL b1)
+002  00000006 09000200  CALL             ADDR(6) COND(BOOL b0)
+003  00000008 09000300  CALL             ADDR(8) COND(NOT_BOOL b0)
+004  0000000E A00C0000  ALU              ADDR(14) CNT(4)
+      0  x: MUL_SAT R0.x, R1.x, R0.x
+         y: MUL_SAT R0.y, R1.y, R0.y
+         z: MUL_SAT R0.z, R1.z, R0.z
+         w: MUL_SAT R0.w, R1.w, R0.w LAST
+005  00000000 94200688  EXPORT_DONE      PIXEL 0 R0.xyzw ES:0 EOP
+006  0000001A 80800000  TEX              ADDR(26) CNT(1)
+      0  SAMPLE R0.xyzw, R0.xy01, t0, s0 CT:NNNN
+007  00000000 8A000000  RET             
+008  00000012 A00C0000  ALU              ADDR(18) CNT(4)
+      0  x: MOV_SAT R0.x, C0.x
+         y: MOV_SAT R0.y, C0.y
+         z: MOV_SAT R0.z, C0.z
+         w: MOV_SAT R0.w, C0.w LAST
+009  00000000 8A000000  RET             
+010  0000001C 80800000  TEX              ADDR(28) CNT(1)
+      0  SAMPLE R1.xyzw, R1.xy01, t1, s1 CT:NNNN
+011  00000000 8A000000  RET             
+012  00000016 A00C0000  ALU              ADDR(22) CNT(4)
+      0  x: MOV_SAT R1.x, C1.x
+         y: MOV_SAT R1.y, C1.y
+         z: MOV_SAT R1.z, C1.z
+         w: MOV_SAT R1.w, C1.w LAST
+013  00000000 8A000000  RET             
+=== solid_vs_r7 (12 dw)
+000  00000004 81000000  VTX              ADDR(4) CNT(1)
+      0  VFETCH R1.xy01, R0.x, RID:0 FMT(32_32_FLOAT SCALED SIGNED) MFC:7 OFFSET:0
+001  0000A03C 94000688  EXPORT_DONE      POS 60 R1.xyzw ES:0
+002  00004000 14200688  EXPORT_DONE      PARAM 0 R0.xyzw ES:0 EOP
+=== solid_ps_r7 (12 dw)
+000  00000002 A00C0000  ALU              ADDR(2) CNT(4)
+      0  x: MOV_SAT R0.x, C0.x
+         y: MOV_SAT R0.y, C0.y
+         z: MOV_SAT R0.z, C0.z
+         w: MOV_SAT R0.w, C0.w LAST
+001  00000000 94200688  EXPORT_DONE      PIXEL 0 R0.xyzw ES:0 EOP
+=== copy_vs_r7 (16 dw)
+000  00000004 81000400  VTX              ADDR(4) CNT(2)
+      0  VFETCH R1.xy01, R0.x, RID:0 FMT(32_32_FLOAT SCALED SIGNED) MFC:15 OFFSET:0
+      1  VFETCH R0.xy01, R0.x, RID:0 FMT(32_32_FLOAT SCALED SIGNED) MFC:7 OFFSET:8
+001  0000A03C 94000688  EXPORT_DONE      POS 60 R1.xyzw ES:0
+002  00004000 14200688  EXPORT_DONE      PARAM 0 R0.xyzw ES:0 EOP
+=== copy_ps_r7 (8 dw)
+000  00000002 80800000  TEX              ADDR(2) CNT(1)
+      0  SAMPLE R0.xyzw, R0.xy01, t0, s0
+001  00000000 94200688  EXPORT_DONE      PIXEL 0 R0.xyzw ES:0 EOP
+=== xv_vs_r7 (20 dw)
+000  00000006 81000400  VTX              ADDR(6) CNT(2)
+      0  VFETCH R1.xy01, R0.x, RID:0 FMT(32_32_FLOAT SCALED SIGNED) MFC:15 OFFSET:0
+      1  VFETCH R0.xy01, R0.x, RID:0 FMT(32_32_FLOAT SCALED SIGNED) MFC:7 OFFSET:8
+001  00000004 A0040000  ALU              ADDR(4) CNT(2)
+      0  x: MUL R0.x, R0.x, C0.x
+         y: MUL R0.y, R0.y, C0.y LAST
+002  8000A03C 94000688  EXPORT_DONE      POS 60 R1.xyzw ES:2
+003  80004000 14200688  EXPORT_DONE      PARAM 0 R0.xyzw ES:2 EOP
+=== xv_ps_r7 (56 dw)
+000  00000010 09000200  CALL             ADDR(16) COND(BOOL b0)
+001  00000018 09000300  CALL             ADDR(24) COND(NOT_BOOL b0)
+002  00000004 A02C0000  ALU              ADDR(4) CNT(12)
+      0  x: MULADD R2.x, C0.w, R1.x, C0.x
+         y: MULADD R2.y, C0.w, R1.x, C0.y
+         z: MULADD R2.z, C0.w, R1.x, C0.z
+         w: MULADD R2.w, 0.0, 0.0, 1.0 LAST
+      1  x: MULADD R2.x, C1.x, R1.y, PV.x
+         y: MULADD R2.y, C1.y, R1.y, PV.y
+         z: MULADD R2.z, C1.z, R1.y, PV.z
+         w: MULADD R2.w, 0.0, 0.0, 1.0 LAST
+      2  x: MULADD_SAT R2.x, C2.x, R1.z, PV.x
+         y: MULADD_SAT R2.y, C2.y, R1.z, PV.y
+         z: MULADD_SAT R2.z, C2.z, R1.z, PV.z
+         w: MULADD_SAT R2.w, 0.0, 0.0, 1.0 LAST
+003  80010000 94200688  EXPORT_DONE      PIXEL 0 R2.xyzw ES:2 EOP
+016  00000012 80800800  TEX              ADDR(18) CNT(3)
+      0  SAMPLE R1.x__1, R0.xy01, t0, s0 CT:NNNN
+      1  SAMPLE R1.__x_, R0.xy01, t1, s1 CT:NNNN
+      2  SAMPLE R1._x__, R0.xy01, t2, s2 CT:NNNN
+017  00000000 8A000000  RET             
+024  0000001A 80800000  TEX              ADDR(26) CNT(1)
+      0  SAMPLE R1.xyz1, R0.xy01, t0, s0 CT:NNNN
+025  00000000 8A000000  RET             
+=== comp_vs_r7 (108 dw)
+000  00000003 09000200  CALL             ADDR(3) COND(BOOL b0)
+001  00000009 09000300  CALL             ADDR(9) COND(NOT_BOOL b0)
+002  00000000 80200000  NOP              EOP
+003  0000002C 81000800  VTX              ADDR(44) CNT(3)
+      0  VFETCH R2.xy01, R0.x, RID:0 FMT(32_32_FLOAT SCALED SIGNED) MFC:23 OFFSET:0
+      1  VFETCH R1.xy10, R0.x, RID:0 FMT(32_32_FLOAT SCALED SIGNED) MFC:7 OFFSET:8
+      2  VFETCH R0.xy10, R0.x, RID:0 FMT(32_32_FLOAT SCALED SIGNED) MFC:7 OFFSET:16
+004  0000000E A04C0000  ALU              ADDR(14) CNT(20)
+      0  x: DOT4 R3.x, R1.x, C0.x
+         y: DOT4 ____, R1.y, C0.y
+         z: DOT4 ____, R1.z, C0.z
+         w: DOT4 ____, R1.w, C0.w LAST
+      1  x: DOT4 ____, R1.x, C1.x
+         y: DOT4 R3.y, R1.y, C1.y
+         z: DOT4 ____, R1.z, C1.z
+         w: DOT4 ____, R1.w, C1.w LAST
+      2  x: DOT4 R4.x, R0.x, C2.x
+         y: DOT4 ____, R0.y, C2.y
+         z: DOT4 ____, R0.z, C2.z
+         w: DOT4 ____, R0.w, C2.w LAST
+      3  x: DOT4 ____, R0.x, C3.x
+         y: DOT4 R4.y, R0.y, C3.y
+         z: DOT4 ____, R0.z, C3.z
+         w: DOT4 ____, R0.w, C3.w LAST
+      4  x: MUL R1.x, R3.x, C0.w LAST
+      5  y: MUL R1.y, R3.y, C1.w LAST
+      6  x: MUL R0.x, R4.x, C2.w LAST
+      7  y: MUL R0.y, R4.y, C3.w LAST
+005  0001203C 94000B08  EXPORT_DONE      POS 60 R2.xy01 ES:0
+006  0000C000 13800B08  EXPORT           PARAM 0 R1.xy01 ES:0
+007  00004001 14000B08  EXPORT_DONE      PARAM 1 R0.xy01 ES:0
+008  00000000 8A000000  RET             
+009  00000032 81000400  VTX              ADDR(50) CNT(2)
+      0  VFETCH R1.xy01, R0.x, RID:0 FMT(32_32_FLOAT SCALED SIGNED) MFC:15 OFFSET:0
+      1  VFETCH R0.xy10, R0.x, RID:0 FMT(32_32_FLOAT SCALED SIGNED) MFC:7 OFFSET:8
+010  00000022 A0240000  ALU              ADDR(34) CNT(10)
+      0  x: DOT4 R2.x, R0.x, C0.x
+         y: DOT4 ____, R0.y, C0.y
+         z: DOT4 ____, R0.z, C0.z
+         w: DOT4 ____, R0.w, C0.w LAST
+      1  x: DOT4 ____, R0.x, C1.x
+         y: DOT4 R2.y, R0.y, C1.y
+         z: DOT4 ____, R0.z, C1.z
+         w: DOT4 ____, R0.w, C1.w LAST
+      2  x: MUL R0.x, R2.x, C0.w LAST
+      3  y: MUL R0.y, R2.y, C1.w LAST
+011  0000A03C 94000B08  EXPORT_DONE      POS 60 R1.xy01 ES:0
+012  00004000 14000B08  EXPORT_DONE      PARAM 0 R0.xy01 ES:0
+013  00000000 8A000000  RET             
+=== comp_ps_r7 (60 dw)
+000  0000000A 09000208  CALL             ADDR(10) COND(BOOL b1)
+001  0000000C 09000308  CALL             ADDR(12) COND(NOT_BOOL b1)
+002  00000006 09000200  CALL             ADDR(6) COND(BOOL b0)
+003  00000008 09000300  CALL             ADDR(8) COND(NOT_BOOL b0)
+004  0000000E A00C0000  ALU              ADDR(14) CNT(4)
+      0  x: MUL_SAT R0.x, R1.x, R0.x
+         y: MUL_SAT R0.y, R1.y, R0.y
+         z: MUL_SAT R0.z, R1.z, R0.z
+         w: MUL_SAT R0.w, R1.w, R0.w LAST
+005  00000000 94200688  EXPORT_DONE      PIXEL 0 R0.xyzw ES:0 EOP
+006  0000001A 80800000  TEX              ADDR(26) CNT(1)
+      0  SAMPLE R0.xyzw, R0.xy01, t0, s0 CT:NNNN
+007  00000000 8A000000  RET             
+008  00000012 A00C0000  ALU              ADDR(18) CNT(4)
+      0  x: MOV_SAT R0.x, C0.x
+         y: MOV_SAT R0.y, C0.y
+         z: MOV_SAT R0.z, C0.z
+         w: MOV_SAT R0.w, C0.w LAST
+009  00000000 8A000000  RET             
+010  0000001C 80800000  TEX              ADDR(28) CNT(1)
+      0  SAMPLE R1.xyzw, R1.xy01, t1, s1 CT:NNNN
+011  00000000 8A000000  RET             
+012  00000016 A00C0000  ALU              ADDR(22) CNT(4)
+      0  x: MOV_SAT R1.x, C1.x
+         y: MOV_SAT R1.y, C1.y
+         z: MOV_SAT R1.z, C1.z
+         w: MOV_SAT R1.w, C1.w LAST
+013  00000000 8A000000  RET             

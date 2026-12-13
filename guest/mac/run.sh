@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Boot a Mac OS X guest under QEMU/KVM + OVMF + OpenCore.  Use via run-sl.sh / run-lion.sh.
+#
+#   OSNAME=sl|lion         (set by wrappers)
+#   INSTALL=1              attach the installer disk(s)
+#   R600=1                 use our r600 device (.build/qemu-build binary) instead of -vga std
+#   ROMFILE=path           r600 option ROM (default: .build/atombios/r600-atombios.rom if present)
+#   ARCH=x86_64|i386       kernel arch (selects opencore-<os>[-arch32].img; default x86_64)
+#   MEM=4G SMP=4 DISK=path VNC=:7 (unix socket if VNC=unix) HEADLESS=1 (default)
+#   SNAP=name              start with -loadvm name (qcow2 internal snapshot)
+#   EXTRA="..."            extra qemu args
+# Runtime files: guest/images/<os>.qcow2, OVMF_VARS-<os>.fd, QMP socket guest/images/<os>.qmp
+set -euo pipefail
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+ROOT=$(cd "$HERE/../.." && pwd)
+IMG=$ROOT/guest/images
+OSNAME=${OSNAME:?}
+: "${OVMF_FD:?run inside nix develop}"
+MEM=${MEM:-4G}; SMP=${SMP:-4}
+DISK=${DISK:-$IMG/$OSNAME.qcow2}
+VARS=$IMG/OVMF_VARS-$OSNAME.fd
+QMP=$IMG/$OSNAME.qmp
+OSK="ourhardworkbythesewordsguardedpleasedontsteal(c)AppleComputerInc"
+
+if [ "${R600:-0}" = 1 ]; then
+    QEMU=${QEMU:-$ROOT/.build/qemu-build/qemu-system-x86_64}
+    ESP=$IMG/opencore-$OSNAME-r600.img
+else
+    QEMU=${QEMU:-qemu-system-x86_64}
+    ESP=$IMG/opencore-$OSNAME.img
+fi
+[ -f "$ESP" ] || python3 "$HERE/build-esp.py" --os "$OSNAME" $([ "${R600:-0}" = 1 ] && echo --r600) $([ "${ARCH:-x86_64}" = i386 ] && echo --arch32)
+[ -f "$DISK" ] || qemu-img create -f qcow2 "$DISK" 60G
+[ -f "$VARS" ] || cp "$OVMF_FD/OVMF_VARS.fd" "$VARS" && chmod u+w "$VARS"
+
+args=(
+  -enable-kvm -machine q35,accel=kvm
+  -cpu Penryn,vendor=GenuineIntel,+invtsc,vmware-cpuid-freq=on,kvm=on
+  -smp "$SMP",cores="$SMP" -m "$MEM"
+  -global ICH9-LPC.acpi-pci-hotplug-with-bridge-support=off
+  -device isa-applesmc,osk="$OSK"
+  -smbios type=2
+  -drive if=pflash,format=raw,readonly=on,file="$OVMF_FD/OVMF_CODE.fd"
+  -drive if=pflash,format=raw,file="$VARS"
+  -drive if=none,id=esp,format=raw,file="$ESP"
+  -device ide-hd,drive=esp,bus=ide.0,bootindex=0
+  -drive if=none,id=hd0,format=qcow2,file="$DISK",discard=unmap
+  -device ide-hd,drive=hd0,bus=ide.1,bootindex=1
+  -device usb-ehci,id=ehci -device usb-kbd,bus=ehci.0 -device usb-tablet,bus=ehci.0
+  -netdev user,id=n0 -device e1000-82545em,netdev=n0
+  -qmp unix:"$QMP",server,nowait
+  -monitor none -serial "file:$IMG/$OSNAME.serial.log"
+)
+if [ "${INSTALL:-0}" = 1 ]; then
+  case $OSNAME in
+    sl) args+=(-drive if=none,id=inst,format=raw,file="$IMG/sl-install.gpt.img",snapshot=on
+               -device ide-hd,drive=inst,bus=ide.2,bootindex=2) ;;
+    lion) args+=(-drive if=none,id=inst,format=raw,file="$IMG/lion-base.gpt.img",snapshot=on
+                 -device ide-hd,drive=inst,bus=ide.2,bootindex=2
+                 -drive if=none,id=esd,format=raw,file="$IMG/lion-esd.gpt.img",snapshot=on
+                 -device ide-hd,drive=esd,bus=ide.3) ;;
+  esac
+fi
+if [ "${R600:-0}" = 1 ]; then
+  ROMFILE=${ROMFILE:-$ROOT/.build/atombios/r600-atombios.rom}
+  r=(-device "r600,addr=0x4${ROMFILE:+,romfile=$ROMFILE}")
+  args+=(-vga none "${r[@]}")
+else
+  args+=(-vga std)
+fi
+if [ "${VNC:-}" ]; then args+=(-vnc "$VNC"); fi
+args+=(-display "${DISPLAY_OPT:-none}")
+[ "${SNAP:-}" ] && args+=(-loadvm "$SNAP")
+# shellcheck disable=SC2206
+args+=(${EXTRA:-})
+echo "$QEMU ${args[*]}" >&2
+exec "$QEMU" "${args[@]}"

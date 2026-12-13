@@ -6,7 +6,8 @@
 *.raw
 /.build/
 /build/
-/result*
+result
+result-*
 /guest/images/
 /guest/work/
 __pycache__/

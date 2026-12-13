@@ -1,0 +1,4 @@
+ls: cannot access '/dev/dri': No such file or directory
+/sys/class/drm:
+total 0
+-r--r--r-- 1 root root 4096 Dec 13 03:10 version

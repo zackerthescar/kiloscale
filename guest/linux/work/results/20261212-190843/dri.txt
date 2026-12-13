@@ -1,0 +1,10 @@
+/dev/dri:
+total 0
+drwxr-xr-x 2 root root      60 Dec 13 03:08 by-path
+crw-rw---- 1 root video 226, 0 Dec 13 03:08 card0
+
+/sys/class/drm:
+total 0
+lrwxrwxrwx 1 root root    0 Dec 13 03:09 card0 -> ../../devices/pci0000:00/0000:00:01.0/drm/card0
+lrwxrwxrwx 1 root root    0 Dec 13 03:08 card0-Virtual-1 -> ../../devices/pci0000:00/0000:00:01.0/drm/card0/card0-Virtual-1
+-r--r--r-- 1 root root 4096 Dec 13 03:09 version

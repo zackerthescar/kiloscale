@@ -1,0 +1,15 @@
+[    0.000000] Command line: console=ttyS0,115200 drm.debug=0x1e log_buf_len=16M radeon.modeset=1 root=fstab loglevel=4 net.ifnames=0 lsm=landlock,yama,bpf init=/nix/store/npdcxqrjiwv1m4sf903p73v1sspbv9qv-nixos-system-kilo-guest-27.05pre1140914.5845f98838c9/init console=tty0 console=ttyS0,115200n8 modprobe.blacklist=radeon kilo.test=/repo/guest/linux/tests/basic.sh kilo.r600=1 
+[    0.296269] Kernel command line: console=ttyS0,115200 drm.debug=0x1e log_buf_len=16M radeon.modeset=1 root=fstab loglevel=4 net.ifnames=0 lsm=landlock,yama,bpf init=/nix/store/npdcxqrjiwv1m4sf903p73v1sspbv9qv-nixos-system-kilo-guest-27.05pre1140914.5845f98838c9/init console=tty0 console=ttyS0,115200n8 modprobe.blacklist=radeon kilo.test=/repo/guest/linux/tests/basic.sh kilo.r600=1 
+[    0.529326] DMA: preallocated 512 KiB GFP_KERNEL pool for atomic allocations
+[    0.529353] DMA: preallocated 512 KiB GFP_KERNEL|GFP_DMA pool for atomic allocations
+[    0.530390] DMA: preallocated 512 KiB GFP_KERNEL|GFP_DMA32 pool for atomic allocations
+[    0.562581] pci 0000:00:08.0: [1002:9588] type 00 class 0x030000 conventional PCI endpoint
+[   10.659328] [drm] radeon kernel modesetting enabled.
+[   10.660131] radeon 0000:00:08.0: vgaarb: deactivate vga console
+[   10.661938] [drm] initializing kernel modesetting (RV630 0x1002:0x9588 0x1AF4:0x1100 0x00).
+[   10.661955] [drm:radeon_device_init [radeon]] *ERROR* Unable to find PCI I/O BAR
+[   10.662046] radeon 0000:00:08.0: No more images in PCI ROM
+[   10.664303] radeon 0000:00:08.0: Expecting atombios for R600 GPU
+[   10.665608] radeon 0000:00:08.0: Fatal error during GPU init
+[   10.666355] [drm] radeon: finishing device.
+[   10.675587] radeon 0000:00:08.0: probe with driver radeon failed with error -22
