@@ -57,7 +57,7 @@ int rv_find_memtype(r600vk *rv, uint32_t bits, VkMemoryPropertyFlags want)
 }
 
 int rv_make_host_buffer(r600vk *rv, uint64_t size, VkBufferUsageFlags usage, VkBuffer *b,
-                        VkDeviceMemory *m, void **ptr)
+                        VkDeviceMemory *m, void **ptr, bool cached, bool *coherent)
 {
     VkBufferCreateInfo bi = {
         .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = size, .usage = usage,
@@ -76,8 +76,26 @@ int rv_make_host_buffer(r600vk *rv, uint64_t size, VkBufferUsageFlags usage, VkB
         return -1;
     }
     vkGetBufferMemoryRequirements(rv->dev, *b, &req);
-    mt = rv_find_memtype(rv, req.memoryTypeBits,
-                         VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    mt = -1;
+    if (cached) {
+        /* CPU read-back through write-combined memory is ~50x slower: prefer cached memory */
+        mt = rv_find_memtype(rv, req.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                             VK_MEMORY_PROPERTY_HOST_CACHED_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        if (mt >= 0) {
+            *coherent = true;
+        } else {
+            mt = rv_find_memtype(rv, req.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                                 VK_MEMORY_PROPERTY_HOST_CACHED_BIT);
+            *coherent = false;
+        }
+    }
+    if (mt < 0) {
+        mt = rv_find_memtype(rv, req.memoryTypeBits,
+                             VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        if (coherent) {
+            *coherent = true;
+        }
+    }
     if (mt < 0) {
         return -1;
     }
@@ -198,13 +216,31 @@ int rv_staging_reserve(r600vk *rv, uint64_t size)
     }
     size = (size + (4u << 20) - 1) & ~((uint64_t)(4u << 20) - 1);
     if (rv_make_host_buffer(rv, size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
-                            VK_BUFFER_USAGE_TRANSFER_DST_BIT, &rv->st_buf, &rv->st_mem, &p)) {
+                            VK_BUFFER_USAGE_TRANSFER_DST_BIT, &rv->st_buf, &rv->st_mem, &p, true, &rv->st_coherent)) {
         rv->st_size = 0;
         return -1;
     }
     rv->st_ptr = p;
     rv->st_size = size;
     return 0;
+}
+
+void rv_staging_flush(r600vk *rv)
+{
+    if (!rv->st_coherent && rv->st_mem) {
+        VkMappedMemoryRange r = { .sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, .memory = rv->st_mem,
+                                  .size = VK_WHOLE_SIZE };
+        vkFlushMappedMemoryRanges(rv->dev, 1, &r);
+    }
+}
+
+void rv_staging_invalidate(r600vk *rv)
+{
+    if (!rv->st_coherent && rv->st_mem) {
+        VkMappedMemoryRange r = { .sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, .memory = rv->st_mem,
+                                  .size = VK_WHOLE_SIZE };
+        vkInvalidateMappedMemoryRanges(rv->dev, 1, &r);
+    }
 }
 
 static bool import_vram(r600vk *rv)
@@ -539,7 +575,7 @@ r600vk *r600vk_create(const r600vk_host_iface *host, const r600vk_config *cfg)
     }
     if (rv_make_host_buffer(rv, RV_UPLOAD_SIZE, VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT |
                             VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
-                            VK_BUFFER_USAGE_TRANSFER_SRC_BIT, &rv->up_buf, &rv->up_mem, &p)) {
+                            VK_BUFFER_USAGE_TRANSFER_SRC_BIT, &rv->up_buf, &rv->up_mem, &p, false, NULL)) {
         rv_log(rv, 0, "upload arena creation failed");
         goto err;
     }

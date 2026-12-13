@@ -143,6 +143,7 @@ struct r600vk {
     VkDeviceMemory st_mem;
     uint8_t *st_ptr;
     uint64_t st_size;
+    bool st_coherent;
     /* descriptors */
     VkDescriptorPool dpool;
     /* caches */
@@ -166,7 +167,9 @@ struct r600vk {
 void rv_log(r600vk *rv, int level, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
 int rv_find_memtype(r600vk *rv, uint32_t bits, VkMemoryPropertyFlags want);
 int rv_make_host_buffer(r600vk *rv, uint64_t size, VkBufferUsageFlags usage, VkBuffer *b,
-                        VkDeviceMemory *m, void **ptr);
+                        VkDeviceMemory *m, void **ptr, bool cached, bool *coherent);
+void rv_staging_flush(r600vk *rv);       /* make CPU writes to staging visible to the GPU (non-coherent types) */
+void rv_staging_invalidate(r600vk *rv);  /* make GPU writes visible to CPU reads */
 int rv_cmd_begin(r600vk *rv);
 int rv_cmd_submit(r600vk *rv);
 bool rv_vram_off(r600vk *rv, uint64_t gpu_addr, uint64_t *off, uint64_t *contig);

@@ -54,7 +54,7 @@ int main(int argc, char **argv)
     r600vk_host_iface h = { 0 };
     r600vk_config cfg = { .device_index = -1, .tiling_npipes = 2, .tiling_nbanks = 4, .tiling_group_size = 256 };
     r600vk *rv;
-    int rc, loops = 1;
+    int rc, loops = 1, dosync = 0;
 
     if (argc < 2 || !(f = fopen(argv[1], "rb"))) {
         fprintf(stderr, "usage: %s cap.r6cap [out.ppm]\n", argv[0]);
@@ -108,6 +108,8 @@ int main(int argc, char **argv)
             d->context[(0x28208 - R600_CONTEXT_REG_BASE) / 4] = 0;
             d->context[(0x28240 - R600_CONTEXT_REG_BASE) / 4] = 0;
             d->context[(0x28244 - R600_CONTEXT_REG_BASE) / 4] = 0;
+        } else if (!strcmp(argv[i], "-sync")) {
+            dosync = 1;
         } else if (!strncmp(argv[i], "-n", 2)) {
             loops = atoi(argv[i] + 2);
         } else if (!strcmp(argv[i], "-trilist")) {
@@ -120,6 +122,9 @@ int main(int argc, char **argv)
         clock_gettime(CLOCK_MONOTONIC, &t0);
         for (int k = 0; k < loops; k++) {
             rc = r600vk_draw(rv, d);
+            if (dosync) {
+                r600vk_sync(rv, 0, 1ull << 30);
+            }
         }
         clock_gettime(CLOCK_MONOTONIC, &t1);
         if (loops > 1) {

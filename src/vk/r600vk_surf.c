@@ -201,6 +201,7 @@ static int surf_upload(r600vk *rv, rv_surf *s, const uint8_t *src_override, bool
         rv->n_uploads++;
     }
     rv_barrier_all(rv);
+    rv_staging_flush(rv);
     if (rv_cmd_submit(rv)) {
         return -1;
     }
@@ -253,6 +254,7 @@ int rv_surf_writeback(r600vk *rv, rv_surf *s)
     if (rv_cmd_submit(rv)) {
         return -1;
     }
+    rv_staging_invalidate(rv);
     if (k->pack == RV_PACK_D24S8) {
         uint32_t *w = (uint32_t *)rv->st_ptr;
         const uint32_t *dp = (const uint32_t *)(rv->st_ptr + lin);

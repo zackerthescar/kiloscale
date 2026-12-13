@@ -64,7 +64,7 @@ args=(-machine "q35,accel=kvm:tcg" -cpu host -m "${MEM:-$DEFMEM}" -smp "${SMP:-4
 
 if [ -n "${R600:-}" ]; then
     rom=${ROM:-}
-    if [ -z "$rom" ] && [ -f "$root/.build/r600.rom" ]; then rom=$root/.build/r600.rom; fi
+    for c in "$root/.build/r600-full.rom" "$root/.build/r600.rom"; do if [ -z "$rom" ] && [ -f "$c" ]; then rom=$c; fi; done
     dev="r600${rom:+,romfile=$rom}${GPU_OPTS:-}"
     args+=(-vga none -device "$dev")
 else
