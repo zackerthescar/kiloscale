@@ -11,7 +11,7 @@
 #define R600_DRAWINFO_H
 #include <stdint.h>
 
-#define R600_DRAWINFO_VERSION 1
+#define R600_DRAWINFO_VERSION 3
 
 #define R600_NUM_KCACHE_BUFS   16   /* SQ_ALU_CONST_BUFFER 0..15 per stage */
 #define R600_NUM_CFILE_CONSTS 256   /* SQ_ALU_CONSTANT*_ registers per stage (vec4) */
@@ -32,6 +32,9 @@ typedef struct r600_drawinfo_stage {
     /* Buffer-type fetch resources (vertex buffers / buffer textures), indexed by
      * resource id relative to the stage's first fetch resource (VS: 160+, see r600d.h). */
     r600_drawinfo_buffer vtx[R600_NUM_VTX_RES];
+    /* Per-vtx-resource format (SQ_VTX_CONSTANT_WORD2 fields): [5:0] data_format, [7:6] num_format,
+     * [8] format_comp signed, [9] srf_mode, [11:10] endian swap. */
+    uint32_t vtx_fmt[R600_NUM_VTX_RES];
     int32_t loop_const[32][4];                    /* SQ_LOOP_CONST: count, init, inc */
     uint32_t bool_const;                          /* SQ_BOOL_CONST */
     uint32_t pad[3];
@@ -46,6 +49,8 @@ typedef struct r600_drawinfo {
     float    alpha_ref;          /* SX_ALPHA_REF */
     uint32_t pad1;
     r600_drawinfo_stage stage[R600_NUM_STAGES];
+    /* v3: transform feedback. addr = buffer base, size = bytes available, stride = bytes per vertex */
+    r600_drawinfo_buffer so_buf[4];
 } r600_drawinfo;
 
 #endif

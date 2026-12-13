@@ -4,6 +4,10 @@ import json
 import socket
 import time
 
+# Measured on Mac OS X 10.6/10.7 guests with usb-tablet + -vga std (and OVMF GOP 1024x768):
+# the HID driver stretches the 0..32767 range, guest_px = a*requested_px + b.
+DEFAULT_CAL = (1.177, -91.4, 1.178, -69.6)
+
 # QKeyCode names for characters
 _SHIFT = {c: k for c, k in zip('~!@#$%^&*()_+{}|:"<>?', '`1234567890-=[]\\;\',./')}
 _NAMES = {" ": "spc", "\n": "ret", "\t": "tab", "-": "minus", "=": "equal", "[": "bracket_left",
@@ -52,7 +56,7 @@ class QMP:
         return [{"type": "key", "data": {"down": down, "key": {"type": "qcode", "data": n}}}
                 for n in names]
 
-    def press(self, *names, hold=0.05):
+    def press(self, *names, hold=0.15):
         """Press a chord, e.g. press('ctrl','alt','delete')."""
         self.cmd("input-send-event", events=self._key(names, True))
         time.sleep(hold)
@@ -74,7 +78,7 @@ class QMP:
     def move(self, x, y, w=1024, h=768):
         """Absolute pointer move in screen pixels (usb-tablet, 0..32767)."""
         # self.cal = (ax, bx, ay, by): guest_px = a * requested_px + b  (measured per guest OS)
-        ax, bx, ay, by = getattr(self, "cal", (1.0, 0.0, 1.0, 0.0))
+        ax, bx, ay, by = getattr(self, "cal", DEFAULT_CAL)
         x = min(max((x - bx) / ax, 0), w - 1)
         y = min(max((y - by) / ay, 0), h - 1)
         ev = [{"type": "abs", "data": {"axis": "x", "value": int(x * 32767 / (w - 1))}},

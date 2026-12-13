@@ -28,7 +28,12 @@ OC_URL = ("https://github.com/acidanthera/OpenCorePkg/releases/download/%s/"
           "OpenCore-%s-RELEASE.zip" % (OC_VERSION, OC_VERSION))
 OC_SHA256 = "2011e8b7216ecb2645d97ea710df965947edd406846e92050b9bc4190be6d27b"
 CACHE = os.path.join(ROOT, ".build", "guest-mac")
-DRIVERS = ["OpenRuntime.efi", "OpenHfsPlus.efi"]
+# Apple's HfsPlus.efi (OcBinaryData; the Legacy build avoids RDRAND, absent on Penryn) handles HFS+ compression (Lion BaseSystem kernelcache);
+# OpenHfsPlus.efi does not.
+OCBD_SHA = "c97da35bc2e0f3905c70a99c9e0ff22435cbf0a7"
+HFS_URL = ("https://raw.githubusercontent.com/acidanthera/OcBinaryData/%s/Drivers/HfsPlusLegacy.efi"
+           % OCBD_SHA)
+HFS_SHA256 = "a7185433aacf677268ccfd339b8adc27fa07f19149500a78d08bf79670c82c37"
 ESP_MB = 128
 
 
@@ -44,6 +49,16 @@ def fetch():
     return zp
 
 
+def fetch_hfsplus():
+    p = os.path.join(CACHE, "HfsPlusLegacy-%s.efi" % OCBD_SHA[:8])
+    if not os.path.exists(p):
+        print("fetching", HFS_URL)
+        urllib.request.urlretrieve(HFS_URL, p)
+    if hashlib.sha256(open(p, "rb").read()).hexdigest() != HFS_SHA256:
+        sys.exit("HfsPlus.efi hash mismatch")
+    return p
+
+
 def run(*a, **k):
     subprocess.run(a, check=True, **k)
 
@@ -57,6 +72,8 @@ def main():
     ap.add_argument("--timeout", type=int, default=0)
     ap.add_argument("--boot-args", default=None)
     ap.add_argument("--smbios", default="MacPro3,1")
+    ap.add_argument("--hfs", choices=["apple", "open"], default=None,
+                    help="HFS+ driver (default: apple for lion, open for sl)")
     ap.add_argument("-o", "--output")
     a = ap.parse_args()
 
@@ -77,9 +94,14 @@ def main():
     for name in ("EFI/BOOT/BOOTx64.efi", "EFI/OC/OpenCore.efi"):
         with open(os.path.join(stage, name), "wb") as f:
             f.write(z.read("X64/" + name))
-    for d in DRIVERS:
+    hfs = a.hfs or ("apple" if a.os == "lion" else "open")
+    drivers = ["OpenHfsPlus.efi" if hfs == "open" else "HfsPlusLegacy.efi", "OpenRuntime.efi"]
+    for d in drivers:
         with open(os.path.join(oc, "Drivers", d), "wb") as f:
-            f.write(z.read("X64/EFI/OC/Drivers/" + d))
+            f.write(z.read("X64/EFI/OC/Drivers/" + d) if d != "HfsPlusLegacy.efi"
+                    else open(fetch_hfsplus(), "rb").read())
+    cfg["UEFI"]["Drivers"] = [{"Path": d, "Enabled": True, "Arguments": "", "Comment": "",
+                               "LoadEarly": False} for d in drivers]
     if a.picker != "Builtin":
         for n in z.namelist():
             if n.startswith("X64/EFI/OC/Resources/") and not n.endswith("/"):

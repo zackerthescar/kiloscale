@@ -77,7 +77,7 @@ def build(sample, *, os_name, boot_args, arch64=True, r600=False, picker="Builti
               "HideAuxiliary": False, "PollAppleHotKeys": False,
               "PickerAttributes": 1 if picker == "External" else 0,
               "ConsoleAttributes": 0})
-    c["Misc"]["Debug"].update({"DisableWatchDog": True, "Target": 3 if debug else 0,
+    c["Misc"]["Debug"].update({"DisableWatchDog": True, "Target": 67 if debug else 0,
                                "DisplayLevel": 0x80000042 if debug else 0x80000002,
                                "AppleDebug": debug, "ApplePanic": debug})
     c["Misc"]["Security"].update({"AllowSetDefault": True, "BlacklistAppleUpdate": True,

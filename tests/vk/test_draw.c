@@ -1,0 +1,244 @@
+/* End-to-end draw tests: xf86-video-ati EXA solid/copy shaders into linear and tiled VRAM surfaces.
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include "r600vk.h"
+#include "xf86_shaders.inc"
+
+#define GPU_BASE 0xF0000000ull
+#define VRAM_SIZE (64ull << 20)
+
+static uint8_t *vram;
+static int fails;
+
+static bool g2v(void *o, uint64_t a, uint64_t *off, uint64_t *contig)
+{
+    (void)o;
+    if (a < GPU_BASE || a >= GPU_BASE + VRAM_SIZE) {
+        return false;
+    }
+    *off = a - GPU_BASE;
+    if (contig) {
+        *contig = VRAM_SIZE - *off;
+    }
+    return true;
+}
+
+static bool rd(void *o, uint64_t a, void *dst, uint64_t len)
+{
+    uint64_t off;
+
+    (void)o;
+    if (!g2v(NULL, a, &off, NULL) || off + len > VRAM_SIZE) {
+        return false;
+    }
+    memcpy(dst, vram + off, len);
+    return true;
+}
+
+static bool wr(void *o, uint64_t a, const void *src, uint64_t len)
+{
+    uint64_t off;
+
+    (void)o;
+    if (!g2v(NULL, a, &off, NULL) || off + len > VRAM_SIZE) {
+        return false;
+    }
+    memcpy(vram + off, src, len);
+    return true;
+}
+
+#define CTX(d, r) ((d)->context[((r) - R600_CONTEXT_REG_BASE) / 4])
+
+static void rect(uint32_t *tl, uint32_t *br, int w, int h)
+{
+    *tl = 0;
+    *br = w | (uint32_t)h << 16;
+}
+
+/* Common state for an EXA 2D draw into surface at gpu `rt`. */
+static r600_draw *base_draw(uint64_t rt, int w, int pitch, int h, int mode, int swap)
+{
+    r600_draw *d = calloc(1, sizeof(*d));
+
+    d->struct_size = sizeof(*d);
+    d->chip = R600_CHIP_RV630;
+    d->kind = R600_DRAW_AUTO;
+    d->prim_type = R600_PT_RECTLIST;
+    d->num_indices = 3;
+    d->num_instances = 1;
+    CTX(d, 0x28040) = rt >> 8;                                     /* CB_COLOR0_BASE */
+    CTX(d, 0x28060) = (pitch / 8 - 1) | ((pitch * h / 64 - 1) << 10);           /* CB_COLOR0_SIZE */
+    CTX(d, 0x280a0) = 26 << 2 | mode << 8 | 0 << 12 | swap << 16;              /* 8_8_8_8 UNORM */
+    CTX(d, 0x28238) = 0xf;                                                       /* CB_TARGET_MASK */
+    CTX(d, 0x2823c) = 0xf;                                                       /* CB_SHADER_MASK */
+    CTX(d, 0x28808) = 0xcc << 16;                                                /* ROP3 copy */
+    CTX(d, 0x28810) = (1u << 19) | (1u << 16);                                   /* DX clip space, clip disable */
+    CTX(d, 0x28818) = (1 << 8) | (1 << 9) | (1 << 10);                           /* VTE: window coords, no vport xform */
+    rect(&CTX(d, 0x28030), &CTX(d, 0x28034), w, h);
+    CTX(d, 0x28204) = 1u << 31; CTX(d, 0x28208) = w | (uint32_t)h << 16;
+    CTX(d, 0x28240) = 1u << 31; CTX(d, 0x28244) = w | (uint32_t)h << 16;
+    return d;
+}
+
+static void put_prog(r600_draw *d, uint64_t gpu, uint32_t reg, const uint32_t *dw, size_t n)
+{
+    memcpy(vram + (gpu - GPU_BASE), dw, n * 4);
+    CTX(d, reg) = gpu >> 8;
+    (void)d;
+}
+
+static void set_vbo(r600_draw *d, uint64_t gpu, const float *v, size_t nbytes, unsigned stride)
+{
+    uint32_t *res = d->resource[R600_RES_VS_FIRST];
+
+    memcpy(vram + (gpu - GPU_BASE), v, nbytes);
+    res[0] = (uint32_t)gpu;
+    res[1] = nbytes - 1;
+    res[2] = (gpu >> 32) | stride << 8 | 30u << 20;     /* 32_32_FLOAT */
+    res[6] = 3u << 30;                                  /* valid buffer */
+}
+
+static int check_px(r600vk *rv, const r600vk_surface *s, int x, int y, uint32_t exp, const char *what)
+{
+    uint32_t v;
+    const uint8_t *p = vram + (s->gpu_addr - GPU_BASE) + r600_surface_offset(NULL, s, x, y);
+
+    (void)rv;
+    memcpy(&v, p, 4);
+    if (v != exp) {
+        printf("  FAIL %s: pixel (%d,%d) = %08x, expected %08x\n", what, x, y, v, exp);
+        return 1;
+    }
+    return 0;
+}
+
+static void test_solid(r600vk *rv, int mode)
+{
+    const int W = 64, H = 64;
+    int pitch = 64, bad = 0;
+    uint64_t rt = GPU_BASE + 0x100000;
+    r600vk_surface s = { .gpu_addr = rt, .width = W, .height = H, .pitch_px = pitch, .bpp = 4, .array_mode = mode };
+    r600_draw *d;
+    /* rect (10,5)-(40,50): v0=(x1,y2) v1=(x2,y2) v2=(x1,y1)? EXA order: (x1,y2),(x2,y2),(x1,y1) */
+    float v[6] = { 10, 50, 40, 50, 10, 5 };
+    float col[4] = { 1.0f, 128 / 255.0f, 64 / 255.0f, 1.0f };
+    int rc;
+
+    printf("solid fill, array_mode %d\n", mode);
+    memset(vram + 0x100000, 0x11, W * H * 4);
+    r600vk_dirty(rv, rt, W * H * 4);
+    d = base_draw(rt, W, pitch, H, mode, 0);
+    put_prog(d, GPU_BASE + 0x0000, 0x28858, xf_solid_vs_r6, sizeof(xf_solid_vs_r6) / 4);
+    put_prog(d, GPU_BASE + 0x0100, 0x28840, xf_solid_ps_r6, sizeof(xf_solid_ps_r6) / 4);
+    set_vbo(d, GPU_BASE + 0x1000, v, sizeof(v), 8);
+    memcpy(d->alu_const[0], col, sizeof(col));
+    rc = r600vk_draw(rv, d);
+    printf("  draw rc=%d\n", rc);
+    r600vk_sync(rv, rt, W * H * 4);
+    if (!rc) {
+        bad += check_px(rv, &s, 20, 20, 0xff4080ffu, "inside");
+        bad += check_px(rv, &s, 10, 5, 0xff4080ffu, "top-left corner");
+        bad += check_px(rv, &s, 39, 49, 0xff4080ffu, "bottom-right inside");
+        bad += check_px(rv, &s, 5, 20, 0x11111111u, "outside left");
+        bad += check_px(rv, &s, 20, 55, 0x11111111u, "outside below");
+        bad += check_px(rv, &s, 40, 20, 0x11111111u, "outside right edge");
+    }
+    printf("  %s\n", (rc || bad) ? "FAIL" : "ok");
+    fails += rc || bad;
+    free(d);
+}
+
+
+static void test_copy(r600vk *rv, int mode, bool normalized)
+{
+    const int W = 64, H = 64, S = 16;
+    uint64_t rt = GPU_BASE + 0x100000, tex = GPU_BASE + 0x20000;
+    r600vk_surface s = { .gpu_addr = rt, .width = W, .height = H, .pitch_px = 64, .bpp = 4, .array_mode = mode };
+    r600_draw *d;
+    uint32_t *tp = (uint32_t *)(vram + 0x20000);
+    float fs = normalized ? 1.0f / S : 1.0f;
+    float v[12] = { 10, 21, 0, S * fs, 26, 21, S * fs, S * fs, 10, 5, 0, 0 };
+    float vb[12];
+    int rc, bad = 0;
+
+    (void)normalized;
+    /* vertex layout: pos(2) + tex(2) per vertex, stride 16 */
+    for (int i = 0; i < 3; i++) {
+        vb[i * 4 + 0] = v[i * 4 + 0 - i * 0 + 0 * 0];
+    }
+    {
+        float verts[3][4] = { { 10, 21, 0, S * fs }, { 26, 21, S * fs, S * fs }, { 10, 5, 0, 0 } };
+
+        memcpy(vb, verts, sizeof(verts));
+    }
+    for (int y = 0; y < S; y++) {
+        for (int x = 0; x < S; x++) {
+            tp[y * S + x] = 0xff000000u | (y * 16) << 8 | (x * 16);
+        }
+    }
+    printf("copy blit, array_mode %d, %s coords\n", mode, normalized ? "normalized" : "pixel");
+    memset(vram + 0x100000, 0x11, W * H * 4);
+    r600vk_dirty(rv, rt, W * H * 4);
+    r600vk_dirty(rv, tex, S * S * 4);
+    d = base_draw(rt, W, 64, H, mode, 0);
+    put_prog(d, GPU_BASE + 0x0000, 0x28858, xf_copy_vs_r6, sizeof(xf_copy_vs_r6) / 4);
+    put_prog(d, GPU_BASE + 0x0100, 0x28840, xf_copy_ps_r6, sizeof(xf_copy_ps_r6) / 4);
+    set_vbo(d, GPU_BASE + 0x1000, vb, sizeof(vb), 16);
+    CTX(d, 0x286cc) = 1;                        /* SPI_PS_IN_CONTROL_0: NUM_INTERP = 1 */
+    CTX(d, 0x28644) = 0;                        /* SPI_PS_INPUT_CNTL_0: semantic 0 */
+    CTX(d, 0x28614) = 0;                        /* SPI_VS_OUT_ID_0 */
+    {
+        uint32_t *res = d->resource[R600_RES_PS_FIRST];
+
+        res[0] = 1 | 1 << 3 | (S / 8 - 1) << 8 | (S - 1) << 19;
+        res[1] = (S - 1) | 26u << 26;
+        res[2] = tex >> 8;
+        res[4] = 0 << 16 | 1 << 19 | 2 << 22 | 3 << 25;
+        res[6] = 2u << 30;
+        d->sampler[0][0][0] = 2 | 2 << 3 | 2 << 6;
+    }
+    rc = r600vk_draw(rv, d);
+    printf("  draw rc=%d\n", rc);
+    r600vk_sync(rv, rt, W * H * 4);
+    if (!rc) {
+        for (int y = 0; y < S; y += 5) {
+            for (int x = 0; x < S; x += 5) {
+                bad += check_px(rv, &s, 10 + x, 5 + y, tp[y * S + x], "copied texel");
+            }
+        }
+        bad += check_px(rv, &s, 9, 10, 0x11111111u, "outside left");
+        bad += check_px(rv, &s, 26, 10, 0x11111111u, "outside right");
+    }
+    printf("  %s\n", (rc || bad) ? "FAIL" : "ok");
+    fails += rc || bad;
+    free(d);
+}
+
+int main(void)
+{
+    r600vk_host_iface h = { 0 };
+    r600vk_config cfg = { .device_index = -1, .tiling_npipes = 2, .tiling_nbanks = 4, .tiling_group_size = 256 };
+    r600vk *rv;
+
+    vram = mmap(NULL, VRAM_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    h.vram = vram;
+    h.vram_size = VRAM_SIZE;
+    h.gpu_to_vram = g2v;
+    h.read_gpu_mem = rd;
+    h.write_gpu_mem = wr;
+    rv = r600vk_create(&h, &cfg);
+    if (!rv) {
+        printf("FAIL create\n");
+        return 1;
+    }
+    test_solid(rv, R600_ARRAY_LINEAR_ALIGNED);
+    test_solid(rv, R600_ARRAY_2D_TILED_THIN1);
+    test_copy(rv, R600_ARRAY_LINEAR_ALIGNED, false);
+    test_copy(rv, R600_ARRAY_2D_TILED_THIN1, false);
+    r600vk_destroy(rv);
+    printf(fails ? "FAIL\n" : "PASS\n");
+    return fails != 0;
+}

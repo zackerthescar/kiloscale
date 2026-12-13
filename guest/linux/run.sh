@@ -36,13 +36,14 @@ run=$work/run-$ts; mkdir -p "$run"
 results=$work/results/$ts
 mkdir -p "$results"; ln -sfn "$results" "$work/results/latest"
 serial=$results/serial.log
-qmp=$run/qmp.sock
+qmp=$run/qmp-shot.sock   # used by qmp-screendump.py
+qmp_user=$run/qmp.sock   # for humans/agents (also $run/hmp.sock)
 
 cmdline=$(cat "$bundle/cmdline")
 [ "${BLACKLIST:-1}" = 1 ] && cmdline="$cmdline modprobe.blacklist=radeon"  # tests modprobe it by hand
 [ -n "${TEST:-}" ] && cmdline="$cmdline kilo.test=/repo/${TEST#$root/}"
 [ -n "${R600:-}" ] && cmdline="$cmdline kilo.r600=1"
-cmdline="$cmdline ${CMDLINE_EXTRA:-}"
+cmdline="$cmdline radeon.uvd=0 ${CMDLINE_EXTRA:-}"
 
 args=(-machine "q35,accel=kvm:tcg" -cpu host -m "${MEM:-$DEFMEM}" -smp "${SMP:-4}"
       -object "memory-backend-memfd,id=mem0,size=${MEM:-$DEFMEM},share=on" -machine memory-backend=mem0
@@ -50,7 +51,7 @@ args=(-machine "q35,accel=kvm:tcg" -cpu host -m "${MEM:-$DEFMEM}" -smp "${SMP:-4
       -kernel "$bundle/kernel" -initrd "$bundle/initrd" -append "$cmdline"
       -device virtio-rng-pci
       -netdev "user,id=n0,hostfwd=tcp:127.0.0.1:$SSH_PORT-:22" -device virtio-net-pci,netdev=n0
-      -qmp "unix:$qmp,server=on,wait=off"
+      -qmp "unix:$qmp,server=on,wait=off" -chardev "socket,id=qmpu,path=$qmp_user,server=on,wait=off" -mon chardev=qmpu,mode=control -chardev "socket,id=hmpu,path=$run/hmp.sock,server=on,wait=off" -mon chardev=hmpu,mode=readline
       -usb -device usb-tablet
       -chardev "socket,id=nix-store,path=$run/vfs/nix-store" -device vhost-user-fs-pci,chardev=nix-store,tag=nix-store
       -chardev "socket,id=results,path=$run/vfs/results"     -device vhost-user-fs-pci,chardev=results,tag=results
@@ -71,7 +72,7 @@ if [ -n "${TEST:-}" ]; then args+=(-serial "file:$serial"); else args+=(-serial 
 # shellcheck disable=SC2206
 args+=(${EXTRA_QEMU:-})
 
-echo "ssh: root@127.0.0.1 -p $SSH_PORT" >&2; echo "$SSH_PORT" >"$results/ssh-port"; echo "qemu: $QEMU" >&2; echo "results: $results" >&2
+echo "qmp: $qmp_user  hmp: $run/hmp.sock" >&2; echo "$qmp_user" >"$results/qmp-path"; echo "ssh: root@127.0.0.1 -p $SSH_PORT" >&2; echo "$SSH_PORT" >"$results/ssh-port"; echo "qemu: $QEMU" >&2; echo "results: $results" >&2
 printf '%q ' "$QEMU" "${args[@]}" >"$results/qemu-cmdline.txt"
 
 # host-side helper: guest requests screenshots by creating /results/<n>.req

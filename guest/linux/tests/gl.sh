@@ -8,12 +8,13 @@ lspci -nn | grep -i -E 'vga|1002' >gpu.txt
 if lspci -nn | grep -q '1002:'; then modprobe radeon; sleep 3; fi
 dmesg | grep -iE 'radeon|r600|\[drm' >dmesg-gpu.txt
 ls /dev/dri >dri.txt 2>&1
+lspci -nn | grep -q '1002:' || export WLR_RENDERER_ALLOW_SOFTWARE=1 KMSCUBE_SW=1
 shot before
 # 1. kmscube (direct KMS/GBM), 8 s
 timeout 12 kmscube -D /dev/dri/card0 >kmscube.txt 2>&1 &
 kp=$!; sleep 6; shot kmscube; wait $kp; echo "kmscube rc=$?" >>kmscube.txt
 # 2. cage (wlroots) running glxgears via Xwayland
-( WLR_RENDERER=gles2 timeout 25 cage -- glxgears >cage.txt 2>&1; echo "cage rc=$?" >>cage.txt ) &
+( timeout 25 cage -- glxgears >cage.txt 2>&1; echo "cage rc=$?" >>cage.txt ) &
 cp=$!; sleep 12; shot cage; wait $cp
 env WAYLAND_DISPLAY= LIBGL_DEBUG=verbose timeout 20 glxinfo -B >glxinfo.txt 2>&1
 dmesg >dmesg-full.txt

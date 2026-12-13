@@ -82,7 +82,7 @@ Tables the Linux driver never uses on R6xx (VRAM_BlockVenderDetection, MC traini
 | Table | Rev | Content |
 |---|---|---|
 | FirmwareInfo | 1.4 | sclk 800 MHz, mclk 1100 MHz (10 kHz units 80000/110000), refclk 27 MHz (usReferenceClock=2700), PLL limits (pixel PLL in 2-40 MHz, out 648-1333 MHz, max pixel clock 400 MHz) |
-| GPIO_I2C_Info | 1.2 | 4 DDC lines = `DC_GPIO_DDC1..4` (0x7e40+0x10*n): MASK +0, A +4, EN +8, Y +0xc; clk bit 0, data bit 8; ids 0x10..0x13 (HW_Capable cleared) |
+| GPIO_I2C_Info | 1.2 | 4 DDC lines = `DC_GPIO_DDC1..4` (0x7e30+0x10*n): MASK +0, A +4, EN +8, Y +0xc; clk bit 0, data bit 8; ids 0x10..0x13 (HW_Capable cleared) |
 | GPIO_Pin_LUT | 1.1 | id 0x0b = HPD1 (`DC_GPIO_HPD_A` 0x7e94 bit 0), id 0x0c = HPD2 (bit 8) |
 | VRAM_UsageByFirmware | 1.3 | 64 KiB at top of VRAM |
 | PowerPlayInfo | 2.1 | one driver-default state: 800/1100 MHz, 16 lanes |

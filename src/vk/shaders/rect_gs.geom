@@ -1,0 +1,64 @@
+#version 450
+layout(triangles) in;
+layout(triangle_strip, max_vertices = 4) out;
+in gl_PerVertex { vec4 gl_Position; } gl_in[];
+out gl_PerVertex { vec4 gl_Position; };
+layout(location = 0) in vec4 vi0[];
+layout(location = 0) out vec4 vo0;
+layout(location = 1) in vec4 vi1[];
+layout(location = 1) out vec4 vo1;
+layout(location = 2) in vec4 vi2[];
+layout(location = 2) out vec4 vo2;
+layout(location = 3) in vec4 vi3[];
+layout(location = 3) out vec4 vo3;
+layout(location = 4) in vec4 vi4[];
+layout(location = 4) out vec4 vo4;
+layout(location = 5) in vec4 vi5[];
+layout(location = 5) out vec4 vo5;
+layout(location = 6) in vec4 vi6[];
+layout(location = 6) out vec4 vo6;
+layout(location = 7) in vec4 vi7[];
+layout(location = 7) out vec4 vo7;
+layout(location = 8) in vec4 vi8[];
+layout(location = 8) out vec4 vo8;
+layout(location = 9) in vec4 vi9[];
+layout(location = 9) out vec4 vo9;
+layout(location = 10) in vec4 vi10[];
+layout(location = 10) out vec4 vo10;
+layout(location = 11) in vec4 vi11[];
+layout(location = 11) out vec4 vo11;
+layout(location = 12) in vec4 vi12[];
+layout(location = 12) out vec4 vo12;
+layout(location = 13) in vec4 vi13[];
+layout(location = 13) out vec4 vo13;
+layout(location = 14) in vec4 vi14[];
+layout(location = 14) out vec4 vo14;
+layout(location = 15) in vec4 vi15[];
+layout(location = 15) out vec4 vo15;
+void emit(int a, vec4 p, vec4 v0, vec4 v1, vec4 v2, vec4 v3, vec4 v4, vec4 v5, vec4 v6, vec4 v7, vec4 v8, vec4 v9, vec4 v10, vec4 v11, vec4 v12, vec4 v13, vec4 v14, vec4 v15) {
+  gl_Position = p;
+  vo0 = v0;
+  vo1 = v1;
+  vo2 = v2;
+  vo3 = v3;
+  vo4 = v4;
+  vo5 = v5;
+  vo6 = v6;
+  vo7 = v7;
+  vo8 = v8;
+  vo9 = v9;
+  vo10 = v10;
+  vo11 = v11;
+  vo12 = v12;
+  vo13 = v13;
+  vo14 = v14;
+  vo15 = v15;
+  EmitVertex();
+}
+void main() {
+  emit(0, gl_in[0].gl_Position, vi0[0], vi1[0], vi2[0], vi3[0], vi4[0], vi5[0], vi6[0], vi7[0], vi8[0], vi9[0], vi10[0], vi11[0], vi12[0], vi13[0], vi14[0], vi15[0]);
+  emit(0, gl_in[1].gl_Position, vi0[1], vi1[1], vi2[1], vi3[1], vi4[1], vi5[1], vi6[1], vi7[1], vi8[1], vi9[1], vi10[1], vi11[1], vi12[1], vi13[1], vi14[1], vi15[1]);
+  emit(0, gl_in[2].gl_Position, vi0[2], vi1[2], vi2[2], vi3[2], vi4[2], vi5[2], vi6[2], vi7[2], vi8[2], vi9[2], vi10[2], vi11[2], vi12[2], vi13[2], vi14[2], vi15[2]);
+  emit(0, gl_in[1].gl_Position + gl_in[2].gl_Position - gl_in[0].gl_Position, vi0[1] + vi0[2] - vi0[0], vi1[1] + vi1[2] - vi1[0], vi2[1] + vi2[2] - vi2[0], vi3[1] + vi3[2] - vi3[0], vi4[1] + vi4[2] - vi4[0], vi5[1] + vi5[2] - vi5[0], vi6[1] + vi6[2] - vi6[0], vi7[1] + vi7[2] - vi7[0], vi8[1] + vi8[2] - vi8[0], vi9[1] + vi9[2] - vi9[0], vi10[1] + vi10[2] - vi10[0], vi11[1] + vi11[2] - vi11[0], vi12[1] + vi12[2] - vi12[0], vi13[1] + vi13[2] - vi13[0], vi14[1] + vi14[2] - vi14[0], vi15[1] + vi15[2] - vi15[0]);
+  EndPrimitive();
+}

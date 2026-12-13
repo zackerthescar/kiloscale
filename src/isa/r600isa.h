@@ -274,15 +274,36 @@ typedef struct r600isa_key {
     /* VS */
     uint32_t pa_cl_vs_out_cntl;     /* PA_CL_VS_OUT_CNTL */
     uint32_t pa_cl_clip_cntl;       /* PA_CL_CLIP_CNTL (DX_CLIP_SPACE_DEF bit 19, ZCLIP_NEAR_DISABLE bit 26 ...) */
-    uint8_t vs_param_loc[R600ISA_MAX_VS_OUT];    /* PARAM n export -> Location; 0xff = location n (identity) default */
-    bool vs_loc_identity;           /* if true ignore vs_param_loc and use Location = n */
+    /* PS input semantic -> VS PARAM (Location) mapping, in priority order:
+     *  1. use_spi_vs_out_id: semantic s maps to the first VS param n whose byte in SPI_VS_OUT_ID_{n/4} == s;
+     *     no match -> the input is constant (SPI_PS_INPUT_CNTL.DEFAULT_VAL)
+     *  2. vs_loc_identity: Location = semantic
+     *  3. vs_param_loc[semantic] (0xff = identity) */
+    bool use_spi_vs_out_id;
+    uint32_t spi_vs_out_id[10];     /* SPI_VS_OUT_ID_0..9 */
+    uint8_t vs_param_loc[R600ISA_MAX_VS_OUT];
+    bool vs_loc_identity;
     /* PS */
     uint32_t spi_ps_in_control_0;   /* SPI_PS_IN_CONTROL_0 */
     uint32_t spi_ps_in_control_1;   /* SPI_PS_IN_CONTROL_1 */
     uint32_t spi_ps_input_cntl[R600ISA_MAX_PS_IN];  /* SPI_PS_INPUT_CNTL_n : OFFSET[5:0] -> VS param, FLAT_SHADE[10] ... */
+    uint32_t sx_alpha_test_control; /* SX_ALPHA_TEST_CONTROL: FUNC[2:0] ENABLE[3] BYPASS[8]; reference = DrawInfo.alpha_ref */
     uint32_t cb_shader_mask;        /* CB_SHADER_MASK: which MRT components are written (4 bits per target) */
     uint32_t color_export_type[8];  /* 0 = float (default), 1 = sint, 2 = uint output attachment type */
     bool dual_source;               /* unused */
+    /* Viewport transform (VS only): PA_CL_VTE_CNTL. VTX_XY_FMT[8] / VTX_Z_FMT[9] / VTX_W0_FMT[10] make the VS
+     * position export already-divided; it is converted to Vulkan clip space using DrawInfo.viewport_xform
+     * = {xscale, xoff, yscale, yoff, zscale, zoff}:
+     *   w = W0_FMT ? 1/P.w : P.w;  if XY_FMT: G.xy = ((P.xy - off)/scale) * w;  if Z_FMT: G.z = ((P.z - zoff)/zscale) * w;  G.w = w */
+    uint32_t pa_cl_vte_cntl;
+    /* Descriptor numbering: bindings are assigned sequentially from first_binding in set `descriptor_set`,
+     * so VS and PS translations can use disjoint numbers (e.g. VS 0.., PS 32..). */
+    uint16_t first_binding;
+    uint8_t descriptor_set;
+    /* Vertex-fetch resource formats for fetches with USE_CONST_FIELDS (texture buffers, Apple-style fetch shaders), per
+     * vertex resource slot (buffer_id - 160): [5:0] data_format [7:6] num_format [8] comp signed [9] srf_mode [11:10] endian.
+     * 0 = unknown (fallback: 4 x float32). The shader depends on it, so it is part of the cache key. */
+    uint32_t vtx_fmt[16];
     /* Resources */
     r600isa_tex_key tex[R600ISA_MAX_TEX];
     /* Misc */
@@ -301,6 +322,8 @@ typedef struct r600isa_binding {
     uint8_t dim;            /* r600isa_tex_dim (TEXTURE) */
     uint8_t type;           /* r600isa_tex_type (TEXTURE) */
     bool depth;             /* (TEXTURE) declared with Depth=1 */
+    bool compare;           /* (SAMPLER) used by a SAMPLE_C* instruction: create the VkSampler with compareEnable and
+                             * compareOp from SQ_TEX_SAMPLER_WORD0.DEPTH_COMPARE_FUNCTION */
 } r600isa_binding;
 
 #define R600ISA_MAX_BINDINGS 64
@@ -321,6 +344,7 @@ typedef struct r600isa_output {
     bool writes_clip_dist;
     bool writes_depth;              /* PS depth export */
     bool uses_kill;
+    bool uses_stream_out;           /* VS writes transform-feedback buffers (DrawInfo.so_buf[]; needs vertexPipelineStoresAndAtomics) */
     bool uses_frag_coord;
     bool uses_front_face;
     bool uses_vertex_id;
@@ -335,6 +359,40 @@ typedef struct r600isa_output {
  * previously freed with r600isa_output_free. */
 int r600isa_translate(const r600isa_key *key, const r600isa_reader *rd, r600isa_output *out);
 void r600isa_output_free(r600isa_output *out);
+
+/* ---------------------------------------------------------------------------------------------
+ * Shader cache keys and capture/replay ("shader dump", *.r6sd)
+ * ------------------------------------------------------------------------------------------- */
+
+/* Canonical serialization of a key: stage-irrelevant fields are zeroed, so equal translations have equal words.
+ * `w` must hold R600ISA_KEY_WORDS words. */
+#define R600ISA_KEY_WORDS 192
+#define R600ISA_KEY_VERSION 1
+size_t r600isa_key_pack(const r600isa_key *key, uint32_t *w);
+int r600isa_key_unpack(r600isa_key *key, const uint32_t *w, size_t nwords);
+
+/* Shader-cache hash over (key, program dwords). `main_dw`/`fs_dw` may be NULL. */
+uint64_t r600isa_cache_hash(const r600isa_key *key, const uint32_t *main_dw, uint32_t main_ndw,
+                            const uint32_t *fs_dw, uint32_t fs_ndw);
+
+/* Number of dwords of program `prog` referenced by the reachable CF graph (CF words, clauses, subroutines);
+ * 0 if unreadable. */
+uint32_t r600isa_program_extent(r600_chip chip, const r600isa_reader *rd, r600isa_prog_id prog);
+
+/* Dump file = magic, version, key words, main program, fetch program. */
+uint8_t *r600isa_dump_serialize(const r600isa_key *key, const uint32_t *main_dw, uint32_t main_ndw,
+                                const uint32_t *fs_dw, uint32_t fs_ndw, size_t *size_out);   /* free() */
+typedef struct r600isa_dump {
+    r600isa_key key;
+    const uint32_t *main_dw, *fs_dw;    /* point into the buffer passed to r600isa_dump_parse */
+    uint32_t main_ndw, fs_ndw;
+} r600isa_dump;
+int r600isa_dump_parse(const uint8_t *buf, size_t size, r600isa_dump *out);
+/* Reader over a parsed dump (valid while `d` and its buffer are alive). */
+void r600isa_dump_reader(const r600isa_dump *d, r600isa_mem_reader *rd);
+/* Capture helper for the device: measures the program extents through `rd` and writes
+ * "<dir>/<ps|vs|gs>_<hash>.r6sd" unless that file already exists. Returns 0 on success/exists, <0 on error. */
+int r600isa_dump_to_dir(const char *dir, const r600isa_key *key, const r600isa_reader *rd);
 
 /* Debug: dump key-independent stats / disassembly flag */
 extern int r600isa_debug;

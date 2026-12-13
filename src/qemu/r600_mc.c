@@ -13,6 +13,7 @@
 #include "qemu/log.h"
 #include "system/dma.h"
 #include "hw/pci/pci.h"
+#include "qemu/bitops.h"
 #include "r600_priv.h"
 
 #define R600_PTE_VALID    (1u << 0)
@@ -192,4 +193,64 @@ bool r600_gpu_copy(R600State *s, uint64_t dst, uint64_t src, size_t len)
     }
     g_free(tmp);
     return ok;
+}
+
+/* ---- VRAM dirty fan-out ------------------------------------------------------ */
+
+#define PAGE_SHIFT_R6 12
+
+void r600_vram_dirty_collect(R600State *s, bool force)
+{
+    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_REALTIME);
+    DirtyBitmapSnapshot *snap;
+    uint64_t pages = s->vram_size >> PAGE_SHIFT_R6;
+
+    qemu_mutex_lock(&s->dirty_lock);
+    if (!force && now - s->dirty_last_ns < 2 * SCALE_MS) {
+        qemu_mutex_unlock(&s->dirty_lock);
+        return;
+    }
+    s->dirty_last_ns = now;
+    snap = memory_region_snapshot_and_clear_dirty(&s->vram, 0, s->vram_size,
+                                                  DIRTY_MEMORY_VGA);
+    for (uint64_t p = 0; p < pages; p++) {
+        if (memory_region_snapshot_get_dirty(&s->vram, snap,
+                                             p << PAGE_SHIFT_R6, 4096)) {
+            set_bit(p, s->dirty_rv);
+            set_bit(p, s->dirty_disp);
+        }
+    }
+    g_free(snap);
+    qemu_mutex_unlock(&s->dirty_lock);
+}
+
+/* returns true if any page in [off, off+len) was dirty, and clears them */
+bool r600_vram_test_clear(R600State *s, unsigned long *bm, uint64_t off,
+                          uint64_t len)
+{
+    uint64_t first = off >> PAGE_SHIFT_R6;
+    uint64_t last = (off + len - 1) >> PAGE_SHIFT_R6;
+    bool dirty = false;
+
+    qemu_mutex_lock(&s->dirty_lock);
+    for (uint64_t p = first; p <= last && p < (s->vram_size >> PAGE_SHIFT_R6); p++) {
+        if (test_and_clear_bit(p, bm)) {
+            dirty = true;
+        }
+    }
+    qemu_mutex_unlock(&s->dirty_lock);
+    return dirty;
+}
+
+/* decode GB_TILING_CONFIG (written by the driver in r600_gpu_init) */
+void r600_tiling_config(R600State *s, r600vk_config *cfg)
+{
+    uint32_t t = r600_rd(s, R6_GB_TILING_CONFIG);
+
+    memset(cfg, 0, sizeof(*cfg));
+    cfg->device_index = -1;
+    cfg->tiling_npipes = 1u << ((t >> 1) & 7);
+    cfg->tiling_nbanks = 4u << ((t >> 4) & 3);
+    cfg->tiling_group_size = 256u << ((t >> 6) & 3);
+    cfg->tiling_row_size = 1024u << ((t >> 8) & 7);
 }

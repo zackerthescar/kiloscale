@@ -1,37 +1,13 @@
 /*
- * r600vk core: Vulkan instance/device bring-up and guest VRAM import.
+ * r600vk core: Vulkan bring-up, VRAM import, submission helpers, public lifecycle API.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
 #include <stdarg.h>
 #include <errno.h>
-#include <inttypes.h>
-#include <vulkan/vulkan.h>
-#include "r600vk.h"
+#include "r600vk_internal.h"
 
-struct r600vk {
-    r600vk_host_iface host;
-    r600vk_config cfg;
-    VkInstance inst;
-    VkPhysicalDevice phys;
-    VkDevice dev;
-    uint32_t qfam;
-    VkQueue queue;
-    char device_name[256];
-    uint32_t api_version;
-    bool has_hostmem;
-    /* VRAM */
-    bool vram_imported;
-    VkBuffer vram_buf;
-    VkDeviceMemory vram_mem;
-    VkDeviceAddress vram_addr;
-    uint64_t hostmem_align;
-};
-
-static void rv_log(r600vk *rv, int level, const char *fmt, ...)
+void rv_log(r600vk *rv, int level, const char *fmt, ...)
 {
     char buf[512];
     va_list ap;
@@ -56,15 +32,166 @@ static bool has_ext(const VkExtensionProperties *p, uint32_t n, const char *name
     return false;
 }
 
-static int find_memtype(const VkPhysicalDeviceMemoryProperties *mp, uint32_t bits,
-                        VkMemoryPropertyFlags want)
+int rv_find_memtype(r600vk *rv, uint32_t bits, VkMemoryPropertyFlags want)
 {
-    for (uint32_t i = 0; i < mp->memoryTypeCount; i++) {
-        if ((bits & (1u << i)) && (mp->memoryTypes[i].propertyFlags & want) == want) {
+    for (uint32_t i = 0; i < rv->memprops.memoryTypeCount; i++) {
+        if ((bits & (1u << i)) &&
+            (rv->memprops.memoryTypes[i].propertyFlags & want) == want) {
             return i;
         }
     }
     return -1;
+}
+
+int rv_make_host_buffer(r600vk *rv, uint64_t size, VkBufferUsageFlags usage, VkBuffer *b,
+                        VkDeviceMemory *m, void **ptr)
+{
+    VkBufferCreateInfo bi = {
+        .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = size, .usage = usage,
+        .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+    };
+    VkMemoryRequirements req;
+    VkMemoryAllocateFlagsInfo fi = {
+        .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO,
+        .flags = (usage & VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT) ?
+                 VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT : 0,
+    };
+    VkMemoryAllocateInfo mi = { .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .pNext = &fi };
+    int mt;
+
+    if (CK_VK(rv, vkCreateBuffer(rv->dev, &bi, NULL, b))) {
+        return -1;
+    }
+    vkGetBufferMemoryRequirements(rv->dev, *b, &req);
+    mt = rv_find_memtype(rv, req.memoryTypeBits,
+                         VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    if (mt < 0) {
+        return -1;
+    }
+    mi.allocationSize = req.size;
+    mi.memoryTypeIndex = mt;
+    if (CK_VK(rv, vkAllocateMemory(rv->dev, &mi, NULL, m)) ||
+        CK_VK(rv, vkBindBufferMemory(rv->dev, *b, *m, 0)) ||
+        CK_VK(rv, vkMapMemory(rv->dev, *m, 0, VK_WHOLE_SIZE, 0, ptr))) {
+        return -1;
+    }
+    return 0;
+}
+
+/* ---- command submission: one command buffer, submit-and-wait ---- */
+
+int rv_cmd_begin(r600vk *rv)
+{
+    VkCommandBufferBeginInfo bi = {
+        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+        .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
+    };
+
+    if (rv->cb_open) {
+        return 0;
+    }
+    vkResetCommandBuffer(rv->cb, 0);
+    if (CK_VK(rv, vkBeginCommandBuffer(rv->cb, &bi))) {
+        return -1;
+    }
+    rv->cb_open = true;
+    return 0;
+}
+
+int rv_cmd_submit(r600vk *rv)
+{
+    VkSubmitInfo si = {
+        .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &rv->cb,
+    };
+
+    if (!rv->cb_open) {
+        return 0;
+    }
+    rv->cb_open = false;
+    if (CK_VK(rv, vkEndCommandBuffer(rv->cb))) {
+        return -1;
+    }
+    vkResetFences(rv->dev, 1, &rv->fence);
+    if (CK_VK(rv, vkQueueSubmit(rv->queue, 1, &si, rv->fence)) ||
+        CK_VK(rv, vkWaitForFences(rv->dev, 1, &rv->fence, VK_TRUE, 30ull * 1000000000ull))) {
+        return -1;
+    }
+    return 0;
+}
+
+void rv_barrier_all(r600vk *rv)
+{
+    VkMemoryBarrier2 mb = {
+        .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
+        .srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+        .srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT,
+        .dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+        .dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT,
+    };
+    VkDependencyInfo di = {
+        .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO, .memoryBarrierCount = 1, .pMemoryBarriers = &mb,
+    };
+
+    vkCmdPipelineBarrier2(rv->cb, &di);
+}
+
+bool rv_vram_off(r600vk *rv, uint64_t gpu_addr, uint64_t *off, uint64_t *contig)
+{
+    uint64_t o, c = 0;
+
+    if (!rv->host.gpu_to_vram || !rv->host.gpu_to_vram(rv->host.opaque, gpu_addr, &o, &c)) {
+        return false;
+    }
+    if (o >= rv->host.vram_size) {
+        return false;
+    }
+    if (off) {
+        *off = o;
+    }
+    if (contig) {
+        *contig = c ? c : rv->host.vram_size - o;
+    }
+    return true;
+}
+
+uint64_t rv_up_alloc(r600vk *rv, uint64_t size, uint64_t align, void **ptr)
+{
+    uint64_t o = (rv->up_off + align - 1) & ~(align - 1);
+
+    if (o + size > RV_UPLOAD_SIZE) {
+        rv_log(rv, 0, "upload arena exhausted (%" PRIu64 " requested)", size);
+        return 0;
+    }
+    rv->up_off = o + size;
+    if (ptr) {
+        *ptr = rv->up_ptr + o;
+    }
+    return rv->up_addr + o;
+}
+
+int rv_staging_reserve(r600vk *rv, uint64_t size)
+{
+    void *p;
+
+    if (size <= rv->st_size) {
+        return 0;
+    }
+    if (rv->st_buf) {
+        vkDeviceWaitIdle(rv->dev);
+        vkUnmapMemory(rv->dev, rv->st_mem);
+        vkDestroyBuffer(rv->dev, rv->st_buf, NULL);
+        vkFreeMemory(rv->dev, rv->st_mem, NULL);
+        rv->st_buf = VK_NULL_HANDLE;
+    }
+    size = (size + (4u << 20) - 1) & ~((uint64_t)(4u << 20) - 1);
+    if (rv_make_host_buffer(rv, size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
+                            VK_BUFFER_USAGE_TRANSFER_DST_BIT, &rv->st_buf, &rv->st_mem, &p)) {
+        rv->st_size = 0;
+        return -1;
+    }
+    rv->st_ptr = p;
+    rv->st_size = size;
+    return 0;
 }
 
 static bool import_vram(r600vk *rv)
@@ -72,7 +199,6 @@ static bool import_vram(r600vk *rv)
     PFN_vkGetMemoryHostPointerPropertiesEXT get_props =
         (PFN_vkGetMemoryHostPointerPropertiesEXT)
         vkGetDeviceProcAddr(rv->dev, "vkGetMemoryHostPointerPropertiesEXT");
-    VkPhysicalDeviceMemoryProperties mp;
     VkMemoryHostPointerPropertiesEXT hp = { .sType = VK_STRUCTURE_TYPE_MEMORY_HOST_POINTER_PROPERTIES_EXT };
     VkExternalMemoryBufferCreateInfo ext = {
         .sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO,
@@ -96,7 +222,7 @@ static bool import_vram(r600vk *rv)
     }
     if (((uintptr_t)rv->host.vram % rv->hostmem_align) ||
         (rv->host.vram_size % rv->hostmem_align)) {
-        rv_log(rv, 1, "vram %p/%#" PRIx64 " not aligned to %#" PRIx64 ", mirror path needed",
+        rv_log(rv, 1, "vram %p/%#" PRIx64 " not aligned to %#" PRIx64,
                rv->host.vram, rv->host.vram_size, rv->hostmem_align);
         return false;
     }
@@ -107,14 +233,11 @@ static bool import_vram(r600vk *rv)
         return false;
     }
     if (vkCreateBuffer(rv->dev, &bci, NULL, &rv->vram_buf) != VK_SUCCESS) {
-        rv_log(rv, 1, "vram buffer creation failed");
         return false;
     }
     vkGetBufferMemoryRequirements(rv->dev, rv->vram_buf, &req);
-    vkGetPhysicalDeviceMemoryProperties(rv->phys, &mp);
-    mt = find_memtype(&mp, req.memoryTypeBits & hp.memoryTypeBits, 0);
+    mt = rv_find_memtype(rv, req.memoryTypeBits & hp.memoryTypeBits, 0);
     if (mt < 0) {
-        rv_log(rv, 1, "no memory type for imported vram");
         goto fail;
     }
     VkImportMemoryHostPointerInfoEXT imp = {
@@ -188,12 +311,10 @@ static bool pick_device(r600vk *rv)
         }
     }
     if (best >= 0) {
-        VkPhysicalDeviceProperties p;
-
         rv->phys = devs[best];
-        vkGetPhysicalDeviceProperties(rv->phys, &p);
-        snprintf(rv->device_name, sizeof(rv->device_name), "%s", p.deviceName);
-        rv->api_version = p.apiVersion;
+        vkGetPhysicalDeviceProperties(rv->phys, &rv->props);
+        snprintf(rv->device_name, sizeof(rv->device_name), "%s", rv->props.deviceName);
+        rv->api_version = rv->props.apiVersion;
     }
     free(devs);
     return best >= 0;
@@ -214,6 +335,7 @@ r600vk *r600vk_create(const r600vk_host_iface *host, const r600vk_config *cfg)
     VkQueueFamilyProperties *qf = NULL;
     const char *dext[8];
     uint32_t ndext = 0;
+    void *p;
 
     if (!rv) {
         return NULL;
@@ -249,6 +371,7 @@ r600vk *r600vk_create(const r600vk_host_iface *host, const r600vk_config *cfg)
         rv_log(rv, 0, "no Vulkan 1.3 device");
         goto err;
     }
+    vkGetPhysicalDeviceMemoryProperties(rv->phys, &rv->memprops);
     vkEnumerateDeviceExtensionProperties(rv->phys, NULL, &next, NULL);
     exts = calloc(next, sizeof(*exts));
     vkEnumerateDeviceExtensionProperties(rv->phys, NULL, &next, exts);
@@ -280,29 +403,46 @@ r600vk *r600vk_create(const r600vk_host_iface *host, const r600vk_config *cfg)
         goto err;
     }
 
+    /* Required features: query support, fail if the essentials are missing. */
+    VkPhysicalDeviceVulkan12Features s12 = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES };
+    VkPhysicalDeviceVulkan13Features s13 = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
+                                             .pNext = &s12 };
+    VkPhysicalDeviceFeatures2 sf = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &s13 };
+    vkGetPhysicalDeviceFeatures2(rv->phys, &sf);
+    if (!s12.bufferDeviceAddress || !s13.dynamicRendering || !s13.synchronization2 ||
+        !sf.features.shaderInt64 || !s13.shaderDemoteToHelperInvocation) {
+        rv_log(rv, 0, "device lacks required features (bda/dynrender/sync2/int64/demote)");
+        goto err;
+    }
+
     VkPhysicalDeviceVulkan12Features f12 = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
-        .bufferDeviceAddress = VK_TRUE, .descriptorIndexing = VK_TRUE,
-        .scalarBlockLayout = VK_TRUE, .shaderInt8 = VK_TRUE,
-        .storageBuffer8BitAccess = VK_TRUE, .uniformAndStorageBuffer8BitAccess = VK_TRUE,
-        .runtimeDescriptorArray = VK_TRUE, .samplerMirrorClampToEdge = VK_TRUE,
-        .timelineSemaphore = VK_TRUE, .vulkanMemoryModel = VK_TRUE,
-        .vulkanMemoryModelDeviceScope = VK_TRUE,
+        .bufferDeviceAddress = VK_TRUE, .scalarBlockLayout = s12.scalarBlockLayout,
+        .samplerMirrorClampToEdge = s12.samplerMirrorClampToEdge,
+        .shaderInt8 = s12.shaderInt8, .storageBuffer8BitAccess = s12.storageBuffer8BitAccess,
+        .descriptorIndexing = s12.descriptorIndexing, .timelineSemaphore = s12.timelineSemaphore,
     };
     VkPhysicalDeviceVulkan13Features f13 = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES, .pNext = &f12,
-        .dynamicRendering = VK_TRUE, .synchronization2 = VK_TRUE, .maintenance4 = VK_TRUE,
+        .dynamicRendering = VK_TRUE, .synchronization2 = VK_TRUE,
+        .shaderDemoteToHelperInvocation = VK_TRUE, .maintenance4 = s13.maintenance4,
     };
     VkPhysicalDeviceFeatures2 f2 = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &f13,
-        .features = { .shaderInt64 = VK_TRUE, .shaderInt16 = VK_TRUE, .independentBlend = VK_TRUE,
-                      .fragmentStoresAndAtomics = VK_TRUE, .geometryShader = VK_TRUE,
-                      .depthClamp = VK_TRUE, .fillModeNonSolid = VK_TRUE,
-                      .wideLines = VK_TRUE, .largePoints = VK_TRUE, .dualSrcBlend = VK_TRUE,
-                      .logicOp = VK_TRUE, .samplerAnisotropy = VK_TRUE,
-                      .shaderStorageImageWriteWithoutFormat = VK_TRUE,
-                      .shaderStorageImageReadWithoutFormat = VK_TRUE,
-                      .textureCompressionBC = VK_TRUE },
+        .features = { .shaderInt64 = VK_TRUE, .shaderInt16 = sf.features.shaderInt16,
+                      .independentBlend = sf.features.independentBlend,
+                      .fragmentStoresAndAtomics = sf.features.fragmentStoresAndAtomics,
+                      .vertexPipelineStoresAndAtomics = sf.features.vertexPipelineStoresAndAtomics,
+                      .geometryShader = sf.features.geometryShader,
+                      .depthClamp = sf.features.depthClamp, .depthBiasClamp = sf.features.depthBiasClamp,
+                      .fillModeNonSolid = sf.features.fillModeNonSolid,
+                      .wideLines = sf.features.wideLines, .largePoints = sf.features.largePoints,
+                      .dualSrcBlend = sf.features.dualSrcBlend, .logicOp = sf.features.logicOp,
+                      .samplerAnisotropy = sf.features.samplerAnisotropy,
+                      .shaderStorageImageWriteWithoutFormat = sf.features.shaderStorageImageWriteWithoutFormat,
+                      .shaderStorageImageReadWithoutFormat = sf.features.shaderStorageImageReadWithoutFormat,
+                      .shaderClipDistance = sf.features.shaderClipDistance,
+                      .textureCompressionBC = sf.features.textureCompressionBC },
     };
     float prio = 1.0f;
     VkDeviceQueueCreateInfo qci = {
@@ -321,8 +461,59 @@ r600vk *r600vk_create(const r600vk_host_iface *host, const r600vk_config *cfg)
     }
     vkGetDeviceQueue(rv->dev, rv->qfam, 0, &rv->queue);
 
+    VkCommandPoolCreateInfo cpi = {
+        .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
+        .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, .queueFamilyIndex = rv->qfam,
+    };
+    VkCommandBufferAllocateInfo cai = {
+        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+        .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 1,
+    };
+    VkFenceCreateInfo fci = { .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO };
+    if (vkCreateCommandPool(rv->dev, &cpi, NULL, &rv->pool) != VK_SUCCESS) {
+        goto err;
+    }
+    cai.commandPool = rv->pool;
+    if (vkAllocateCommandBuffers(rv->dev, &cai, &rv->cb) != VK_SUCCESS ||
+        vkCreateFence(rv->dev, &fci, NULL, &rv->fence) != VK_SUCCESS) {
+        goto err;
+    }
+    {
+        VkFormatProperties fp;
+
+        vkGetPhysicalDeviceFormatProperties(rv->phys, VK_FORMAT_D24_UNORM_S8_UINT, &fp);
+        rv->has_d24s8 = (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) &&
+                        (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_TRANSFER_SRC_BIT) &&
+                        (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_TRANSFER_DST_BIT);
+    }
+    if (rv_make_host_buffer(rv, RV_UPLOAD_SIZE, VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT |
+                            VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+                            VK_BUFFER_USAGE_TRANSFER_SRC_BIT, &rv->up_buf, &rv->up_mem, &p)) {
+        rv_log(rv, 0, "upload arena creation failed");
+        goto err;
+    }
+    rv->up_ptr = p;
+    {
+        VkBufferDeviceAddressInfo ai = { .sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO,
+                                         .buffer = rv->up_buf };
+        rv->up_addr = vkGetBufferDeviceAddress(rv->dev, &ai);
+    }
+    {
+        VkDescriptorPoolSize ps[2] = {
+            { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 256 }, { VK_DESCRIPTOR_TYPE_SAMPLER, 256 },
+        };
+        VkDescriptorPoolCreateInfo dpi = {
+            .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = 8,
+            .poolSizeCount = 2, .pPoolSizes = ps,
+        };
+        if (vkCreateDescriptorPool(rv->dev, &dpi, NULL, &rv->dpool) != VK_SUCCESS) {
+            goto err;
+        }
+    }
+
     if (!import_vram(rv)) {
-        rv_log(rv, 1, "VRAM not imported (mirror path)");
+        rv_log(rv, 0, "VRAM host-memory import unavailable; renderer needs it (no mirror path yet)");
+        goto err;
     }
     free(exts);
     free(qf);
@@ -341,6 +532,25 @@ void r600vk_destroy(r600vk *rv)
     }
     if (rv->dev) {
         vkDeviceWaitIdle(rv->dev);
+        rv_draw_destroy(rv);
+        rv_surfs_destroy(rv);
+        if (rv->dpool) {
+            vkDestroyDescriptorPool(rv->dev, rv->dpool, NULL);
+        }
+        if (rv->st_buf) {
+            vkDestroyBuffer(rv->dev, rv->st_buf, NULL);
+            vkFreeMemory(rv->dev, rv->st_mem, NULL);
+        }
+        if (rv->up_buf) {
+            vkDestroyBuffer(rv->dev, rv->up_buf, NULL);
+            vkFreeMemory(rv->dev, rv->up_mem, NULL);
+        }
+        if (rv->fence) {
+            vkDestroyFence(rv->dev, rv->fence, NULL);
+        }
+        if (rv->pool) {
+            vkDestroyCommandPool(rv->dev, rv->pool, NULL);
+        }
         if (rv->vram_buf) {
             vkDestroyBuffer(rv->dev, rv->vram_buf, NULL);
         }

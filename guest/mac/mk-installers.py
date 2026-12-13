@@ -44,9 +44,13 @@ def lion():
     esd = os.path.join(d, "InstallMacOSX.pkg", "InstallESD.dmg")
     if not os.path.exists(esd):
         sh("xar", "-xf", pkg, "InstallMacOSX.pkg/InstallESD.dmg", cwd=d)
-    esdraw = os.path.join(IMG, "lion-esd.img")
+    esdraw = os.path.join(d, "esd.hfs")   # InstallESD.dmg is APM-wrapped: keep only the HFS+ partition
     if not os.path.exists(esdraw):
-        sh("dmg2img", esd, esdraw)
+        apm = os.path.join(d, "esd-apm.img")
+        sh("dmg2img", esd, apm)
+        sh("7z", "x", "-y", "-o" + os.path.join(d, "esdapm"), apm, "disk image.hfs")
+        os.replace(os.path.join(d, "esdapm", "disk image.hfs"), esdraw)
+        os.remove(apm)
     base = os.path.join(d, "base.hfs")
     if not os.path.exists(base):
         sh("7z", "x", "-y", "-o" + os.path.join(d, "esd"), esd,

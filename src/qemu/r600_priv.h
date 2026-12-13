@@ -20,6 +20,7 @@
 
 #include "r600d.h"
 #include "r600_common.h"
+#include "r600vk.h"
 
 #define TYPE_R600 "r600"
 OBJECT_DECLARE_SIMPLE_TYPE(R600State, R600)
@@ -71,6 +72,8 @@ typedef struct R600Crtc {
     bool active;
     uint32_t width, height, stride, format;
     uint64_t fb_offset;
+    uint32_t array_mode;
+    uint64_t last_draws;
     DisplaySurface *surface;
     bool tiled_surface;
     uint8_t *detile_buf;
@@ -102,6 +105,8 @@ struct R600State {
     uint32_t hpd_mask;      /* which HPD pins sense a monitor */
     uint32_t heads;
     uint32_t chip_family;   /* r600_chip */
+    bool accel;             /* run draws through the Vulkan renderer */
+    bool dce3;              /* DCE3 display (RV620+); RV610/RV630 are DCE2 */
     I2CDDCState ddc;
     I2CBus *i2c_bus;
     bitbang_i2c_interface bb[R600_NUM_DDC];
@@ -142,6 +147,20 @@ struct R600State {
     uint64_t cp_index_base;
     uint32_t cp_predicate;
     uint64_t draws;
+    uint64_t draws_synced;
+    uint64_t draws_rejected;
+
+    /* Vulkan renderer (src/vk); all r600vk_* calls are serialised by rv_lock */
+    r600vk *rv;
+    bool rv_failed;
+    QemuMutex rv_lock;
+    r600_draw *draw_snap;
+
+    /* VRAM CPU-write tracking, fanned out from the KVM dirty bitmap */
+    QemuMutex dirty_lock;
+    unsigned long *dirty_rv;      /* pages the renderer must re-read */
+    unsigned long *dirty_disp;    /* pages the display must re-scan */
+    int64_t dirty_last_ns;
 
     /* interrupts */
     QemuMutex ih_lock;
@@ -204,7 +223,14 @@ void r600_dma_kick(R600State *s);
 void r600_cp_reg_write(R600State *s, uint32_t off, uint32_t val);
 uint32_t r600_cp_reg_read(R600State *s, uint32_t off);
 
+/* r600_mc.c: dirty tracking */
+void r600_vram_dirty_collect(R600State *s, bool force);
+bool r600_vram_test_clear(R600State *s, unsigned long *bm, uint64_t off,
+                          uint64_t len);
+void r600_tiling_config(R600State *s, r600vk_config *cfg);
+
 /* r600_draw.c: 3D state capture and renderer hook */
+r600vk *r600_rv_get(R600State *s);
 void r600_draw_init(R600State *s);
 void r600_draw_exit(R600State *s);
 void r600_draw_submit(R600State *s, uint32_t opcode, const uint32_t *pkt,

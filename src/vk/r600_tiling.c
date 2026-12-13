@@ -1,0 +1,174 @@
+/*
+ * R600 surface tiling (CPU reference implementation).
+ *
+ * Derived from the address computation of AMD's addrlib (MIT), as shipped in Mesa
+ * (src/amd/addrlib, ComputeSurfaceAddrFromCoord{Micro,Macro}Tiled).  The R6xx pipe selection for
+ * 4/8 pipes follows the Evergreen-style XOR pattern and is unverified; 1/2-pipe is exact.
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#include <string.h>
+#include "r600vk.h"
+
+#define BIT(v, n) (((v) >> (n)) & 1u)
+
+static uint32_t log2u(uint32_t v)
+{
+    uint32_t r = 0;
+
+    while (v > 1) {
+        v >>= 1;
+        r++;
+    }
+    return r;
+}
+
+static uint32_t pixel_in_micro(uint32_t x, uint32_t y, uint32_t bpp_bits, bool depth)
+{
+    uint32_t x0 = BIT(x, 0), x1 = BIT(x, 1), x2 = BIT(x, 2);
+    uint32_t y0 = BIT(y, 0), y1 = BIT(y, 1), y2 = BIT(y, 2);
+
+    if (depth) {
+        return x0 | y0 << 1 | x1 << 2 | y1 << 3 | x2 << 4 | y2 << 5;
+    }
+    switch (bpp_bits) {
+    case 8:
+        return x0 | x1 << 1 | x2 << 2 | y1 << 3 | y0 << 4 | y2 << 5;
+    case 16:
+        return x0 | x1 << 1 | x2 << 2 | y0 << 3 | y1 << 4 | y2 << 5;
+    case 32:
+        return x0 | x1 << 1 | y0 << 2 | x2 << 3 | y1 << 4 | y2 << 5;
+    case 64:
+        return x0 | y0 << 1 | x1 << 2 | x2 << 3 | y1 << 4 | y2 << 5;
+    default: /* 128 */
+        return y0 | x0 << 1 | x1 << 2 | x2 << 3 | y1 << 4 | y2 << 5;
+    }
+}
+
+static uint32_t pipe_from_coord(uint32_t x, uint32_t y, uint32_t npipes)
+{
+    uint32_t tx = x / 8, ty = y / 8;
+    uint32_t x3 = BIT(tx, 0), x4 = BIT(tx, 1), x5 = BIT(tx, 2);
+    uint32_t y3 = BIT(ty, 0), y4 = BIT(ty, 1), y5 = BIT(ty, 2);
+
+    switch (npipes) {
+    case 2:
+        return x3 ^ y3;
+    case 4:
+        return (x3 ^ y3) | (x4 ^ y4) << 1;
+    case 8:
+        return (x3 ^ y3 ^ x4) | (x4 ^ y4) << 1 | (x5 ^ y5) << 2;
+    default:
+        return 0;
+    }
+}
+
+static uint32_t bank_from_coord(uint32_t x, uint32_t y, uint32_t npipes, uint32_t nbanks)
+{
+    uint32_t tx = x / 8 / npipes, ty = y / 8;
+    uint32_t x3 = BIT(tx, 0), x4 = BIT(tx, 1), x5 = BIT(tx, 2), x6 = BIT(tx, 3);
+    uint32_t y3 = BIT(ty, 0), y4 = BIT(ty, 1), y5 = BIT(ty, 2), y6 = BIT(ty, 3);
+
+    switch (nbanks) {
+    case 16:
+        return (x3 ^ y6) | (x4 ^ y5 ^ y6) << 1 | (x5 ^ y4) << 2 | (x6 ^ y3) << 3;
+    case 8:
+        return (x3 ^ y5) | (x4 ^ y4 ^ y5) << 1 | (x5 ^ y3) << 2;
+    case 4:
+        return (x3 ^ y4) | (x4 ^ y3) << 1;
+    case 2:
+        return x3 ^ y3;
+    default:
+        return 0;
+    }
+}
+
+static void cfg_defaults(const r600vk_config *c, uint32_t *np, uint32_t *nb, uint32_t *gs)
+{
+    *np = c && c->tiling_npipes ? c->tiling_npipes : 2;     /* RV630 */
+    *nb = c && c->tiling_nbanks ? c->tiling_nbanks : 4;
+    *gs = c && c->tiling_group_size ? c->tiling_group_size : 256;
+}
+
+uint64_t r600_surface_offset(const r600vk_config *cfg, const r600vk_surface *s, uint32_t x, uint32_t y)
+{
+    uint32_t bpp_bits = s->bpp * 8;
+    bool depth = s->flags & R600VK_SURF_DEPTH;
+    uint32_t np, nb, gs;
+
+    cfg_defaults(cfg, &np, &nb, &gs);
+    switch (s->array_mode) {
+    case R600_ARRAY_1D_TILED_THIN1: {
+        uint64_t tile_bytes = 64 * s->bpp;
+        uint64_t tile = (uint64_t)(y / 8) * (s->pitch_px / 8) + x / 8;
+
+        return tile * tile_bytes + (uint64_t)pixel_in_micro(x, y, bpp_bits, depth) * s->bpp;
+    }
+    case R600_ARRAY_2D_TILED_THIN1: {
+        uint32_t tile_bytes = 64 * s->bpp;
+        uint32_t mt_pitch = 8 * np;              /* bankWidth = 1, aspect = 1 */
+        uint32_t mt_height = 8 * nb;
+        uint64_t mt_bytes = (uint64_t)tile_bytes * (mt_pitch / 8) * (mt_height / 8) / (np * nb);
+        uint32_t per_row = s->pitch_px / mt_pitch;
+        uint64_t mt_off = ((uint64_t)(y / mt_height) * per_row + x / mt_pitch) * mt_bytes;
+        uint64_t total = mt_off + (uint64_t)pixel_in_micro(x, y, bpp_bits, depth) * s->bpp;
+        uint32_t pipe = pipe_from_coord(x, y, np);
+        uint32_t bank = bank_from_coord(x, y, np, nb);
+        uint32_t pib = log2u(gs), npb = log2u(np);
+        uint64_t pi_mask = (1u << pib) - 1;
+        uint64_t pi_off = total & pi_mask;
+        uint64_t rest = total >> pib;     /* bank interleave = 1 -> no bits */
+
+        return pi_off | (uint64_t)pipe << pib | rest << (pib + npb + log2u(nb)) |
+               (uint64_t)bank << (pib + npb);
+    }
+    default: {
+        uint64_t pitch = s->pitch_px ? s->pitch_px : s->width;
+
+        return (y * pitch + x) * s->bpp;
+    }
+    }
+}
+
+uint64_t r600_surface_size(const r600vk_config *cfg, const r600vk_surface *s)
+{
+    uint32_t np, nb, gs;
+    uint64_t h = s->height;
+
+    cfg_defaults(cfg, &np, &nb, &gs);
+    if (s->array_mode == R600_ARRAY_2D_TILED_THIN1) {
+        h = (h + 8 * nb - 1) / (8 * nb) * (8 * nb);
+    } else if (s->array_mode == R600_ARRAY_1D_TILED_THIN1) {
+        h = (h + 7) & ~7ull;
+    }
+    return h * s->pitch_px * s->bpp;
+}
+
+static void copy_pixels(const r600vk_config *cfg, const r600vk_surface *s, uint8_t *surf,
+                        uint8_t *lin, uint32_t lpitch, bool to_surf)
+{
+    for (uint32_t y = 0; y < s->height; y++) {
+        for (uint32_t x = 0; x < s->width; x++) {
+            uint8_t *a = surf + r600_surface_offset(cfg, s, x, y);
+            uint8_t *b = lin + (uint64_t)y * lpitch + (uint64_t)x * s->bpp;
+
+            if (to_surf) {
+                memcpy(a, b, s->bpp);
+            } else {
+                memcpy(b, a, s->bpp);
+            }
+        }
+    }
+}
+
+void r600_surface_untile(const r600vk_config *cfg, const r600vk_surface *s, const uint8_t *surf,
+                         uint8_t *linear, uint32_t linear_pitch_bytes)
+{
+    copy_pixels(cfg, s, (uint8_t *)surf, linear, linear_pitch_bytes, false);
+}
+
+void r600_surface_tile(const r600vk_config *cfg, const r600vk_surface *s, uint8_t *surf,
+                       const uint8_t *linear, uint32_t linear_pitch_bytes)
+{
+    copy_pixels(cfg, s, surf, (uint8_t *)linear, linear_pitch_bytes, true);
+}

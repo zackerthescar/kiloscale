@@ -211,6 +211,10 @@
 #define SPV_Dim3D 2
 #define SPV_DimCube 3
 #define SPV_DimBuffer 5
+#define SPV_OP_ConstantNull 46
+#define SPV_BI_PointCoord 16
+#define SPV_CAP_SignedZeroInfNanPreserve 4466
+#define SPV_MODE_SignedZeroInfNanPreserve 4461
 #define SPV_MAGIC 0x07230203u
 #define SPV_VERSION_1_5 0x00010500u
 #define SPV_ADDR_PHYS64 5348

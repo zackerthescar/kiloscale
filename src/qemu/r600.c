@@ -239,11 +239,16 @@ static void r600_irq_bh(void *opaque)
     R600State *s = opaque;
     PCIDevice *pdev = PCI_DEVICE(s);
 
+    R600_DPRINTF(s, R600_DBG_IRQ, "irq bh: ih_cntl=0x%x rb_cntl=0x%x w=0x%x r=0x%x msi=%d\n",
+                 r600_rd(s, R6_IH_CNTL), r600_rd(s, R6_IH_RB_CNTL), s->ih_wptr, s->ih_rptr, msi_enabled(pdev));
     if (!(r600_rd(s, R6_IH_CNTL) & R6_ENABLE_INTR) || !r600_ih_pending(s)) {
         r600_update_irq(s);
         return;
     }
     if (msi_enabled(pdev)) {
+        R600_DPRINTF(s, R600_DBG_IRQ, "msi_notify addr=0x%x%08x data=0x%x\n",
+                     pci_get_long(pdev->config + 0xa8), pci_get_long(pdev->config + 0xa4),
+                     pci_get_word(pdev->config + 0xac));
         msi_notify(pdev, 0);
     } else {
         r600_update_irq(s);
@@ -354,6 +359,7 @@ static void r600_realize(PCIDevice *pdev, Error **errp)
         return;
     }
     s->vram_size = (uint64_t)s->vram_mb << 20;
+    s->chip_family = R600_CHIP_RV630;
 
     memory_region_init_ram(&s->vram, OBJECT(s), "r600.vram", s->vram_size,
                            errp);
@@ -418,6 +424,8 @@ static const Property r600_props[] = {
     DEFINE_PROP_UINT32("ddc_mask", R600State, ddc_mask, 0xf),
     DEFINE_PROP_UINT32("hpd_mask", R600State, hpd_mask, 0x3f),
     DEFINE_PROP_UINT32("heads", R600State, heads, 1),
+    DEFINE_PROP_BOOL("dce3", R600State, dce3, false),
+    DEFINE_PROP_BOOL("accel", R600State, accel, true),
     DEFINE_EDID_PROPERTIES(R600State, ddc.edid_info),
 };
 
@@ -456,7 +464,6 @@ static const TypeInfo r600_info = {
     .class_init = r600_class_init,
     .interfaces = (const InterfaceInfo[]) {
         { INTERFACE_PCIE_DEVICE },
-        { INTERFACE_CONVENTIONAL_PCI_DEVICE },
         { },
     },
 };

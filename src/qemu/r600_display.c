@@ -132,7 +132,7 @@ static void vblank_fire(void *opaque)
     R600State *s = cr->s;
     int c = cr->idx;
     uint32_t mask = r600_rd(s, INT_MASK_REG);
-    bool was_pending = s->vblank_status[c] & 1;
+    bool was_sent = s->vblank_status[c] & 2;   /* IH vector already queued */
 
     cr->vblank_epoch_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
     timer_mod(&cr->vblank_timer, cr->vblank_epoch_ns + cr->frame_ns);
@@ -140,7 +140,12 @@ static void vblank_fire(void *opaque)
             crtc_reg(s, c, CRTC_FRAME_COUNT) + 1);
 
     s->vblank_status[c] |= 1;
-    if (!was_pending && (mask & (c ? (1u << 8) : (1u << 0)))) {
+    R600_DPRINTF(s, R600_DBG_IRQ, "vblank crtc%d mask=0x%x pending=%d\n", c, mask, was_sent);
+    if (r600_ih_pending(s)) {
+        r600_raise_irq(s);      /* re-poke a guest that has not drained the IH */
+    }
+    if (!was_sent && (mask & (c ? (1u << 8) : (1u << 0)))) {
+        s->vblank_status[c] |= 2;
         r600_ih_push(s, c ? R600_IH_SRC_D2_VBLANK_VLINE :
                            R600_IH_SRC_D1_VBLANK_VLINE, 0, 0);
     }
@@ -209,7 +214,46 @@ static uint32_t disp_interrupt_status(R600State *s, int which)
 
 /* ---- HPD ------------------------------------------------------------------------ */
 
-static const uint32_t hpd_base[6] = { 0x7d00, 0x7d0c, 0x7d18, 0x7d24, 0x7dc0, 0x7df4 };
+/* INT_STATUS register of each HPD pin; INT_CONTROL follows at +4 (DCE3) */
+static const uint32_t hpd_status_dce3[6] = { 0x7d00, 0x7d0c, 0x7d18, 0x7d24, 0x7dc0, 0x7df4 };
+static const uint32_t hpd_status_dce2[3] = { 0x7d04, 0x7d14, 0x7d28 };
+
+static int hpd_pin_status(R600State *s, uint32_t off)
+{
+    if (s->dce3) {
+        for (int i = 0; i < 6; i++) {
+            if (off == hpd_status_dce3[i]) {
+                return i;
+            }
+        }
+    } else {
+        for (int i = 0; i < 3; i++) {
+            if (off == hpd_status_dce2[i]) {
+                return i;
+            }
+        }
+    }
+    return -1;
+}
+
+/* INT_CONTROL register (the interrupt ack lives here) */
+static int hpd_pin_intctl(R600State *s, uint32_t off)
+{
+    if (s->dce3) {
+        for (int i = 0; i < 6; i++) {
+            if (off == hpd_status_dce3[i] + 4) {
+                return i;
+            }
+        }
+    } else {
+        for (int i = 0; i < 3; i++) {
+            if (off == hpd_status_dce2[i] + 4) {
+                return i;
+            }
+        }
+    }
+    return -1;
+}
 
 /* ---- DDC (bit-banged GPIO) --------------------------------------------------- */
 
@@ -245,24 +289,27 @@ bool r600_display_reg_read(R600State *s, uint32_t off, uint32_t *val)
         *val = r600_rd(s, off);
         return true;
     }
-    for (int i = 0; i < 6; i++) {
-        if (off == hpd_base[i]) {
-            *val = ((s->hpd_mask >> i) & 1 ? 2 : 0) | ((s->hpd_int_status >> i) & 1);
+    {
+        int pin = hpd_pin_status(s, off);
+
+        if (pin >= 0) {
+            *val = ((s->hpd_mask >> pin) & 1 ? 2 : 0) |
+                   ((s->hpd_int_status >> pin) & 1);
             return true;
         }
     }
-    switch (off) {
-    case R6_DCE3_DISP_INTERRUPT_STATUS:
+    if (off == (s->dce3 ? R6_DCE3_DISP_INTERRUPT_STATUS : R6_DISP_INTERRUPT_STATUS)) {
         *val = disp_interrupt_status(s, 0);
         return true;
-    case R6_DCE3_DISP_INTERRUPT_STATUS_CONTINUE:
+    }
+    if (off == (s->dce3 ? R6_DCE3_DISP_INTERRUPT_STATUS_CONTINUE :
+                          R6_DISP_INTERRUPT_STATUS_CONTINUE)) {
         *val = disp_interrupt_status(s, 1);
         return true;
-    case R6_DCE3_DISP_INTERRUPT_STATUS_CONTINUE2:
+    }
+    if (s->dce3 && off == R6_DCE3_DISP_INTERRUPT_STATUS_CONTINUE2) {
         *val = disp_interrupt_status(s, 2);
         return true;
-    default:
-        break;
     }
 
     c = crtc_of(off, &rel);
@@ -331,10 +378,12 @@ bool r600_display_reg_write(R600State *s, uint32_t off, uint32_t val)
         r600_ddc_update(s, b);
         return true;
     }
-    for (int i = 0; i < 6; i++) {
-        if (off == hpd_base[i] + 4) {
+    {
+        int pin = hpd_pin_intctl(s, off);
+
+        if (pin >= 0) {
             if (val & R6_DC_HPDx_INT_ACK) {
-                s->hpd_int_status &= ~(1u << i);
+                s->hpd_int_status &= ~(1u << pin);
             }
             r600_wr(s, off, val & ~R6_DC_HPDx_INT_ACK);
             return true;
@@ -356,7 +405,7 @@ bool r600_display_reg_write(R600State *s, uint32_t off, uint32_t val)
         return true;
     case MODE_VBLANK_STATUS:
         if (val & (1u << 4)) {
-            s->vblank_status[c] &= ~1u;
+            s->vblank_status[c] &= ~3u;
         }
         r600_wr(s, off, val & ~(1u << 4));
         return true;
@@ -401,6 +450,10 @@ typedef struct Scanout {
     pixman_format_code_t pf;
     bool direct;
     uint64_t off;
+    uint32_t array_mode;      /* R600_ARRAY_* */
+    uint32_t pitch_px;
+    uint64_t base_off;        /* VRAM offset of the surface origin */
+    uint64_t gpu_addr;
 } Scanout;
 
 static void scanout_get(R600State *s, int c, Scanout *so)
@@ -439,8 +492,22 @@ static void scanout_get(R600State *s, int c, Scanout *so)
     }
     so->stride = pitch * so->bpp;
     so->format = ctl;
+    so->pitch_px = pitch;
+    so->array_mode = (ctl >> 20) & 7;
     base = crtc_reg(s, c, GRPH_PRIMARY_ADDR) & ~0xffu;
+    so->gpu_addr = base;
     if (!r600_vram_range(s, base, &so->off)) {
+        return;
+    }
+    so->base_off = so->off;
+    if (so->array_mode == R600_ARRAY_1D_TILED_THIN1 ||
+        so->array_mode == R600_ARRAY_2D_TILED_THIN1) {
+        /* tiled: no panning, whole surface is untiled by the CPU */
+        so->direct = false;
+        if (so->base_off + (uint64_t)so->stride * ((so->h + 63) & ~63u) > s->vram_size) {
+            return;
+        }
+        so->active = true;
         return;
     }
     /* VIEWPORT_START = (x << 16) | y */
@@ -548,7 +615,6 @@ static bool r600_gfx_update(void *opaque)
     R600State *s = cr->s;
     Scanout so;
     bool changed;
-    DirtyBitmapSnapshot *snap;
     bool dirty;
 
     scanout_get(s, cr->idx, &so);
@@ -564,7 +630,8 @@ static bool r600_gfx_update(void *opaque)
 
     changed = !cr->active || cr->width != so.w || cr->height != so.h ||
               cr->stride != so.stride || cr->format != so.format ||
-              cr->fb_offset != so.off || !cr->surface;
+              cr->fb_offset != so.off || !cr->surface ||
+              cr->array_mode != so.array_mode;
     if (changed) {
         DisplaySurface *ds;
 
@@ -581,23 +648,63 @@ static bool r600_gfx_update(void *opaque)
         cr->stride = so.stride;
         cr->format = so.format;
         cr->fb_offset = so.off;
+        cr->array_mode = so.array_mode;
         cr->active = true;
         R600_DPRINTF(s, R600_DBG_DISPLAY, "crtc%d scanout %ux%u stride %u off 0x%"
                      PRIx64 " fmt 0x%x\n", cr->idx, so.w, so.h, so.stride,
                      so.off, so.format);
     }
 
-    snap = memory_region_snapshot_and_clear_dirty(&s->vram, so.off,
-                                                  (uint64_t)so.stride * so.h,
-                                                  DIRTY_MEMORY_VGA);
-    dirty = changed || memory_region_snapshot_get_dirty(&s->vram, snap, so.off,
-                                                        (uint64_t)so.stride * so.h);
-    g_free(snap);
+    {
+        uint64_t len = (uint64_t)so.stride * so.h;
+        bool rendered = false;
+
+        if (so.array_mode >= R600_ARRAY_1D_TILED_THIN1) {
+            len = (uint64_t)so.stride * ((so.h + 63) & ~63u);
+        }
+        /* make GPU rendering visible in VRAM first (never block the BQL) */
+        if (s->rv && s->draws != cr->last_draws &&
+            qemu_mutex_trylock(&s->rv_lock) == 0) {
+            r600vk_sync(s->rv, so.gpu_addr, len);
+            qemu_mutex_unlock(&s->rv_lock);
+            cr->last_draws = s->draws;
+            rendered = true;
+        }
+        r600_vram_dirty_collect(s, false);
+        dirty = r600_vram_test_clear(s, s->dirty_disp, so.base_off, len) ||
+                changed || rendered;
+    }
     if (dirty) {
         if (!so.direct) {
-            convert_to_x8r8g8b8(&so, s->vram_ptr + so.off,
-                                surface_data(cr->surface),
-                                surface_stride(cr->surface));
+            const uint8_t *src = s->vram_ptr + so.off;
+            uint8_t *tmp = NULL;
+            Scanout lin = so;
+
+            if (so.array_mode >= R600_ARRAY_1D_TILED_THIN1) {
+                r600vk_config tc;
+                r600vk_surface sf = {
+                    .gpu_addr = so.gpu_addr, .width = so.w, .height = so.h,
+                    .pitch_px = so.pitch_px, .bpp = so.bpp,
+                    .array_mode = so.array_mode,
+                };
+
+                r600_tiling_config(s, &tc);
+                tmp = g_malloc((size_t)so.w * so.bpp * so.h);
+                r600_surface_untile(&tc, &sf, s->vram_ptr + so.base_off, tmp,
+                                    so.w * so.bpp);
+                src = tmp;
+                lin.stride = so.w * so.bpp;
+            }
+            if (so.bpp == 4 && so.pf == PIXMAN_x8r8g8b8) {
+                for (uint32_t y = 0; y < so.h; y++) {
+                    memcpy(surface_data(cr->surface) + (size_t)y * surface_stride(cr->surface),
+                           src + (size_t)y * lin.stride, so.w * 4);
+                }
+            } else {
+                convert_to_x8r8g8b8(&lin, src, surface_data(cr->surface),
+                                    surface_stride(cr->surface));
+            }
+            g_free(tmp);
         }
         qemu_console_update(cr->con, 0, 0, so.w, so.h);
     }

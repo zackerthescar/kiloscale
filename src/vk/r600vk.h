@@ -161,7 +161,15 @@ typedef struct r600vk_surface {
     uint32_t bpp;                           /* bytes per pixel (1,2,4,8,16) */
     uint32_t array_mode;                    /* ARRAY_LINEAR_GENERAL=0, LINEAR_ALIGNED=1, 1D_TILED_THIN1=2, 2D_TILED_THIN1=4 */
     uint32_t endian;                        /* ENDIAN_* swap */
+    uint32_t flags;
+#define R600VK_SURF_DEPTH   (1u << 0)       /* depth/stencil sample order inside micro tiles */
 } r600vk_surface;
+
+/* r600vk_surface.array_mode values (ARRAY_* in CB_COLORn_INFO / DB_DEPTH_INFO) */
+enum {
+    R600_ARRAY_LINEAR_GENERAL = 0, R600_ARRAY_LINEAR_ALIGNED = 1,
+    R600_ARRAY_1D_TILED_THIN1 = 2, R600_ARRAY_2D_TILED_THIN1 = 4,
+};
 
 /* Surface-to-surface copy (CB/2D engine, R600 blit packets). */
 int r600vk_blit(r600vk *rv, const r600vk_surface *dst, int32_t dx, int32_t dy,
@@ -177,6 +185,13 @@ int r600vk_scanout(r600vk *rv, const r600vk_surface *s, uint32_t fmt_bpp_bits,
 
 /* Pure software helpers (also used by tests): address of pixel (x,y) in a tiled/linear surface. */
 uint64_t r600_surface_offset(const r600vk_config *cfg, const r600vk_surface *s, uint32_t x, uint32_t y);
+/* Smallest allocation covering the surface for this mode (pitch/height already aligned by caller). */
+uint64_t r600_surface_size(const r600vk_config *cfg, const r600vk_surface *s);
+/* CPU tile/untile between a VRAM-resident surface and a tightly packed linear image. */
+void r600_surface_untile(const r600vk_config *cfg, const r600vk_surface *s, const uint8_t *surf,
+                         uint8_t *linear, uint32_t linear_pitch_bytes);
+void r600_surface_tile(const r600vk_config *cfg, const r600vk_surface *s, uint8_t *surf,
+                       const uint8_t *linear, uint32_t linear_pitch_bytes);
 
 #ifdef __cplusplus
 }

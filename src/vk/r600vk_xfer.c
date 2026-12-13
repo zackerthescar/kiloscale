@@ -1,0 +1,195 @@
+/*
+ * r600vk coherency / DMA / blit / scanout helpers.
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#include "r600vk_internal.h"
+
+void r600vk_dirty(r600vk *rv, uint64_t gpu_addr, uint64_t len)
+{
+    uint64_t off, contig;
+
+    if (!len) {
+        return;
+    }
+    if (rv_vram_off(rv, gpu_addr, &off, &contig)) {
+        if (len > contig) {
+            len = contig;
+        }
+        rv_invalidate_range(rv, off, len);
+    }
+}
+
+int r600vk_sync(r600vk *rv, uint64_t gpu_addr, uint64_t len)
+{
+    uint64_t off, contig;
+
+    if (rv_vram_off(rv, gpu_addr, &off, &contig)) {
+        rv_flush_range(rv, off, len > contig ? contig : len);
+    }
+    return 0;
+}
+
+int r600vk_flush(r600vk *rv)
+{
+    return rv_cmd_submit(rv);
+}
+
+int r600vk_wait_idle(r600vk *rv)
+{
+    int ret = rv_cmd_submit(rv);
+
+    rv_flush_range(rv, 0, rv->host.vram_size);
+    return ret;
+}
+
+/* ---- DMA copy / fill (CPU based; handles VRAM and GART ends) ---- */
+
+int r600vk_copy(r600vk *rv, uint64_t dst, uint64_t src, uint64_t len)
+{
+    uint8_t *tmp;
+    uint64_t soff, doff, sc, dc;
+    bool sv = rv_vram_off(rv, src, &soff, &sc), dv = rv_vram_off(rv, dst, &doff, &dc);
+
+    if (!len) {
+        return 0;
+    }
+    if (sv && sc >= len) {
+        rv_flush_range(rv, soff, len);
+    }
+    if (sv && dv && sc >= len && dc >= len) {
+        rv_invalidate_range(rv, doff, len);
+        memmove((uint8_t *)rv->host.vram + doff, (uint8_t *)rv->host.vram + soff, len);
+        return 0;
+    }
+    tmp = malloc(len);
+    if (!tmp) {
+        return -1;
+    }
+    if (!rv_read_gpu(rv, src, tmp, len)) {
+        free(tmp);
+        return -1;
+    }
+    if (dv && dc >= len) {
+        rv_invalidate_range(rv, doff, len);
+        memcpy((uint8_t *)rv->host.vram + doff, tmp, len);
+    } else if (!rv->host.write_gpu_mem || !rv->host.write_gpu_mem(rv->host.opaque, dst, tmp, len)) {
+        free(tmp);
+        return -1;
+    }
+    free(tmp);
+    return 0;
+}
+
+int r600vk_fill(r600vk *rv, uint64_t dst, uint32_t value, uint64_t len)
+{
+    uint64_t doff, dc;
+
+    if (rv_vram_off(rv, dst, &doff, &dc) && dc >= len) {
+        uint32_t *p = (uint32_t *)((uint8_t *)rv->host.vram + doff);
+
+        rv_invalidate_range(rv, doff, len);
+        for (uint64_t i = 0; i + 4 <= len; i += 4) {
+            *p++ = value;
+        }
+        return 0;
+    }
+    {
+        uint32_t *tmp = malloc(len + 4);
+
+        if (!tmp) {
+            return -1;
+        }
+        for (uint64_t i = 0; i < len / 4 + 1; i++) {
+            tmp[i] = value;
+        }
+        bool ok = rv->host.write_gpu_mem && rv->host.write_gpu_mem(rv->host.opaque, dst, tmp, len);
+
+        free(tmp);
+        return ok ? 0 : -1;
+    }
+}
+
+/* ---- blit: CPU de-tile -> re-tile ---- */
+
+int r600vk_blit(r600vk *rv, const r600vk_surface *dst, int32_t dx, int32_t dy,
+                const r600vk_surface *src, int32_t sx, int32_t sy, uint32_t w, uint32_t h)
+{
+    uint64_t soff, doff;
+    uint8_t *sp, *dp;
+    uint32_t bpp = src->bpp;
+
+    if (src->bpp != dst->bpp || !rv_vram_off(rv, src->gpu_addr, &soff, NULL) ||
+        !rv_vram_off(rv, dst->gpu_addr, &doff, NULL)) {
+        return -1;
+    }
+    rv_flush_range(rv, soff, r600_surface_size(&rv->cfg, src));
+    sp = (uint8_t *)rv->host.vram + soff;
+    dp = (uint8_t *)rv->host.vram + doff;
+    rv_invalidate_range(rv, doff, r600_surface_size(&rv->cfg, dst));
+    /* gather first to be safe for overlapping surfaces */
+    uint8_t *tmp = malloc((uint64_t)w * h * bpp);
+
+    if (!tmp) {
+        return -1;
+    }
+    for (uint32_t y = 0; y < h; y++) {
+        for (uint32_t x = 0; x < w; x++) {
+            int32_t X = sx + x, Y = sy + y;
+
+            if (X < 0 || Y < 0 || (uint32_t)X >= src->width || (uint32_t)Y >= src->height) {
+                memset(tmp + ((uint64_t)y * w + x) * bpp, 0, bpp);
+                continue;
+            }
+            memcpy(tmp + ((uint64_t)y * w + x) * bpp, sp + r600_surface_offset(&rv->cfg, src, X, Y), bpp);
+        }
+    }
+    for (uint32_t y = 0; y < h; y++) {
+        for (uint32_t x = 0; x < w; x++) {
+            int32_t X = dx + x, Y = dy + y;
+
+            if (X < 0 || Y < 0 || (uint32_t)X >= dst->width || (uint32_t)Y >= dst->height) {
+                continue;
+            }
+            memcpy(dp + r600_surface_offset(&rv->cfg, dst, X, Y), tmp + ((uint64_t)y * w + x) * bpp, bpp);
+        }
+    }
+    free(tmp);
+    return 0;
+}
+
+/* ---- scanout ---- */
+
+int r600vk_scanout(r600vk *rv, const r600vk_surface *s, uint32_t fmt_bpp_bits, uint8_t *out,
+                   uint32_t out_pitch)
+{
+    uint64_t off;
+    const uint8_t *base;
+
+    if (!rv_vram_off(rv, s->gpu_addr, &off, NULL)) {
+        return -1;
+    }
+    rv_flush_range(rv, off, r600_surface_size(&rv->cfg, s));
+    base = (const uint8_t *)rv->host.vram + off;
+    for (uint32_t y = 0; y < s->height; y++) {
+        uint8_t *o = out + (uint64_t)y * out_pitch;
+
+        for (uint32_t x = 0; x < s->width; x++) {
+            const uint8_t *p = base + r600_surface_offset(&rv->cfg, s, x, y);
+
+            if (fmt_bpp_bits == 16 || s->bpp == 2) {
+                uint16_t v = p[0] | p[1] << 8;
+                uint8_t r = (v >> 11) & 31, g = (v >> 5) & 63, b = v & 31;
+
+                o[0] = b << 3 | b >> 2;
+                o[1] = g << 2 | g >> 4;
+                o[2] = r << 3 | r >> 2;
+                o[3] = 0xff;
+            } else {
+                o[0] = p[0]; o[1] = p[1]; o[2] = p[2]; o[3] = 0xff;
+            }
+            o += 4;
+        }
+    }
+    return 0;
+}

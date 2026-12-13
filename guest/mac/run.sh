@@ -7,7 +7,7 @@
 #   R600=1                 use our r600 device (.build/qemu-build binary) instead of -vga std
 #   ROMFILE=path           r600 option ROM (default: .build/atombios/r600-atombios.rom if present)
 #   ARCH=x86_64|i386       kernel arch (selects opencore-<os>[-arch32].img; default x86_64)
-#   MEM=4G SMP=4 DISK=path VNC=:7 (unix socket if VNC=unix) HEADLESS=1 (default)
+#   MEM=4G SMP=2 DISK=path VNC=:7 (unix socket if VNC=unix) HEADLESS=1 (default)
 #   SNAP=name              start with -loadvm name (qcow2 internal snapshot)
 #   EXTRA="..."            extra qemu args
 # Runtime files: guest/images/<os>.qcow2, OVMF_VARS-<os>.fd, QMP socket guest/images/<os>.qmp
@@ -17,7 +17,7 @@ ROOT=$(cd "$HERE/../.." && pwd)
 IMG=$ROOT/guest/images
 OSNAME=${OSNAME:?}
 : "${OVMF_FD:?run inside nix develop}"
-MEM=${MEM:-4G}; SMP=${SMP:-4}
+MEM=${MEM:-4G}; SMP=${SMP:-2}
 DISK=${DISK:-$IMG/$OSNAME.qcow2}
 VARS=$IMG/OVMF_VARS-$OSNAME.fd
 QMP=$IMG/$OSNAME.qmp
