@@ -51,7 +51,7 @@
           # guest tooling
           OVMF.fd dmg2img xar p7zip mtools dosfstools acpica-tools libisoburn
           cdrkit qemu-utils socat
-          rizin binutils file sshpass
+          rizin binutils file sshpass ffmpeg
         ];
         VK_LAYER_PATH = "${pkgs.vulkan-validation-layers}/share/vulkan/explicit_layer.d";
         OVMF_FD = "${pkgs.OVMF.fd}/FV";

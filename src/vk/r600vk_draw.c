@@ -1645,6 +1645,18 @@ have_extent:;
         pk.depth_ctl = dctl;
         pk.depth_clamp = zclear || ((clipc & (1u << 26)) && (clipc & (1u << 27)));
         pk.depth_bias_en = (sc_mode & (3u << 11)) != 0;
+        {
+            static int dbg = -1;
+
+            if (dbg < 0) {
+                dbg = getenv("R600VK_DBG") ? (int)strtol(getenv("R600VK_DBG"), NULL, 0) : 0;
+            }
+            if (dbg & 1) pk.cull = 0;               /* experiments: 1 no cull, 2 no depth test, 4 no depth bias, 8 flip front */
+            if (dbg & 2) pk.depth_ctl &= ~2u;
+            if (dbg & 4) pk.depth_bias_en = 0;
+            if (dbg & 8) pk.front_cw = !pk.front_cw;
+            if (dbg & 16) pk.depth_clamp = 1;
+        }
     }
     pipe = pipe_get(rv, &pk, vs, ps, gs, false);
     if (!pipe) {

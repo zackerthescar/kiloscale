@@ -9,3 +9,4 @@ test_draw = executable('test_vk_draw', 'test_draw.c', include_directories: [r600
 test('vk_draw', test_draw, timeout: 60)
 r600vk_replay = executable('r600vk-replay', 'replay.c', include_directories: r600_inc,
                           link_with: r600_vk_lib, dependencies: [vulkan, m])
+subdir('video')

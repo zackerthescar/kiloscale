@@ -43,6 +43,7 @@ OBJECT_DECLARE_SIMPLE_TYPE(R600State, R600)
 #define R600_DBG_DMA     0x20
 #define R600_DBG_RV      0x40
 #define R600_DBG_STAT    0x80
+#define R600_DBG_UVD     0x100
 
 #define R600_DPRINTF(s, cat, fmt, ...) \
     do { \
@@ -118,6 +119,7 @@ struct R600State {
     R600HdpSurface hdp[R600_HDP_MAX];
     QemuMutex hdp_lock;
     bool hdp_active;
+    struct R600Uvd *uvd;        /* UVD HLE worker (created on the first ring kick) */
     uint32_t st_predexec[256], st_pred_draws, st_predicate_set;
     uint32_t st_ih_try[256], st_ih_drop, st_irq_bh, st_eop_irq_ops, st_rptr_wr;   /* debug=0x80 statistics */
     uint32_t hdp_cpu_mask;      /* HDP windows programmed over MMIO (the CP programs transient ones too) */
@@ -327,6 +329,13 @@ typedef struct R600FenceOp {
 } R600FenceOp;
 
 void r600_fence_init(R600State *s);
+
+/* r600_uvd.c */
+typedef struct R600Uvd R600Uvd;
+bool r600_uvd_reg_read(R600State *s, uint32_t off, uint32_t *val);
+bool r600_uvd_reg_write(R600State *s, uint32_t off, uint32_t val);
+void r600_uvd_exit(R600State *s);
+void r600_uvd_post_load(R600State *s);
 void r600_fence_exit(R600State *s);
 void r600_fence_post(R600State *s, const R600FenceOp *op);
 void r600_fence_drain(R600State *s);

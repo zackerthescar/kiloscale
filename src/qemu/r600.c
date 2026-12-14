@@ -140,6 +140,9 @@ uint32_t r600_reg_read(R600State *s, uint32_t off)
     if (r600_display_reg_read(s, off, &val)) {
         goto out;
     }
+    if (r600_uvd_reg_read(s, off, &val)) {
+        goto out;
+    }
     switch (off) {
     case 0x6494:
     case 0x6c94: {              /* DC_LUT_30_COLOR read port auto-increments too */
@@ -256,6 +259,9 @@ void r600_reg_write(R600State *s, uint32_t off, uint32_t val)
         return;
     }
     if (r600_display_reg_write(s, off, val)) {
+        return;
+    }
+    if (r600_uvd_reg_write(s, off, val)) {
         return;
     }
     switch (off) {
@@ -725,6 +731,7 @@ static void r600_vm_state_change(void *opaque, bool running, RunState state)
         return;
     }
     s->shut_down = true;
+    r600_uvd_exit(s);
     r600_cp_exit(s);
     r600_display_exit(s);
     r600_draw_exit(s);
@@ -736,6 +743,7 @@ static void r600_exit(PCIDevice *pdev)
 
     qemu_del_vm_change_state_handler(s->vmsh);
     if (!s->shut_down) {
+        r600_uvd_exit(s);
         r600_cp_exit(s);
         r600_display_exit(s);
         r600_draw_exit(s);
