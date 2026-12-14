@@ -51,6 +51,7 @@ static bool host_gpu_to_vram(void *opaque, uint64_t gpu_addr, uint64_t *off,
 
 static void host_vram_written(void *opaque, uint64_t vram_off, uint64_t len)
 {
+    r600_watch_vram_written(vram_off, len);
     r600_hdp_vram_written(opaque, vram_off, len);
 }
 
@@ -73,6 +74,7 @@ static void host_cpu_sync(void *opaque, uint64_t off, uint64_t len)
     qemu_mutex_lock(&s->dirty_lock);
     for (uint64_t p = first; p <= last; p++) {
         if (memory_region_snapshot_get_dirty(&s->vram, snap, p << 12, 4096)) {
+            r600_watch_cpu_page(p << 12, "renderer point-of-use sync");
             set_bit(p, s->dirty_disp);
             clear_bit(p, s->dirty_rv);
             r600vk_dirty(s->rv, fb + (p << 12), 4096);
@@ -80,6 +82,21 @@ static void host_cpu_sync(void *opaque, uint64_t off, uint64_t len)
     }
     qemu_mutex_unlock(&s->dirty_lock);
     g_free(snap);
+    r600_watch_cpu_flush("point-of-use sync");
+    {
+        static bool wi, won;
+        static uint64_t wo, wl;
+
+        if (!wi) {
+            const char *w = getenv("R600_WATCH");
+
+            wi = true;
+            won = w && sscanf(w, "%" SCNx64 ",%" SCNx64, &wo, &wl) == 2;
+        }
+        if (won && off < wo + wl && off + len > wo) {
+            qemu_log("r600: WATCH renderer reads vram 0x%" PRIx64 "+0x%" PRIx64 "\n", off, len);
+        }
+    }
 }
 
 static void host_log(void *opaque, int level, const char *msg)

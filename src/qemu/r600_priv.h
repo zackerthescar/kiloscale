@@ -120,6 +120,9 @@ struct R600State {
     uint32_t hdp_cpu_mask;      /* HDP windows programmed over MMIO (the CP programs transient ones too) */
     bool shut_down;             /* threads and renderer already torn down (QEMU exiting) */
     VMChangeStateEntry *vmsh;
+    bool cp_shadow_on, cp_load_on;     /* CONTEXT_CONTROL state */
+    uint32_t cp_shadow_valid;          /* blocks with a known context-image address */
+    uint64_t cp_shadow_base[8];
     bool cp_pred_skip;          /* SET_PREDICATION says: skip draws */
     bool occlusion_valid;       /* renderer provides sample counts */
     uint64_t pstat[11];         /* SAMPLE_PIPELINESTAT counters */
@@ -243,6 +246,10 @@ void r600_set_cp_thread(void);
 void r600_raise_irq(R600State *s);
 
 /* r600_mc.c */
+void r600_watch_cpu_page(uint64_t page_off, const char *who);
+void r600_watch_cpu_flush(const char *who);
+void r600_watch_vram_written(uint64_t off, uint64_t len);
+extern __thread uint32_t r600_cur_op;   /* PM4 opcode / 0x1000|DMA cmd being executed (debug) */
 bool r600_mc_xlate(R600State *s, uint64_t gpu_addr, uint64_t *addr,
                    bool *is_vram);
 bool r600_gpu_read(R600State *s, uint64_t gpu_addr, void *buf, size_t len);

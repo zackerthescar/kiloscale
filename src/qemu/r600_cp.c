@@ -77,10 +77,50 @@ static bool cp_cntl_int_enabled(R600State *s, uint32_t mask)
 
 /* ---- register helpers --------------------------------------------------- */
 
+static int cp_block_of(uint32_t reg)
+{
+    static const struct { uint32_t lo, hi; int blk; } t[] = {
+        { 0x8000, 0xac00, 0 }, { 0x28000, 0x29000, 1 }, { 0x30000, 0x32000, 2 },
+        { 0x3e380, 0x3e400, 3 }, { 0x3e200, 0x3e380, 4 }, { 0x38000, 0x3c000, 5 },
+        { 0x3c000, 0x3cff0, 6 }, { 0x3cff0, 0x3e200, 7 },
+    };
+
+    for (int i = 0; i < ARRAY_SIZE(t); i++) {
+        if (reg >= t[i].lo && reg < t[i].hi) {
+            return t[i].blk;
+        }
+    }
+    return -1;
+}
+
+static const uint32_t cp_block_base[8] = {
+    0x8000, 0x28000, 0x30000, 0x3e380, 0x3e200, 0x38000, 0x3c000, 0x3cff0,
+};
+
 static void cp_set_regs(R600State *s, uint32_t base, const uint32_t *v,
                         uint32_t n, bool via_mmio)
 {
     uint32_t i;
+
+    /* CP state shadow: while shadowing is on, register writes are mirrored into the context
+     * image that the LOAD_* packets (context switch) restore from */
+    if (s->cp_shadow_on) {
+        int blk = cp_block_of(base);
+
+        if (blk >= 0 && s->cp_shadow_valid & (1u << blk)) {
+            uint64_t a = s->cp_shadow_base[blk] + (uint64_t)(base - cp_block_base[blk]);
+            uint32_t tmp[64];
+
+            for (uint32_t k = 0; k < n; k += ARRAY_SIZE(tmp)) {
+                uint32_t m = MIN(n - k, ARRAY_SIZE(tmp));
+
+                for (uint32_t j = 0; j < m; j++) {
+                    tmp[j] = cpu_to_le32(v[k + j]);
+                }
+                r600_gpu_write(s, a + 4 * (uint64_t)k, tmp, m * 4);
+            }
+        }
+    }
 
     for (i = 0; i < n; i++) {
         uint32_t reg = base + 4 * i;
@@ -143,7 +183,12 @@ static void cp_load_regs(CpExec *x, uint32_t op, const uint32_t *p, uint32_t cnt
     if (cnt < 4) {
         return;
     }
+    if (!s->cp_load_on) {
+        return;
+    }
     addr = gpu64(p[0] & ~3u, p[1] & 0xff);
+    s->cp_shadow_base[blk] = addr;
+    s->cp_shadow_valid |= 1u << blk;
     for (uint32_t k = 2; k + 1 < cnt; k += 2) {
         uint32_t off = p[k], n = p[k + 1] & 0xfffff;
         uint32_t buf[64];
@@ -434,9 +479,15 @@ static void cp_exec_pkt3(CpExec *x, uint32_t op, const uint32_t *p,
 {
     R600State *s = x->s;
 
+    r600_cur_op = op;
     switch (op) {
     case R6_PACKET3_CONTEXT_CONTROL:
         cp_log_pkt(s, "CONTEXT_CONTROL", op, p, cnt, NULL);
+        if (cnt >= 2) {
+            /* {load control, shadow control}: bit 31 = enable, low bits select blocks */
+            s->cp_load_on = (p[0] & 0x80000000u) && (p[0] & 0xff);
+            s->cp_shadow_on = (p[1] & 0x80000000u) && (p[1] & 0xff);
+        }
         break;
     case 0x60: case 0x61: case 0x62: case 0x63:
     case 0x64: case 0x65: case 0x66: case 0x67:
@@ -824,6 +875,8 @@ static void dma_exec(DmaExec *x, const uint32_t *d, uint32_t n)
         uint32_t cmd = h >> 28, cnt = h & 0xffff, tiled = (h >> 23) & 1;
         uint32_t len = 1;
 
+        r600_cur_op = 0x1000 | cmd;
+
         switch (cmd) {
         case R6_DMA_PACKET_WRITE:
             len = 3 + cnt;
@@ -839,7 +892,7 @@ static void dma_exec(DmaExec *x, const uint32_t *d, uint32_t n)
                     r600_gpu_write32(s, dst + 4 * k, d[i + 3 + k]);
                 }
             } else {
-                qemu_log_mask(LOG_UNIMP, "r600: tiled DMA write\n");
+                qemu_log_mask(LOG_UNIMP, "r600: tiled DMA write hdr=0x%08x dst=0x%08x 0x%08x cnt=%u\n", h, d[i + 1], d[i + 2], cnt);
             }
             break;
         case R6_DMA_PACKET_COPY:
@@ -856,7 +909,7 @@ static void dma_exec(DmaExec *x, const uint32_t *d, uint32_t n)
                 r600_draw_flush(s);
                 r600_gpu_copy(s, dst, src, (size_t)cnt * 4);
             } else {
-                qemu_log_mask(LOG_UNIMP, "r600: tiled DMA copy\n");
+                qemu_log_mask(LOG_UNIMP, "r600: tiled DMA copy hdr=0x%08x %08x %08x %08x\n", h, d[i + 1], d[i + 2], d[i + 3]);
             }
             break;
         case R6_DMA_PACKET_INDIRECT_BUFFER:
@@ -1050,6 +1103,9 @@ void r600_cp_reset(R600State *s)
     qatomic_set(&s->cp_rptr, 0);
     qatomic_set(&s->dma_rptr, 0);
     s->cp_pred_skip = false;
+    s->cp_load_on = true;
+    s->cp_shadow_on = false;
+    s->cp_shadow_valid = 0;
     qemu_mutex_unlock(&s->gpu_lock);
 }
 

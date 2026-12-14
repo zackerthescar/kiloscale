@@ -288,6 +288,22 @@ def run_tests():
     q.wreg(0x6488, 6)
     check("LUT: entries are stored (read port)", q.rreg(0x6494) == 0x22222222)
 
+    # ---- CP state shadow: SET_* writes are mirrored into the context image, LOAD_* restores ----
+    IMG = 0x340000
+    clear_vram(IMG, 0x2000, 0)
+    p3(0x28, 0x800000ff, 0x800000ff)                         # CONTEXT_CONTROL: load + shadow on
+    p3(0x61, IMG, 0, 0x10, 4)                                # LOAD_CONTEXT_REG: image base, off 0x10, 4 dw
+    reg(0x28040, 0x11111111, 0x22222222, 0x33333333, 0x44444444)
+    check("shadow: fence", fence(0x3100))
+    img = q.read(BAR0 + IMG + 0x40, 16)
+    check("shadow: SET_CONTEXT_REG mirrored into the image", img == dw(0x11111111, 0x22222222, 0x33333333, 0x44444444), img.hex())
+    p3(0x28, 0x800000ff, 0x80000000)                          # shadow off: another context runs
+    reg(0x28040, 0, 0, 0, 0)
+    p3(0x61, IMG, 0, 0x10, 4)                                # LOAD restores the saved values
+    check("shadow: fence 2", fence(0x3101))
+    got = [q.rreg(0x28040 + 4 * i) for i in range(4)]
+    check("shadow: LOAD_CONTEXT_REG restores the registers", got == [0x11111111, 0x22222222, 0x33333333, 0x44444444], str([hex(v) for v in got]))
+
     # ---- HDP surface aperture: CPU sees a tiled scanout surface linearly through BAR0 ----
     S0, SW, SH = 0x180000, 64, 64                 # VRAM offset / size of the HDP surface
     DST = 0x1c0000

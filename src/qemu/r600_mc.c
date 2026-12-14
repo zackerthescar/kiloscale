@@ -110,6 +110,71 @@ bool r600_mc_xlate(R600State *s, uint64_t gpu_addr, uint64_t *addr,
     return false;
 }
 
+/* Debug: R600_WATCH=<vram offset>,<len> logs GPU-side accesses (CP/DMA packets) to that VRAM range */
+__thread uint32_t r600_cur_op;
+static bool watch_init, watch_on;
+static uint64_t watch_off, watch_len;
+
+static void watch_parse(void)
+{
+    if (!watch_init) {
+        const char *w = getenv("R600_WATCH");
+
+        watch_init = true;
+        if (w && sscanf(w, "%" SCNx64 ",%" SCNx64, &watch_off, &watch_len) == 2) {
+            watch_on = true;
+        }
+    }
+}
+
+/* debug: aggregate page-granular CPU writes into the watched range; flushed per fan-out */
+static unsigned watch_pages;
+static uint64_t watch_first, watch_last;
+
+void r600_watch_cpu_page(uint64_t page_off, const char *who)
+{
+    watch_parse();
+    if (watch_on && page_off < watch_off + watch_len && page_off + 4096 > watch_off) {
+        if (!watch_pages++) {
+            watch_first = page_off;
+        }
+        watch_last = page_off;
+    }
+}
+
+void r600_watch_cpu_flush(const char *who)
+{
+    static unsigned n, seen;
+
+    if (watch_pages && n++ < 500) {
+        qemu_log("r600: WATCH CPU/BAR0 wrote %u pages [0x%" PRIx64 "..0x%" PRIx64 "] seen by %s (flush #%u)\n",
+                 watch_pages, watch_first, watch_last, who, seen);
+    }
+    seen += watch_pages != 0;
+    watch_pages = 0;
+}
+
+void r600_watch_vram_written(uint64_t off, uint64_t len)
+{
+    static unsigned n;
+
+    watch_parse();
+    if (watch_on && off < watch_off + watch_len && off + len > watch_off && n++ < 400) {
+        qemu_log("r600: WATCH renderer wrote vram 0x%" PRIx64 "+0x%" PRIx64 "\n", off, len);
+    }
+}
+
+static void watch_log(uint64_t gpu_addr, uint64_t addr, size_t chunk, bool is_write)
+{
+    static unsigned n;
+
+    watch_parse();
+    if (watch_on && is_write && addr < watch_off + watch_len && addr + chunk > watch_off && n++ < 400) {
+        qemu_log("r600: WATCH %s va=0x%" PRIx64 " vram=0x%" PRIx64 " len=%zu op=0x%x\n",
+                 is_write ? "write" : "read", gpu_addr, addr, chunk, r600_cur_op);
+    }
+}
+
 static bool r600_gpu_rw(R600State *s, uint64_t gpu_addr, void *buf, size_t len,
                         bool is_write)
 {
@@ -133,6 +198,7 @@ static bool r600_gpu_rw(R600State *s, uint64_t gpu_addr, void *buf, size_t len,
             if (addr + chunk > s->vram_size) {
                 return false;
             }
+            watch_log(gpu_addr, addr, chunk, is_write);
             if (is_write) {
                 memcpy(s->vram_ptr + addr, p, chunk);
                 memory_region_set_dirty(&s->vram, addr, chunk);
@@ -235,11 +301,13 @@ void r600_vram_dirty_collect(R600State *s, bool force)
     for (uint64_t p = 0; p < pages; p++) {
         if (memory_region_snapshot_get_dirty(&s->vram, snap,
                                              p << PAGE_SHIFT_R6, 4096)) {
+            r600_watch_cpu_page(p << PAGE_SHIFT_R6, "dirty fan-out");
             set_bit(p, s->dirty_rv);
             set_bit(p, s->dirty_disp);
         }
     }
     g_free(snap);
+    r600_watch_cpu_flush("fan-out");
     qemu_mutex_unlock(&s->dirty_lock);
 }
 
