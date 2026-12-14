@@ -1719,7 +1719,7 @@ static int draw_inner(r600vk *rv, const r600_draw *d)
 
     /* ---- PA_SC_CLIPRECT_n / PA_SC_CLIPRECT_RULE: up to 4 rectangles; the 16-bit rule is indexed by the 4-bit
      * "inside rect n" mask of a pixel (bit set = draw).  Decompose the scissor into disjoint cells that share a mask. */
-    VkRect2D cells[40];
+    VkRect2D cells[128];
     uint32_t ncell = 0;
     {
         uint32_t rule = DCTX(d, 0x2820cu) & 0xffff;
@@ -1729,15 +1729,20 @@ static int draw_inner(r600vk *rv, const r600_draw *d)
         int32_t cx0 = sc.offset.x, cy0 = sc.offset.y, cx1 = sc.offset.x + (int32_t)sc.extent.width,
                 cy1 = sc.offset.y + (int32_t)sc.extent.height;
 
-        if (rule == 0xffff || rule == 0 || so_en || rv->occlusion_on) {   /* 0 = never programmed */
+        if (rule == 0xffff || rule == 0 || so_en || rv->occlusion_on || rv->no_cliprect) {   /* 0 = never programmed */
             cells[ncell++] = sc;
         } else {
             xs[nx++] = cx0; xs[nx++] = cx1; ys[ny++] = cy0; ys[ny++] = cy1;
             for (int i = 0; i < 4; i++) {
                 uint32_t tl = DCTX(d, 0x28210u + 8 * i), br = DCTX(d, 0x28214u + 8 * i);
 
-                rx0[i] = tl & 0x7fff; ry0[i] = (tl >> 16) & 0x7fff;
-                rx1[i] = br & 0x7fff; ry1[i] = (br >> 16) & 0x7fff;
+                /* Apple's rects carry junk in bit 14 of some fields (758 shows up as 17142 = 758 + 0x4000): the
+                 * hardware coordinates are 14 bits. */
+                rx0[i] = tl & 0x3fff; ry0[i] = (tl >> 16) & 0x3fff;
+                rx1[i] = br & 0x3fff; ry1[i] = (br >> 16) & 0x3fff;
+                if (rv->clip_winoff) {
+                    rx0[i] += wox; rx1[i] += wox; ry0[i] += woy; ry1[i] += woy;
+                }
                 if (rx1[i] > rx0[i] && ry1[i] > ry0[i]) {
                     int32_t v;
 
@@ -1774,7 +1779,7 @@ static int draw_inner(r600vk *rv, const r600_draw *d)
                         in_run = true;
                     }
                     if (!pass && in_run) {
-                        if (ncell < 40) {
+                        if (ncell < 128) {
                             cells[ncell++] = (VkRect2D){ { run0, ys[yi] }, { (uint32_t)(xs[xi] - run0), (uint32_t)(ys[yi + 1] - ys[yi]) } };
                         }
                         in_run = false;
@@ -1782,7 +1787,8 @@ static int draw_inner(r600vk *rv, const r600_draw *d)
                 }
             }
             if (rv->trace) {
-                rv_log(rv, 2, "cliprect rule %#x -> %u cells (scissor %d,%d..%d,%d)", rule, ncell, cx0, cy0, cx1, cy1);
+                rv_log(rv, 2, "cliprect rule %#x -> %u cells (scissor %d,%d..%d,%d) rects (%d,%d..%d,%d) (%d,%d..%d,%d) (%d,%d..%d,%d) (%d,%d..%d,%d) winoff %d,%d", rule, ncell, cx0, cy0, cx1, cy1,
+                       rx0[0], ry0[0], rx1[0], ry1[0], rx0[1], ry0[1], rx1[1], ry1[1], rx0[2], ry0[2], rx1[2], ry1[2], rx0[3], ry0[3], rx1[3], ry1[3], wox, woy);
             }
         }
     }
@@ -2186,6 +2192,10 @@ static int r600vk_draw_inner2(r600vk *rv, const r600_draw *d)
 
             want = cp == rv->cap_cb_w && ch == rv->cap_cb_h && FLD(DCTX(d, R_CB_COLOR0_INFO), 2, 6) != 0 &&
                    rv->cap_match++ >= rv->cap_skip;
+        } else if (rv->cap_clip) {
+            uint32_t ru = DCTX(d, 0x2820cu) & 0xffff;
+
+            want = ru && ru != 0xffff && rv->cap_match++ >= rv->cap_skip;
         } else if (rv->cap_sc_w) {
             want = false;                       /* captured from draw_inner once the scissor is known */
         } else if (rv->cap_ps) {

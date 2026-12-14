@@ -493,6 +493,12 @@ r600vk *r600vk_create(const r600vk_host_iface *host, const r600vk_config *cfg)
     rv->stats = getenv("R600VK_STATS") != NULL;
     rv->nomerge = getenv("R600VK_NOMERGE") != NULL;
     rv->nobatch = getenv("R600VK_NOBATCH") != NULL;
+    rv->no_cliprect = getenv("R600VK_NO_CLIPRECT") != NULL;
+    rv->clip_winoff = getenv("R600VK_CLIP_WINOFF") != NULL;
+    rv->cap_clip = getenv("R600VK_CAPTURE_CLIP") != NULL;
+    if (rv->cap_clip) {
+        rv->cap_skip = (uint32_t)strtoul(getenv("R600VK_CAPTURE_CLIP"), NULL, 0);
+    }
     rv->nohash = getenv("R600VK_HASH") == NULL;     /* content-hash staleness check: opt-in debug aid */
     rv->dump_dir = getenv("R600VK_DUMP_DIR");
     rv->capture_dir = getenv("R600VK_CAPTURE_DIR");

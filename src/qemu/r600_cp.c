@@ -31,6 +31,8 @@ typedef struct CpExec {
     bool abort;
     uint32_t skip;
     bool pred;                  /* current packet has the PREDICATE bit */
+    const uint32_t *next;       /* dwords following the current packet */
+    uint32_t left;
 } CpExec;
 
 static uint32_t cp_gen(R600State *s)
@@ -246,6 +248,7 @@ static uint64_t gpu64(uint32_t lo, uint32_t hi)
 /* ---- PM4 ------------------------------------------------------------------ */
 
 static void cp_exec_dwords(CpExec *x, const uint32_t *d, uint32_t n);
+static bool return_all_masks;       /* R600_PREDEXEC_ALL: execute every PRED_EXEC block */
 
 static void cp_run_ib(CpExec *x, uint64_t addr, uint32_t ndw)
 {
@@ -514,7 +517,43 @@ static void cp_exec_pkt3(CpExec *x, uint32_t op, const uint32_t *p,
             uint32_t mask = p[0] >> 24, n = p[0] & 0x3fff;
 
             s->st_predexec[mask]++;
-            if (mask && !(mask & 1)) {
+            {
+                static int budget = 80;
+                static bool all, all_init;
+
+                if (!all_init) {
+                    all_init = true;
+                    all = getenv("R600_PREDEXEC_ALL");
+                }
+                if (all) {
+                    return_all_masks = true;
+                }
+                if (getenv("R600_PREDLOG") && budget > 0 && x->left) {
+                    uint32_t k = 0, m = MIN(n, x->left);
+
+                    budget--;
+                    qemu_log("r600: PRED_EXEC mask=%02x count=%u:", mask, n);
+                    while (k < m && k < 40) {
+                        uint32_t hh = x->next[k];
+
+                        if (PKT_TYPE(hh) == 3) {
+                            qemu_log(" [op%02x/%u", PKT3_OP(hh), PKT_COUNT(hh) + 1);
+                            if (PKT_COUNT(hh) >= 1 && k + 2 < m) {
+                                qemu_log(" %x", x->next[k + 1]);
+                            }
+                            qemu_log("]");
+                            k += PKT_COUNT(hh) + 2;
+                        } else if (PKT_TYPE(hh) == 0) {
+                            qemu_log(" [reg%05x/%u]", (hh & 0x7fff) << 2, PKT_COUNT(hh) + 1);
+                            k += PKT_COUNT(hh) + 2;
+                        } else {
+                            k++;
+                        }
+                    }
+                    qemu_log("\n");
+                }
+            }
+            if (mask && !(mask & 1) && !return_all_masks) {
                 x->skip = n;
             }
         }
@@ -749,6 +788,8 @@ static void cp_exec_dwords(CpExec *x, const uint32_t *d, uint32_t n)
             R600_DPRINTF(s, R600_DBG_CP, "PKT3 op=0x%02x cnt=%u\n",
                          PKT3_OP(h), cnt);
             x->pred = h & 1;                /* PREDICATE bit: honour SET_PREDICATION */
+            x->next = d + i + 1 + cnt;
+            x->left = n - (i + 1 + cnt);
             cp_exec_pkt3(x, PKT3_OP(h), d + i + 1, cnt);
             i += cnt + 1;
             break;
