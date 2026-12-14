@@ -784,7 +784,7 @@ static void fill_tex_keys(r600isa_key *key, const r600_draw *d, uint32_t first)
 }
 
 /* Make a GPU-visible buffer address for [gpu_addr, +size): VRAM directly, otherwise an arena copy. */
-static uint64_t resolve_buffer(r600vk *rv, uint64_t gpu_addr, uint64_t size, uint32_t *eff_size)
+static uint64_t resolve_buffer_ex(r600vk *rv, uint64_t gpu_addr, uint64_t size, uint64_t snap_max, uint32_t *eff_size)
 {
     uint64_t off, contig;
     void *p;
@@ -796,8 +796,8 @@ static uint64_t resolve_buffer(r600vk *rv, uint64_t gpu_addr, uint64_t size, uin
         }
         rv_cpu_sync(rv, off, size);
         rv_flush_range(rv, off, size);
-        if (size > (16u << 10)) {
-            /* large VRAM buffers are read in place when the (batched) draw executes */
+        if (size > snap_max) {
+            /* huge VRAM buffers are read in place when the (batched) draw executes (hazard: CPU rewrites) */
             *eff_size = size > UINT32_MAX ? UINT32_MAX : (uint32_t)size;
             return rv->vram_addr + off;
         }
@@ -824,6 +824,51 @@ static uint64_t resolve_buffer(r600vk *rv, uint64_t gpu_addr, uint64_t size, uin
     return a;
 }
 
+static uint64_t resolve_buffer(r600vk *rv, uint64_t gpu_addr, uint64_t size, uint32_t *eff_size)
+{
+    return resolve_buffer_ex(rv, gpu_addr, size, 16u << 10, eff_size);
+}
+
+/* Upper bound of the vertex ids a draw can fetch (+1), 0 = unknown.  Lets large dynamic vertex buffers be snapshotted
+ * for just the bytes the draw uses: the guest rewrites such buffers right after the draw, but ours executes batched. */
+static uint64_t draw_vertex_bound(r600vk *rv, const r600_draw *d)
+{
+    uint64_t maxi = 0;
+    int64_t base = (int32_t)DCTX(d, R_VGT_INDX_OFFSET);
+    uint32_t n = d->num_indices;
+
+    if (n > (1u << 22)) {
+        return 0;
+    }
+    if (d->kind == R600_DRAW_AUTO) {
+        maxi = n ? n - 1 : 0;
+    } else if (d->kind == R600_DRAW_IMMD) {
+        for (uint32_t i = 0; i < n && i < d->num_imm_indices * (d->index_size == 16 ? 2u : 1u); i++) {
+            uint64_t v = d->index_size == 16 ? ((const uint16_t *)d->imm_indices)[i] : d->imm_indices[i];
+
+            maxi = v > maxi ? v : maxi;
+        }
+    } else {
+        uint32_t isz = d->index_size == 16 ? 2 : 4;
+        uint8_t *raw = malloc((uint64_t)(n ? n : 1) * isz);
+
+        if (!raw || !rv_read_gpu(rv, d->index_gpu_addr, raw, (uint64_t)n * isz)) {
+            free(raw);
+            return 0;
+        }
+        for (uint32_t i = 0; i < n; i++) {
+            uint64_t v = isz == 2 ? ((uint16_t *)raw)[i] : ((uint32_t *)raw)[i];
+
+            maxi = v > maxi ? v : maxi;
+        }
+        free(raw);
+    }
+    if (d->num_instances > maxi + 1) {
+        maxi = d->num_instances - 1;        /* per-instance streams are indexed by the instance id */
+    }
+    return (uint64_t)(base < 0 ? 0 : base) + maxi + 1;
+}
+
 static void fill_stage_drawinfo(r600vk *rv, const r600_draw *d, r600_drawinfo_stage *st, int stage)
 {
     uint32_t cache_reg = stage == R600_STAGE_PS ? R_SQ_ALU_CONST_CACHE_PS_0 :
@@ -844,7 +889,7 @@ static void fill_stage_drawinfo(r600vk *rv, const r600_draw *d, r600_drawinfo_st
         if (!sz16 || !base) {
             continue;
         }
-        st->kcache[i].addr = resolve_buffer(rv, base, (uint64_t)sz16 * 256, &eff);   /* size reg is in 256-byte units */
+        st->kcache[i].addr = resolve_buffer_ex(rv, base, (uint64_t)sz16 * 256, 1u << 20, &eff);   /* size reg is in 256-byte units */
         st->kcache[i].size = st->kcache[i].addr ? eff : 0;
     }
     for (int i = 0; i < 16; i++) {
@@ -866,7 +911,15 @@ static void fill_stage_drawinfo(r600vk *rv, const r600_draw *d, r600_drawinfo_st
         uint64_t base = res[0] | ((uint64_t)FLD(res[2], 0, 8) << 32);
         uint64_t size = (uint64_t)res[1] + 1;
 
-        st->vtx[i].addr = resolve_buffer(rv, base, size, &eff);
+        {
+            uint32_t stride = FLD(res[2], 8, 11);
+            uint64_t need = rv->cur_vbound && stride ? rv->cur_vbound * stride : 0;
+
+            if (need && need < size) {
+                size = need;
+            }
+            st->vtx[i].addr = resolve_buffer_ex(rv, base, size, need ? (4u << 20) : (16u << 10), &eff);
+        }
         st->vtx[i].size = st->vtx[i].addr ? eff : 0;
         st->vtx[i].stride = FLD(res[2], 8, 11);
         st->vtx_fmt[i] = FLD(res[2], 20, 6) | FLD(res[2], 26, 2) << 6 | FLD(res[2], 28, 1) << 8 |
@@ -879,8 +932,17 @@ static void fill_stage_drawinfo(r600vk *rv, const r600_draw *d, r600_drawinfo_st
         if (FLD(res[6], 30, 2) != 3) {
             continue;
         }
-        st->vtx[16 + u].addr = resolve_buffer(rv, res[0] | ((uint64_t)FLD(res[2], 0, 8) << 32),
-                                              (uint64_t)res[1] + 1, &eff);
+        {
+            uint64_t sz2 = (uint64_t)res[1] + 1;
+            uint32_t stride2 = FLD(res[2], 8, 11);
+            uint64_t need2 = rv->cur_vbound && stride2 ? rv->cur_vbound * stride2 : 0;
+
+            if (need2 && need2 < sz2) {
+                sz2 = need2;
+            }
+            st->vtx[16 + u].addr = resolve_buffer_ex(rv, res[0] | ((uint64_t)FLD(res[2], 0, 8) << 32), sz2,
+                                                     need2 ? (4u << 20) : (16u << 10), &eff);
+        }
         st->vtx[16 + u].size = st->vtx[16 + u].addr ? eff : 0;
         st->vtx[16 + u].stride = FLD(res[2], 8, 11);
         st->vtx_fmt[16 + u] = FLD(res[2], 20, 6) | FLD(res[2], 26, 2) << 6 | FLD(res[2], 28, 1) << 8 |
@@ -1523,6 +1585,7 @@ static int draw_inner(r600vk *rv, const r600_draw *d)
             di->viewport_xform[2] = ys; di->viewport_xform[3] = yo;
             di->viewport_xform[4] = zs_; di->viewport_xform[5] = zo;
         }
+        rv->cur_vbound = draw_vertex_bound(rv, d);
         fill_stage_drawinfo(rv, d, &di->stage[R600_STAGE_PS], R600_STAGE_PS);
         fill_stage_drawinfo(rv, d, &di->stage[R600_STAGE_VS], R600_STAGE_VS);
         if (gs) {

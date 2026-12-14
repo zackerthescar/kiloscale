@@ -171,6 +171,7 @@ struct r600vk {
     bool nocache, nohash, alias_reload;
     uint64_t stale_hits, wseq;
     bool stats, nomerge;
+    uint64_t cur_vbound;            /* vertex-id bound (+1) of the draw being set up, 0 = unknown */
     /* GPU tiling (compute): see r600vk_surf.c */
     int tile_state;                  /* 0 = untried, 1 = ready, -1 = unavailable */
     VkPipeline tile_pipe;
