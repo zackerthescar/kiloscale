@@ -41,3 +41,27 @@
 - 2D tiling geometry follows the kernel's R6xx alignment (pitch 8*nbanks, height 8*npipes); the XOR swizzle itself is a guess.
 - Textures: 1D/2D/3D/cube/array, mip chains (libdrm layout), 8888 swap variants via byte permutation. Not yet: depth/stencil textures,
   MSAA, rendering into 3D slices / array layers (CB_COLOR_VIEW), compute-based tiling.
+
+
+## Lion / SL debugging findings (2026-12)
+
+Debug switches (all `R600VK_*` env): `TRACE`, `STATS`, `VALIDATION`, `NOCACHE`, `NOBATCH`, `NOMERGE`, `NO_GPU_TILE`,
+`NO_ALIAS_RELOAD`, `NO_CLIPRECT`, `CLIP_WINOFF`, `NO_VBOUND`, `DBG=<mask>` (1 nocull, 2 nodepth, 4 nobias, 8 flip front,
+16 depth clamp, 32 nostencil), `BIGLOG` (draw histogram), capture family: `CAPTURE_DIR` + one of `CB=WxH[,skip]`, `SC=WxH`,
+`PS=addr`, `TEX=WxH`, `RANGE`, `CLIP=skip`, `FAIL=1`, `MINIDX=n`, `REGION=x0,y0,x1,y1` (+`SKIP`, `MAX`), `TEXADDR=addr`;
+`DUMP_PRESENT=dir` (+`DUMP_MAX` ring size) writes the *GPU image* of the target (and texture 0) of every full-screen
+1280x800 draw as PPM (capture files are VRAM snapshots and miss GPU-resident data!).
+
+Root causes found (all fixed): Apple cliprect fields carry junk in bit 14 (decode 14 bits); Apple streams vertices and
+constants through one dynamic VRAM buffer the CPU rewrites after each draw (snapshot at draw time, vertex ranges bounded by
+`draw_vertex_bound` only for fetch-shader VS attributes, never for pixel-shader fetches); texture uploads read VRAM at batch
+execution (now snapshotted); QUADSTRIP index expansion overflowed its buffer (3n indices, was sized 1.5n); MSAA resolve is a
+prim-type-0 draw with CB special op 7 (done as vkCmdCopyImage CB0->CB1); unbounded CB_COLOR_SIZE targets take their extent
+from the draw's vertex bbox (or VS constants C0..C3) when scissor/viewport are unusable.
+
+Open: Lion menu-bar status items (clock etc., x1070-1270,y0-22) render as white/black fragments. Identical with all
+optimisations off. No draw has a scissor/cliprect cell in that region; frames are built by ~40 sampled 256x256/256x36 window
+tiles into a 1280x800 compose buffer, then a full-screen premultiplied-alpha layer (blend 0x25010501), then the cliprect
+(0xaaaa) present copy. The 256x36 tiles are window chrome (grey 0xec + black bottom line), not the menu bar, so that suspicion
+was wrong. Use `R600VK_DUMP_PRESENT` (+`DUMP_TEX36` for 256x36 textures) to look at GPU-resident images; still to find: which
+sampled surface carries the menu-bar items. Menu bar absence after `killall SystemUIServer` is a separate (unexplained) effect.

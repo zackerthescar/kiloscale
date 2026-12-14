@@ -494,6 +494,11 @@ r600vk *r600vk_create(const r600vk_host_iface *host, const r600vk_config *cfg)
     rv->nomerge = getenv("R600VK_NOMERGE") != NULL;
     rv->nobatch = getenv("R600VK_NOBATCH") != NULL;
     rv->no_cliprect = getenv("R600VK_NO_CLIPRECT") != NULL;
+    rv->dump_present = getenv("R600VK_DUMP_PRESENT");
+    rv->dump_present_max = getenv("R600VK_DUMP_MAX") ? (uint32_t)strtoul(getenv("R600VK_DUMP_MAX"), NULL, 0) : 30;
+    if (getenv("R600VK_CAPTURE_SKIP")) {
+        rv->cap_skip = (uint32_t)strtoul(getenv("R600VK_CAPTURE_SKIP"), NULL, 0);
+    }
     rv->cap_fail = getenv("R600VK_CAPTURE_FAIL") != NULL;
     rv->clip_winoff = getenv("R600VK_CLIP_WINOFF") != NULL;
     rv->cap_clip = getenv("R600VK_CAPTURE_CLIP") != NULL;

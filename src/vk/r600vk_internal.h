@@ -171,6 +171,8 @@ struct r600vk {
     bool nocache, nohash, alias_reload;
     uint64_t stale_hits, wseq;
     bool stats, nomerge, nobatch, no_cliprect, clip_winoff, cap_clip, cap_fail;
+    const char *dump_present;       /* R600VK_DUMP_PRESENT=dir: dump the target of every cliprected full-screen draw */
+    uint32_t n_present_dumps, dump_present_max;
     uint32_t cur_fbh;               /* framebuffer height of the draw being set up */
     uint64_t cur_vbound;            /* vertex-id bound (+1) of the draw being set up, 0 = unknown */
     /* GPU tiling (compute): see r600vk_surf.c */

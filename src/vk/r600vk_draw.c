@@ -1925,6 +1925,30 @@ have_extent:;
         }
     }
 
+    if (rv->capture_dir && getenv("R600VK_CAPTURE_REGION") && rv->capture_count < rv->capture_max && d->struct_size == sizeof(*d)) {
+        static int rg[4] = { -1 };
+
+        if (rg[0] == -1) {
+            sscanf(getenv("R600VK_CAPTURE_REGION"), "%d,%d,%d,%d", &rg[0], &rg[1], &rg[2], &rg[3]);
+        }
+        if (fbw == 1280 && fbh == 800) {
+            bool hit = false;
+
+            if (ncell) {
+                for (uint32_t c_ = 0; c_ < ncell; c_++) {
+                    hit |= cells[c_].offset.x < rg[2] && cells[c_].offset.x + (int)cells[c_].extent.width > rg[0] &&
+                           cells[c_].offset.y < rg[3] && cells[c_].offset.y + (int)cells[c_].extent.height > rg[1];
+                }
+            } else {
+                hit = sc.offset.x < rg[2] && sc.offset.x + (int)sc.extent.width > rg[0] &&
+                      sc.offset.y < rg[3] && sc.offset.y + (int)sc.extent.height > rg[1];
+            }
+            if (hit && rv->cap_match++ >= rv->cap_skip) {
+                capture_draw(rv, d);
+            }
+        }
+    }
+
     /* ---- descriptors ---- */
     VkDescriptorSet dset = VK_NULL_HANDLE;
     {
@@ -2315,7 +2339,20 @@ static int r600vk_draw_inner2(r600vk *rv, const r600_draw *d)
     if (rv->capture_dir && rv->capture_count < rv->capture_max && d->struct_size == sizeof(*d)) {
         bool want;
 
-        if (rv->cap_tex_w) {
+        if (getenv("R600VK_CAPTURE_TEXADDR")) {
+            static uint64_t ta;
+            uint32_t k_;
+
+            if (!ta) {
+                ta = strtoull(getenv("R600VK_CAPTURE_TEXADDR"), NULL, 0);
+            }
+            want = false;
+            for (k_ = 0; k_ < 2 && !want; k_++) {
+                const uint32_t *t0 = r600_res_c(d, R600_RES_PS_FIRST + k_);
+
+                want = FLD(t0[6], 30, 2) == 2 && ((uint64_t)t0[2] << 8) == ta;
+            }
+        } else if (rv->cap_tex_w) {
             const uint32_t *t0 = r600_res_c(d, R600_RES_PS_FIRST);
 
             want = FLD(t0[6], 30, 2) == 2 && FLD(t0[0], 19, 13) + 1 == rv->cap_tex_w && FLD(t0[1], 0, 13) + 1 == rv->cap_tex_h;
@@ -2396,6 +2433,48 @@ static int r600vk_draw_inner2(r600vk *rv, const r600_draw *d)
         }
     }
     rc = draw_impl(rv, d);
+    if (rv->dump_present && getenv("R600VK_DUMP_TEX36") && d->struct_size == sizeof(*d)) {
+        const uint32_t *tq = r600_res_c(d, R600_RES_PS_FIRST);
+
+        if (FLD(tq[6], 30, 2) == 2 && FLD(tq[0], 19, 13) + 1 == 256 && FLD(tq[1], 0, 13) + 1 == 36) {
+            static uint32_t nq;
+            r600vk_surface sq = { .gpu_addr = (uint64_t)tq[2] << 8, .width = 256, .height = 36, .pitch_px = (FLD(tq[0], 8, 11) + 1) * 8,
+                                  .bpp = 4, .array_mode = FLD(tq[0], 3, 4) };
+            char pq[512];
+
+            snprintf(pq, sizeof(pq), "%s/tex36_%02u.ppm", rv->dump_present, nq++ % 16);
+            r600vk_dump_ppm(rv, pq, &sq, 32);
+        }
+    }
+    if (rv->dump_present && d->struct_size == sizeof(*d) && rv->n_present_dumps < 100000) {
+        uint32_t ru_ = DCTX(d, 0x2820cu) & 0xffff, sz_ = DCTX(d, R_CB_COLOR0_SIZE);
+
+        static uint32_t seen_;
+
+        const uint32_t *tt_ = r600_res_c(d, R600_RES_PS_FIRST);
+
+        if (FLD(tt_[6], 30, 2) == 2 && FLD(tt_[0], 19, 13) + 1 == 1280 && FLD(tt_[1], 0, 13) + 1 == 800 &&
+            ((sz_ & 0x3ff) + 1) * 8 == 1280 && ((((sz_ >> 10) & 0xfffff) + 1) * 64 / 1280) == 800 &&
+            seen_++ >= (getenv("R600VK_DUMP_SKIP") ? (uint32_t)strtoul(getenv("R600VK_DUMP_SKIP"), NULL, 0) : 0)) {
+            r600vk_surface su = { .gpu_addr = (uint64_t)DCTX(d, R_CB_COLOR0_BASE) << 8, .width = 1280, .height = 800, .pitch_px = 1280,
+                                  .bpp = 4, .array_mode = FLD(DCTX(d, R_CB_COLOR0_INFO), 8, 4) };
+            char pth[512];
+
+            snprintf(pth, sizeof(pth), "%s/present_%04u.ppm", rv->dump_present, rv->n_present_dumps++ % rv->dump_present_max);
+            r600vk_dump_ppm(rv, pth, &su, 32);
+            {
+                const uint32_t *t0_ = r600_res_c(d, R600_RES_PS_FIRST);
+
+                if (FLD(t0_[6], 30, 2) == 2 && FLD(t0_[0], 19, 13) + 1 == 1280 && FLD(t0_[1], 0, 13) + 1 == 800) {
+                    r600vk_surface st = { .gpu_addr = (uint64_t)t0_[2] << 8, .width = 1280, .height = 800, .pitch_px = (FLD(t0_[0], 8, 11) + 1) * 8,
+                                          .bpp = 4, .array_mode = FLD(t0_[0], 3, 4) };
+
+                    snprintf(pth, sizeof(pth), "%s/present_%04u_t0.ppm", rv->dump_present, (rv->n_present_dumps - 1) % rv->dump_present_max);
+                    r600vk_dump_ppm(rv, pth, &st, 32);
+                }
+            }
+        }
+    }
     if (rc < 0 && rv->capture_dir && rv->cap_fail && rv->capture_count < rv->capture_max && d->struct_size == sizeof(*d)) {
         rv_log(rv, 1, "draw failed rc=%d prim=%u kind=%u n=%u inst=%u ps=%#x vs=%#x: capturing", rc, d->prim_type, d->kind,
                d->num_indices, d->num_instances, DCTX(d, R_SQ_PGM_START_PS), DCTX(d, 0x28858u));
