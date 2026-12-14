@@ -122,6 +122,13 @@ typedef struct r600vk_host_iface {
     bool (*read_gpu_mem)(void *opaque, uint64_t gpu_addr, void *dst, uint64_t len);
     bool (*write_gpu_mem)(void *opaque, uint64_t gpu_addr, const void *src, uint64_t len);
     /*
+     * Optional.  Called (from the renderer's calling thread, inside sync/flush/wait_idle/submit-completion)
+     * after the renderer has written render-target/depth results into VRAM: [vram_off, vram_off+len) holds
+     * fresh tiled data.  The device uses it to refresh linear CPU shadows (HDP apertures).
+     * Guest-memory (GART) surfaces are reported through write_gpu_mem instead.
+     */
+    void (*vram_written)(void *opaque, uint64_t vram_off, uint64_t len);
+    /*
      * Translate a GPU VA to an offset in `vram` (fast path).  Returns false if the address is not
      * VRAM-backed.  *contig_len = bytes contiguous from there (optional, may be NULL).
      */

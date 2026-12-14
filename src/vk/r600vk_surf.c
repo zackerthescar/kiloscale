@@ -506,6 +506,9 @@ int rv_surf_writeback(r600vk *rv, rv_surf *s)
         }
     }
     s->gpu_dirty = false;
+    if (!s->gart_addr && rv->host.vram_written) {
+        rv->host.vram_written(rv->host.opaque, k->off, r600_surface_size(&rv->cfg, &d) * (k->layers ? k->layers : (uint64_t)k->slice + 1));
+    }
     rv->n_writebacks++;
     return 0;
 }

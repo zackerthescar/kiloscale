@@ -676,6 +676,25 @@ static void scanout_get(R600State *s, int c, Scanout *so)
     so->active = true;
 }
 
+bool r600_scanout_tiled_surface(R600State *s, int c, r600vk_surface *sf, uint64_t *base_off)
+{
+    Scanout so;
+
+    scanout_get(s, c, &so);
+    if (!so.active || so.array_mode < R600_ARRAY_1D_TILED_THIN1) {
+        return false;
+    }
+    memset(sf, 0, sizeof(*sf));
+    sf->gpu_addr = so.gpu_addr;
+    sf->width = so.w;
+    sf->height = so.h;
+    sf->pitch_px = so.pitch_px;
+    sf->bpp = so.bpp;
+    sf->array_mode = so.array_mode;
+    *base_off = so.base_off;
+    return true;
+}
+
 static void convert_to_x8r8g8b8(const Scanout *so, const uint8_t *src,
                                 uint8_t *dst, uint32_t dst_stride)
 {
@@ -818,6 +837,10 @@ static bool r600_gfx_update(void *opaque)
 
         if (so.array_mode >= R600_ARRAY_1D_TILED_THIN1) {
             len = (uint64_t)so.stride * ((so.h + 63) & ~63u);
+        }
+        r600_hdp_debug_dump(s);
+        if (r600_hdp_sync_to_vram(s)) {
+            rendered = true;        /* CPU-written (HDP) rows were tiled into VRAM */
         }
         /* write rendering back to VRAM; never block the BQL on the renderer */
         if (s->rv && qatomic_read(&s->flush_serial) != cr->last_draws) {

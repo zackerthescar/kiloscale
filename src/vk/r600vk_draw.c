@@ -114,6 +114,7 @@ static const uint32_t *shader_read(void *user, r600isa_prog_id prog, uint32_t of
     }
     buf = malloc(ndw * 4);
     if (!buf || !rv_read_gpu(c->rv, c->base[prog] + (uint64_t)off * 4, buf, ndw * 4)) {
+        rv_log(c->rv, 1, "shader read failed: prog %d gpu addr %#" PRIx64 " (+%u dwords)", (int)prog, c->base[prog] + (uint64_t)off * 4, ndw);
         free(buf);
         c->failed = true;
         return NULL;

@@ -88,16 +88,33 @@ typedef struct R600Crtc {
     uint8_t cur_cache[64 * 64 * 4];
 } R600Crtc;
 
+/* HDP surface aperture (linear CPU view of a tiled scanout surface), see r600_hdp.c */
+#define R600_HDP_MAX 2
+typedef struct R600HdpSurface {
+    bool active;
+    bool gpu_dirty;             /* renderer wrote the surface since the last untile */
+    uint64_t lo;                /* BAR0 offset of the window */
+    uint64_t vram_off, vram_len;
+    r600vk_surface sf;
+    uint32_t stride, rows;      /* linear shadow geometry */
+    MemoryRegion mr;
+    uint8_t *shadow, *ref;
+} R600HdpSurface;
+
 /* One command ring executed by the GPU thread */
 typedef struct R600Draw R600Draw;
 
 struct R600State {
     PCIDevice parent_obj;
 
+    MemoryRegion bar0;          /* container: vram + HDP shadow overlays */
     MemoryRegion vram;
     MemoryRegion mmio;
     MemoryRegion io;
     uint8_t *vram_ptr;
+    R600HdpSurface hdp[R600_HDP_MAX];
+    QemuMutex hdp_lock;
+    bool hdp_active;
     uint64_t vram_size;
 
     /* properties */
@@ -257,6 +274,16 @@ void r600_vram_dirty_collect(R600State *s, bool force);
 bool r600_vram_test_clear(R600State *s, unsigned long *bm, uint64_t off,
                           uint64_t len);
 void r600_tiling_config(R600State *s, r600vk_config *cfg);
+
+/* r600_hdp.c */
+void r600_hdp_update(R600State *s);
+bool r600_hdp_sync_to_vram(R600State *s);
+void r600_hdp_sync_from_vram(R600State *s);
+void r600_hdp_debug_dump(R600State *s);
+void r600_hdp_note_draw(R600State *s, uint64_t cb_vram_off);
+void r600_hdp_vram_written(R600State *s, uint64_t vram_off, uint64_t len);
+/* r600_display.c: the tiled surface scanned out by CRTC c, if any */
+bool r600_scanout_tiled_surface(R600State *s, int c, r600vk_surface *sf, uint64_t *base_off);
 
 /* r600_fence.c: asynchronous fence side effects */
 enum { R600_FENCE_MEM = 1, R600_FENCE_TIMESTAMP, R600_FENCE_REG };

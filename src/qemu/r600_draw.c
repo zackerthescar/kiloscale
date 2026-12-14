@@ -49,6 +49,11 @@ static bool host_gpu_to_vram(void *opaque, uint64_t gpu_addr, uint64_t *off,
     return false;
 }
 
+static void host_vram_written(void *opaque, uint64_t vram_off, uint64_t len)
+{
+    r600_hdp_vram_written(opaque, vram_off, len);
+}
+
 static void host_log(void *opaque, int level, const char *msg)
 {
     qemu_log("r600vk: %s\n", msg);
@@ -68,6 +73,7 @@ r600vk *r600_rv_get(R600State *s)
             .read_gpu_mem = host_read,
             .write_gpu_mem = host_write,
             .gpu_to_vram = host_gpu_to_vram,
+            .vram_written = host_vram_written,
             .log = host_log,
         };
         r600vk_config cfg;
@@ -172,6 +178,7 @@ void r600_draw_flush_full(R600State *s)
     qatomic_inc(&s->flush_serial);
     qemu_mutex_unlock(&s->rv_lock);
     r600_fence_drain(s);
+    r600_hdp_sync_from_vram(s);
 }
 
 void r600_draw_flush(R600State *s)

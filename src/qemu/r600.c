@@ -384,10 +384,15 @@ static void r600_mmio_write(void *opaque, hwaddr addr, uint64_t val,
     }
     if (addr == 0) {
         s->mm_index = v;
-    } else if (addr == 4) {
-        r600_reg_write(s, s->mm_index, v);
     } else {
-        r600_reg_write(s, addr, v);
+        uint32_t reg = addr == 4 ? s->mm_index : addr;
+
+        r600_reg_write(s, reg, v);
+        /* HDP surface windows follow the HDP regs and the scanout setup */
+        if ((reg >= 0x2c14 && reg < 0x2cd8) || (reg >= 0x6080 && reg < 0x6200) ||
+            (reg >= 0x6880 && reg < 0x6a00)) {
+            r600_hdp_update(s);
+        }
     }
 }
 
@@ -503,6 +508,9 @@ static void r600_realize(PCIDevice *pdev, Error **errp)
     }
     s->vram_ptr = memory_region_get_ram_ptr(&s->vram);
     memory_region_set_log(&s->vram, true, DIRTY_MEMORY_VGA);
+    memory_region_init(&s->bar0, OBJECT(s), "r600.bar0", s->vram_size);
+    memory_region_add_subregion(&s->bar0, 0, &s->vram);
+    qemu_mutex_init(&s->hdp_lock);
 
     memory_region_init_io(&s->mmio, OBJECT(s), &r600_mmio_ops, s, "r600.mmio",
                           R600_MMIO_SIZE);
@@ -514,7 +522,7 @@ static void r600_realize(PCIDevice *pdev, Error **errp)
                                PCI_BASE_ADDRESS_MEM_TYPE_32;
 
         pci_register_bar(pdev, 0, PCI_BASE_ADDRESS_SPACE_MEMORY |
-                         PCI_BASE_ADDRESS_MEM_PREFETCH | t, &s->vram);
+                         PCI_BASE_ADDRESS_MEM_PREFETCH | t, &s->bar0);
         pci_register_bar(pdev, 2, PCI_BASE_ADDRESS_SPACE_MEMORY | t, &s->mmio);
     }
     pci_register_bar(pdev, 4, PCI_BASE_ADDRESS_SPACE_IO, &s->io);

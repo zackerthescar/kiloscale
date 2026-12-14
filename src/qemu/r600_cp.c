@@ -96,6 +96,81 @@ static void cp_set_regs(R600State *s, uint32_t base, const uint32_t *v,
     }
 }
 
+static inline uint64_t gpu64(uint32_t lo, uint32_t hi);
+
+/*
+ * Apple's PM4 state-shadow LOAD_* packets (R6xx CP; layout inferred from the Mac kext
+ * emitters, see docs/device-notes.md): payload = {addr_lo, addr_hi, (reg_offset, ndw)*}.
+ * ndw dwords are read from the memory image at addr + reg_offset*4 (the image mirrors the
+ * register block) and written to block_base + reg_offset*4 like SET_* packets do.
+ */
+static const uint32_t cp_load_base[8] = {
+    R6_PACKET3_SET_CONFIG_REG_OFFSET, R6_PACKET3_SET_CONTEXT_REG_OFFSET,
+    R6_PACKET3_SET_ALU_CONST_OFFSET, R6_PACKET3_SET_BOOL_CONST_OFFSET,
+    R6_PACKET3_SET_LOOP_CONST_OFFSET, R6_PACKET3_SET_RESOURCE_OFFSET,
+    R6_PACKET3_SET_SAMPLER_OFFSET, R6_PACKET3_SET_CTL_CONST_OFFSET,
+};
+static const char *const cp_load_name[8] = {
+    "LOAD_CONFIG_REG", "LOAD_CONTEXT_REG", "LOAD_ALU_CONST", "LOAD_BOOL_CONST",
+    "LOAD_LOOP_CONST", "LOAD_RESOURCE", "LOAD_SAMPLER", "LOAD_CTL_CONST",
+};
+
+static void cp_log_pkt(R600State *s, const char *name, uint32_t op,
+                       const uint32_t *p, uint32_t cnt, const uint32_t *data)
+{
+    static int budget = 80;
+
+    if (!(s->debug & R600_DBG_CP) || budget <= 0) {
+        return;
+    }
+    budget--;
+    qemu_log("r600: PM4 %s (0x%x) %u dw:", name, op, cnt);
+    for (uint32_t i = 0; i < cnt && i < 12; i++) {
+        qemu_log(" %08x", p[i]);
+    }
+    if (data) {
+        qemu_log(" | data0 %08x %08x %08x %08x", data[0], data[1], data[2], data[3]);
+    }
+    qemu_log("\n");
+}
+
+static void cp_load_regs(CpExec *x, uint32_t op, const uint32_t *p, uint32_t cnt)
+{
+    R600State *s = x->s;
+    uint32_t blk = op - 0x60, base = cp_load_base[blk];
+    uint64_t addr;
+
+    if (cnt < 4) {
+        return;
+    }
+    addr = gpu64(p[0] & ~3u, p[1] & 0xff);
+    for (uint32_t k = 2; k + 1 < cnt; k += 2) {
+        uint32_t off = p[k], n = p[k + 1] & 0xfffff;
+        uint32_t buf[64];
+
+        if (n > 0x4000) {
+            continue;
+        }
+        for (uint32_t done = 0; done < n;) {
+            uint32_t chunk = MIN(n - done, ARRAY_SIZE(buf));
+
+            if (!r600_gpu_read(s, addr + 4 * (uint64_t)(off + done), buf, chunk * 4)) {
+                qemu_log_mask(LOG_GUEST_ERROR, "r600: %s: cannot read image at 0x%" PRIx64
+                              "\n", cp_load_name[blk], addr + 4 * (uint64_t)(off + done));
+                return;
+            }
+            if (!done) {
+                cp_log_pkt(s, cp_load_name[blk], op, p, cnt, buf);
+            }
+            for (uint32_t i = 0; i < chunk; i++) {
+                buf[i] = le32_to_cpu(buf[i]);
+            }
+            cp_set_regs(s, base + 4 * (off + done), buf, chunk, blk == 0);
+            done += chunk;
+        }
+    }
+}
+
 static bool cp_poll_cmp(uint32_t func, uint32_t val, uint32_t ref)
 {
     switch (func) {
@@ -251,9 +326,15 @@ static void cp_exec_pkt3(CpExec *x, uint32_t op, const uint32_t *p,
     R600State *s = x->s;
 
     switch (op) {
+    case R6_PACKET3_CONTEXT_CONTROL:
+        cp_log_pkt(s, "CONTEXT_CONTROL", op, p, cnt, NULL);
+        break;
+    case 0x60: case 0x61: case 0x62: case 0x63:
+    case 0x64: case 0x65: case 0x66: case 0x67:
+        cp_load_regs(x, op, p, cnt);
+        break;
     case R6_PACKET3_NOP:
     case R6_PACKET3_ME_INITIALIZE:
-    case R6_PACKET3_CONTEXT_CONTROL:
     case R6_PACKET3_PFP_SYNC_ME:
     case R6_PACKET3_START_3D_CMDBUF:
     case R6_PACKET3_SET_PREDICATION:
@@ -499,6 +580,7 @@ static void cp_exec_dwords(CpExec *x, const uint32_t *d, uint32_t n)
 /* Process everything between RPTR and WPTR of the GFX ring. */
 static void cp_run_ring(R600State *s)
 {
+    r600_hdp_sync_to_vram(s);       /* CPU-written HDP surface rows -> tiled VRAM */
     for (;;) {
         uint32_t gen = cp_gen(s);
         uint32_t size = cp_ring_dwords(s), mask = size - 1;

@@ -262,6 +262,60 @@ def run_tests():
             print("".join("#" if read_pixel(RT, xx, yy, False) else "." for xx in range(0, 64)))
     check("copy: outside untouched", read_pixel(RT, 4, 4, False) == 0 and read_pixel(RT, 50, 50, False) == 0)
 
+    # ---- HDP surface aperture: CPU sees a tiled scanout surface linearly through BAR0 ----
+    S0, SW, SH = 0x180000, 64, 64                 # VRAM offset / size of the HDP surface
+    DST = 0x1c0000
+    q.wreg(0x6104, 0x00400002)                    # D1GRPH_CONTROL: 32bpp, 2D tiled thin1
+    q.wreg(0x6110, S0)                            # D1GRPH_PRIMARY_SURFACE_ADDRESS
+    q.wreg(0x6120, SW)                            # D1GRPH_PITCH (pixels)
+    q.wreg(0x6134, SW); q.wreg(0x6138, SH)        # X/Y_END
+    q.wreg(0x6584, (SW << 16) | SH)               # viewport size
+    q.wreg(0x6100, 1)                             # GRPH_ENABLE
+    q.wreg(0x6080, 1)                             # CRTC_CONTROL enable
+    nbytes = SW * SH * 4
+    lo, hi = S0 >> 8, (S0 + nbytes - 1) >> 8
+    q.wreg(0x2c14, lo); q.wreg(0x2c18, hi); q.wreg(0x2c1c, lo); q.wreg(0x2c20, 0x108)
+    pat = lambda x, y: 0xaa000000 | (y << 8) | x
+    lin = b"".join(struct.pack("<I", pat(x, y)) for y in range(SH) for x in range(SW))
+    q.write(BAR0 + S0, lin)
+    check("HDP: CPU reads back its linear writes", q.read(BAR0 + S0, nbytes) == lin)
+    # a CP_DMA copy (no shadow involved) shows the real VRAM layout: must be 2D-tiled
+    clear_vram(DST, nbytes, 0)
+    p3(0x41, S0 & 0xffffffff, 0, DST & 0xffffffff, 0, nbytes)
+    check("HDP: CP_DMA fence", fence(0x3000))
+    raw = q.read(BAR0 + DST, nbytes)
+    bad = 0
+    for y in range(0, SH, 3):
+        for x in range(0, SW, 5):
+            o = tiled_off_2d(x, y, SW)
+            if struct.unpack_from("<I", raw, o)[0] != pat(x, y):
+                bad += 1
+    check("HDP: CPU linear writes are tiled in VRAM", bad == 0, "%d bad pixels" % bad)
+    # GPU draws into the tiled surface; the CPU's linear view must show the result and
+    # keep the pixels the CPU wrote before
+    q.write(BAR0 + VB, struct.pack("<6f", 8, 8, 8, 40, 40, 40))
+    default_state(); scissors(SW, SH)
+    vs_setup(VS_ADDR, 2); ps_setup(PS_ADDR, 1)
+    render_target(S0, 4, SW, SH)
+    reg(SPI_VS_OUT_CONFIG, 0); reg(SPI_PS_IN_CONTROL_0, 0, 0, 0)
+    reg(SQ_ALU_CONSTANT_PS, f32(0.2), f32(0.4), f32(0.6), f32(1.0))
+    vtx_resource(VB, 24, 8)
+    draw_rect(3)
+    check("HDP: draw fence", fence(0x3001))
+    got = struct.unpack("<I", q.read(BAR0 + S0 + (20 * SW + 20) * 4, 4))[0]
+    check("HDP: GPU result visible linearly (inside rect)", got == 0xff336699, hex(got))
+    got = struct.unpack("<I", q.read(BAR0 + S0 + (50 * SW + 3) * 4, 4))[0]
+    check("HDP: CPU pixels preserved outside the draw", got == pat(3, 50), hex(got))
+    # CPU modifies one pixel after the GPU wrote: must not lose either
+    q.write(BAR0 + S0 + (20 * SW + 21) * 4, struct.pack("<I", 0x12345678))
+    clear_vram(DST, nbytes, 0)
+    p3(0x41, S0 & 0xffffffff, 0, DST & 0xffffffff, 0, nbytes)
+    check("HDP: second CP_DMA fence", fence(0x3002))
+    raw = q.read(BAR0 + DST, nbytes)
+    a = struct.unpack_from("<I", raw, tiled_off_2d(21, 20, SW))[0]
+    b = struct.unpack_from("<I", raw, tiled_off_2d(20, 20, SW))[0]
+    check("HDP: later CPU write reaches VRAM, GPU pixel kept", a == 0x12345678 and b == 0xff336699, "%x %x" % (a, b))
+
 main()
 print("RESULT:", "FAIL %d: %s" % (len(fails), ", ".join(fails)) if fails else "ALL PASS")
 sys.exit(1 if fails else 0)

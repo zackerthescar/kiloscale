@@ -119,6 +119,7 @@ static void *fence_thread_fn(void *arg)
                 r600vk_sync_gart_upto(s->rv, op->point);
             }
             qemu_mutex_unlock(&s->rv_lock);
+            r600_hdp_sync_from_vram(s);     /* refresh CPU linear views of covered surfaces */
         }
         fence_exec(s, op);
         qatomic_inc(&s->flush_serial);
