@@ -418,6 +418,9 @@ static void r600_mmio_write(void *opaque, hwaddr addr, uint64_t val,
         uint32_t reg = addr == 4 ? s->mm_index : addr;
 
         r600_reg_write(s, reg, v);
+        if (reg >= 0x2c14 && reg < 0x2cd8) {
+            s->hdp_cpu_mask |= 1u << ((reg - 0x2c14) / 0x18);  /* CPU-programmed window */
+        }
         /* HDP surface windows follow the HDP regs and the scanout setup */
         if ((reg >= 0x2c14 && reg < 0x2cd8) || (reg >= 0x6080 && reg < 0x6200) ||
             (reg >= 0x6880 && reg < 0x6a00)) {
@@ -480,6 +483,7 @@ static void r600_reset(DeviceState *dev)
     r600_gpu_quiesce(s, true);
     r600_rv_reset(s);
     r600_hdp_reset(s);
+    s->hdp_cpu_mask = 0;
     r600_reset_regs(s);
     r600_cp_reset(s);
     r600_ih_reset(s);
@@ -568,6 +572,7 @@ static const VMStateDescription vmstate_r600 = {
         VMSTATE_UINT64(cp_index_base, R600State),
         VMSTATE_UINT32(cp_predicate, R600State),
         VMSTATE_BOOL(cp_pred_skip, R600State),
+        VMSTATE_UINT32(hdp_cpu_mask, R600State),
         VMSTATE_UINT64_ARRAY(pstat, R600State, 11),
         VMSTATE_UINT64(so_generated, R600State),
         VMSTATE_UINT64(so_written, R600State),

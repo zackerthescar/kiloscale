@@ -187,6 +187,7 @@ struct r600vk {
     uint32_t capture_count, capture_max, capture_lo, capture_hi;
     uint64_t draw_seq;
     uint32_t cap_sc_w, cap_sc_h;     /* R600VK_CAPTURE_SC=WxH: capture draws whose final scissor is this size */
+    uint32_t cap_cb_w, cap_cb_h, cap_skip, cap_match;   /* R600VK_CAPTURE_CB=WxH[,skip]: draws into a colour target of that size */
     uint64_t cap_ps;                 /* R600VK_CAPTURE_PS=<hex addr of the pixel shader> */
     uint32_t last_so_count[4];
     uint32_t dump_max, dump_count;

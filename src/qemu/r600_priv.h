@@ -91,7 +91,7 @@ typedef struct R600Crtc {
 } R600Crtc;
 
 /* HDP surface aperture (linear CPU view of a tiled scanout surface), see r600_hdp.c */
-#define R600_HDP_MAX 2
+#define R600_HDP_MAX 4
 typedef struct R600HdpSurface {
     bool active;
     bool gpu_dirty;             /* renderer wrote the surface since the last untile */
@@ -117,6 +117,7 @@ struct R600State {
     R600HdpSurface hdp[R600_HDP_MAX];
     QemuMutex hdp_lock;
     bool hdp_active;
+    uint32_t hdp_cpu_mask;      /* HDP windows programmed over MMIO (the CP programs transient ones too) */
     bool shut_down;             /* threads and renderer already torn down (QEMU exiting) */
     VMChangeStateEntry *vmsh;
     bool cp_pred_skip;          /* SET_PREDICATION says: skip draws */

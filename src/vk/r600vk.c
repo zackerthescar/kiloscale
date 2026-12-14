@@ -493,6 +493,9 @@ r600vk *r600vk_create(const r600vk_host_iface *host, const r600vk_config *cfg)
     if (getenv("R600VK_CAPTURE_SC")) {
         sscanf(getenv("R600VK_CAPTURE_SC"), "%ux%u", &rv->cap_sc_w, &rv->cap_sc_h);
     }
+    if (getenv("R600VK_CAPTURE_CB")) {
+        sscanf(getenv("R600VK_CAPTURE_CB"), "%ux%u,%u", &rv->cap_cb_w, &rv->cap_cb_h, &rv->cap_skip);
+    }
     if (getenv("R600VK_CAPTURE_PS")) {
         rv->cap_ps = strtoull(getenv("R600VK_CAPTURE_PS"), NULL, 16);
     }

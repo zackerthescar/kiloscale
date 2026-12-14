@@ -160,25 +160,42 @@ void r600_hdp_update(R600State *s)
         uint64_t lo = (uint64_t)r600_rd(s, b) << 8;
         uint64_t hi = ((uint64_t)r600_rd(s, b + 4) << 8) | 0xff;
         uint64_t off = (uint64_t)r600_rd(s, b + 8) << 8;
+        uint32_t info = r600_rd(s, b + 12), size = r600_rd(s, b + 16);
+        uint32_t pitch_px, slice_px, rows, array, bpp;
         r600vk_surface sf;
-        uint64_t base_off;
 
-        if (!r600_rd(s, b + 12) || hi <= lo || hi >= s->vram_size) {
+        if (!(s->hdp_cpu_mask & (1u << i)) || !info || hi <= lo || hi >= s->vram_size || off + (hi - lo) >= s->vram_size) {
             continue;
         }
-        for (int c = 0; c < s->heads; c++) {
-            if (!r600_scanout_tiled_surface(s, c, &sf, &base_off) ||
-                base_off != off) {
-                continue;
-            }
-            want[n].active = true;
-            want[n].lo = lo;
-            want[n].vram_off = off;
-            want[n].vram_len = hi - lo + 1;
-            want[n].sf = sf;
-            n++;
-            break;
+        /* INFO: bits 4:1 array mode, bits 9:7 log2(bytes per pixel) (Apple hwSetDisplaySurface) */
+        array = (info >> 1) & 0xf;
+        bpp = 1u << ((info >> 7) & 7);
+        if (array != R600_ARRAY_2D_TILED_THIN1 && array != R600_ARRAY_1D_TILED_THIN1) {
+            continue;                   /* linear window: nothing to swizzle */
         }
+        /* size reg = CB_COLOR_SIZE-style: pitch tiles - 1 [9:0], slice tiles - 1 [29:10] */
+        pitch_px = ((size & 0x3ff) + 1) * 8;
+        slice_px = (((size >> 10) & 0xfffff) + 1) * 64;
+        rows = slice_px / pitch_px;
+        if (!rows || (uint64_t)pitch_px * bpp * rows > hi - lo + 1) {
+            rows = (hi - lo + 1) / (pitch_px * bpp);      /* window smaller than the declared slice */
+        }
+        if (rows < 8) {
+            continue;
+        }
+        memset(&sf, 0, sizeof(sf));
+        sf.gpu_addr = r600_fb_start(s) + off;
+        sf.width = pitch_px;
+        sf.height = rows;
+        sf.pitch_px = pitch_px;
+        sf.bpp = bpp;
+        sf.array_mode = array;
+        want[n].active = true;
+        want[n].lo = lo;
+        want[n].vram_off = off;
+        want[n].vram_len = hi - lo + 1;
+        want[n].sf = sf;
+        n++;
     }
 
     qemu_mutex_lock(&s->hdp_lock);

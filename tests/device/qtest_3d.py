@@ -300,7 +300,7 @@ def run_tests():
     q.wreg(0x6080, 1)                             # CRTC_CONTROL enable
     nbytes = SW * SH * 4
     lo, hi = S0 >> 8, (S0 + nbytes - 1) >> 8
-    q.wreg(0x2c14, lo); q.wreg(0x2c18, hi); q.wreg(0x2c1c, lo); q.wreg(0x2c20, 0x108)
+    q.wreg(0x2c14, lo); q.wreg(0x2c18, hi); q.wreg(0x2c1c, lo); q.wreg(0x2c20, 0x108); q.wreg(0x2c24, (SW // 8 - 1) | ((SW * SH // 64 - 1) << 10))
     pat = lambda x, y: 0xaa000000 | (y << 8) | x
     lin = b"".join(struct.pack("<I", pat(x, y)) for y in range(SH) for x in range(SW))
     q.write(BAR0 + S0, lin)

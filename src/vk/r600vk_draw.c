@@ -1870,7 +1870,12 @@ int r600vk_draw(r600vk *rv, const r600_draw *d)
     if (rv->capture_dir && rv->capture_count < rv->capture_max && d->struct_size == sizeof(*d)) {
         bool want;
 
-        if (rv->cap_sc_w) {
+        if (rv->cap_cb_w) {
+            uint32_t sz = DCTX(d, R_CB_COLOR0_SIZE), cp = (FLD(sz, 0, 10) + 1) * 8, ch = (FLD(sz, 10, 20) + 1) * 64 / cp;
+
+            want = cp == rv->cap_cb_w && ch == rv->cap_cb_h && FLD(DCTX(d, R_CB_COLOR0_INFO), 2, 6) != 0 &&
+                   rv->cap_match++ >= rv->cap_skip;
+        } else if (rv->cap_sc_w) {
             want = false;                       /* captured from draw_inner once the scissor is known */
         } else if (rv->cap_ps) {
             want = ((uint64_t)DCTX(d, R_SQ_PGM_START_PS) << 8) == rv->cap_ps;
