@@ -643,7 +643,7 @@ static rv_pipe *pipe_get(r600vk *rv, const rv_pipe_key *key, rv_shader *vs, rv_s
         .depthWriteEnable = key->depth_fmt && (dc & 4) ? VK_TRUE : VK_FALSE,
         /* EQUAL (second pass after a depth pre-pass) is not bit-exact across differently compiled vertex shaders on a host GPU:
          * accept anything not behind the pre-pass depth instead */
-        .depthCompareOp = FLD(dc, 4, 3) == 2 ? VK_COMPARE_OP_LESS_OR_EQUAL : (VkCompareOp)FLD(dc, 4, 3),
+        .depthCompareOp = (FLD(dc, 4, 3) == 2 && getenv("R600VK_EQUAL_AS_LEQUAL")) ? VK_COMPARE_OP_LESS_OR_EQUAL : (VkCompareOp)FLD(dc, 4, 3),
         .stencilTestEnable = has_stencil && (dc & 1) ? VK_TRUE : VK_FALSE,
         .front = sf, .back = sb, .maxDepthBounds = 1.0f,
     };

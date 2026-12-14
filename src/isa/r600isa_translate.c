@@ -413,7 +413,17 @@ static uint32_t bitcast(tctx *c, uint32_t type, uint32_t v)
 static uint32_t f_of(tctx *c, uint32_t u) { return bitcast(c, c->t_f32, u); }
 static uint32_t u_of(tctx *c, uint32_t f) { return bitcast(c, c->t_u32, f); }
 static uint32_t i_of(tctx *c, uint32_t u) { return bitcast(c, c->t_i32, u); }
-static uint32_t fop2(tctx *c, uint32_t op, uint32_t a, uint32_t b) { return R_(c, op, c->t_f32, a, b); }
+static uint32_t fop2(tctx *c, uint32_t op, uint32_t a, uint32_t b)
+{
+    uint32_t r = R_(c, op, c->t_f32, a, b);
+
+    /* R600 evaluates MUL/ADD/MULADD unfused and identically in every pass; keep the host GPU from fusing them in vertex
+     * shaders so positions are bit-identical between a depth pre-pass and the colour pass (depth EQUAL tests). */
+    if ((c->is_vs || c->is_gs) && (op == SPV_OP_FMul || op == SPV_OP_FAdd || op == SPV_OP_FSub)) {
+        SPVB_EMIT(&c->b, SPVB_SEC_ANNOT, SPV_OP_Decorate, r, SPV_DEC_NoContraction);
+    }
+    return r;
+}
 static uint32_t uop2(tctx *c, uint32_t op, uint32_t a, uint32_t b) { return R_(c, op, c->t_u32, a, b); }
 static uint32_t cmp(tctx *c, uint32_t op, uint32_t a, uint32_t b) { return R_(c, op, c->t_bool, a, b); }
 static uint32_t land(tctx *c, uint32_t a, uint32_t b)
@@ -3135,6 +3145,7 @@ static void setup_stage_io(tctx *c)
         spvb_emit(&c->b, SPVB_SEC_TYPES, SPV_OP_TypeStruct, nm + 1, w);
         decorate(c, st, SPV_DEC_Block, 0, 0);
         SPVB_EMIT(&c->b, SPVB_SEC_ANNOT, SPV_OP_MemberDecorate, st, 0, SPV_DEC_BuiltIn, SPV_BI_Position);
+        SPVB_EMIT(&c->b, SPVB_SEC_ANNOT, SPV_OP_MemberDecorate, st, 0, SPV_DEC_Invariant);
         SPVB_EMIT(&c->b, SPVB_SEC_ANNOT, SPV_OP_MemberDecorate, st, 1, SPV_DEC_BuiltIn, SPV_BI_PointSize);
         if (nm == 3) {
             SPVB_EMIT(&c->b, SPVB_SEC_ANNOT, SPV_OP_MemberDecorate, st, 2, SPV_DEC_BuiltIn, SPV_BI_ClipDistance);

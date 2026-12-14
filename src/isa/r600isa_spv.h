@@ -181,6 +181,8 @@
 #define SPV_SC_StorageBuffer 12
 #define SPV_SC_PhysicalStorageBuffer 5349
 #define SPV_DEC_Block 2
+#define SPV_DEC_Invariant 18
+#define SPV_DEC_NoContraction 42
 #define SPV_DEC_BuiltIn 11
 #define SPV_DEC_Location 30
 #define SPV_DEC_Binding 33
