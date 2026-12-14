@@ -106,7 +106,7 @@ int rv_mip_layout(const r600vk *rv, const rv_surf_key *k, rv_level *lv)
         lv[i].w = (k->w ? k->w : k->pitch_px) >> i ? (k->w ? k->w : k->pitch_px) >> i : 1;
         lv[i].h = py == 1 && (k->vtype == 1 || k->vtype == 5) ? 1 : (k->h >> i ? k->h >> i : 1);
         lv[i].d = is3d ? (layers >> i ? layers >> i : 1) : layers;
-        lv[i].pitch_px = ALIGN_UP(px, xalign);
+        lv[i].pitch_px = i == 0 && k->pitch_px > ALIGN_UP(px, xalign) ? k->pitch_px : ALIGN_UP(px, xalign);
         lv[i].nblk_y = ALIGN_UP(py, yalign);
         lv[i].slice_size = (uint64_t)lv[i].pitch_px * bpe * lv[i].nblk_y;
         lv[i].off = offset;

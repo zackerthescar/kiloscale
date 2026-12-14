@@ -137,6 +137,14 @@ uint32_t r600_reg_read(R600State *s, uint32_t off)
         goto out;
     }
     switch (off) {
+    case 0x6494:
+    case 0x6c94: {              /* DC_LUT_30_COLOR read port auto-increments too */
+        uint32_t idxreg = off - 0x0c, idx = r600_rd(s, idxreg) & 0xff;
+
+        val = s->lut[off == 0x6c94][idx];
+        r600_wr(s, idxreg, (idx + 1) & 0xff);
+        break;
+    }
     case R6_CONFIG_MEMSIZE:
     case R6_CONFIG_APER_SIZE:
         val = s->vram_size;
@@ -234,6 +242,15 @@ void r600_reg_write(R600State *s, uint32_t off, uint32_t val)
     }
     r600_trace_reg(s, true, off, val);
 
+    if (off == 0x6494 || off == 0x6c94) {
+        /* AVIVO_DC_LUT_30_COLOR: the write port auto-increments DC_LUT_RW_INDEX */
+        uint32_t idxreg = off - 0x0c, idx = r600_rd(s, idxreg) & 0xff;
+
+        s->lut[off == 0x6c94][idx] = val;
+        r600_wr(s, off, val);
+        r600_wr(s, idxreg, (idx + 1) & 0xff);
+        return;
+    }
     if (r600_display_reg_write(s, off, val)) {
         return;
     }

@@ -878,7 +878,16 @@ static int32_t s15(uint32_t v)
 /* scissor register pair -> rect; unset (0,0,0,0) = unlimited */
 static rect reg_rect(uint32_t tl, uint32_t br, int32_t wox, int32_t woy, bool use_offset)
 {
-    rect r = { s15(FLD(tl, 0, 15)), s15(FLD(tl, 16, 15)), s15(FLD(br, 0, 15)), s15(FLD(br, 16, 15)) };
+    /* Apple writes e.g. TL=0xc0000000 / BR=0x2000e000 (bits above the 14-bit magnitude set): the top-left value
+     * -16384 means "unclipped" and a negative bottom-right is really the low 14 bits (0x6000 -> 0x2000). */
+    int32_t tx = s15(FLD(tl, 0, 15)), ty = s15(FLD(tl, 16, 15)), bx = s15(FLD(br, 0, 15)), by = s15(FLD(br, 16, 15));
+    rect r;
+
+    tx = tx <= -16384 ? -32768 : tx;
+    ty = ty <= -16384 ? -32768 : ty;
+    bx = bx < 0 ? (int32_t)(FLD(br, 0, 14)) : bx;
+    by = by < 0 ? (int32_t)(FLD(br, 16, 14)) : by;
+    r = (rect){ tx, ty, bx, by };
 
     if (!tl && !br) {
         return (rect){ -32768, -32768, 32767, 32767 };
@@ -931,7 +940,7 @@ static int get_texture(r600vk *rv, const r600_draw *d, uint32_t res_id, rv_surf 
     {
         uint32_t base_lvl = FLD(res[4], 28, 4), last_lvl = FLD(res[5], 0, 4);
 
-        if (last_lvl > base_lvl && res[3]) {
+        if (last_lvl > base_lvl && res[3] && res[3] != res[2]) {
             uint32_t maxdim = w > h ? w : h, nlv = 1;
 
             while ((maxdim >> nlv) && nlv < 15) {
@@ -1046,6 +1055,7 @@ static int draw_inner(r600vk *rv, const r600_draw *d)
         return -1;
     }
     if (!d->num_indices || !d->num_instances) {
+        rv_log(rv, 2, "draw skipped: empty");
         return 0;
     }
     if (!prim_decode(d->prim_type, &pi)) {
@@ -1169,6 +1179,7 @@ static int draw_inner(r600vk *rv, const r600_draw *d)
     bool discard = !nrt && !zs;
 
     if (discard && !so_en) {
+        rv_log(rv, 2, "draw skipped: no render target / depth bound (nrt=%d)", nrt);
         return 0;
     }
     if (discard) {
@@ -1475,6 +1486,7 @@ static int draw_inner(r600vk *rv, const r600_draw *d)
         sc.extent.width = r.x1 - r.x0;
         sc.extent.height = r.y1 - r.y0;
         if (!sc.extent.width || !sc.extent.height) {
+            rv_log(rv, 2, "draw skipped: fully scissored out");
             return 0;       /* fully scissored out */
         }
     }
@@ -1699,11 +1711,16 @@ static void cap_blob(r600vk *rv, FILE *f, uint64_t addr, uint64_t len)
 
         fwrite(hdr, sizeof(hdr), 1, f);
         fwrite(buf, 1, len, f);
-    } else if (buf && len > 4096 && rv_read_gpu(rv, addr, buf, 4096)) {
-        uint64_t hdr[2] = { addr, 4096 };
+    } else if (buf) {
+        for (uint64_t l2 = len / 2; l2 >= 4096; l2 /= 2) {      /* guest mapping may be shorter than estimated */
+            if (rv_read_gpu(rv, addr, buf, l2)) {
+                uint64_t hdr[2] = { addr, l2 };
 
-        fwrite(hdr, sizeof(hdr), 1, f);
-        fwrite(buf, 1, 4096, f);
+                fwrite(hdr, sizeof(hdr), 1, f);
+                fwrite(buf, 1, l2, f);
+                break;
+            }
+        }
     }
     free(buf);
 }
@@ -1755,7 +1772,7 @@ static void capture_draw(r600vk *rv, const r600_draw *d)
         } else if (ty == 2) {
             uint64_t pitch = (FLD(res[0], 8, 11) + 1) * 8, h = FLD(res[1], 0, 13) + 1;
 
-            cap_blob(rv, f, (uint64_t)res[2] << 8, pitch * ((h + 31) & ~31ull) * 16);
+            cap_blob(rv, f, (uint64_t)res[2] << 8, pitch * ((h + 31) & ~31ull) * 4);
         }
     }
     if (d->kind == R600_DRAW_INDEXED) {
@@ -1820,7 +1837,12 @@ int r600vk_draw(r600vk *rv, const r600_draw *d)
         };
         char path[512];
 
-        if (FLD(info, 2, 6) == 26 && FLD(info, 12, 3) == 0) {
+        const char *fa = getenv("R600VK_DUMP_ADDR"), *fe = getenv("R600VK_DUMP_EVERY");
+        uint64_t want = fa ? strtoull(fa, NULL, 16) : 0;
+        uint32_t every = fe ? (uint32_t)atoi(fe) : 1;
+
+        if (FLD(info, 2, 6) == 26 && FLD(info, 12, 3) == 0 && (!want || want == s.gpu_addr) &&
+            (every <= 1 || rv->draw_seq % every == 0)) {
             snprintf(path, sizeof(path), "%s/draw%04u_%x.ppm", rv->dump_dir, rv->dump_count, (unsigned)s.gpu_addr);
             r600vk_dump_ppm(rv, path, &s, 32);
             rv->dump_count++;

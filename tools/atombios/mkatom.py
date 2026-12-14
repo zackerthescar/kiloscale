@@ -1309,6 +1309,10 @@ def build_rom(chip='rv630', vram_mb=256, subsys=(0x1002, 0x9588), rom_kb=64):
     put(0x48, struct.pack('<H', atom_hdr))
     # x86 init stub: xor ax,ax ; retf  (nothing to POST: device model has no legacy VGA BIOS)
     put(0x80, b'\x31\xc0\xcb')
+    # 0x6e: byte offset of the BIOS name string (Lion's ATI2600Controller::getBIOSInfo strncpy's 32 bytes
+    # from rom+rom[0x6e]; 0 => kIOReturnNoResources and the controller never starts)
+    put(0x6e, bytes([0x90]))
+    put(0x90, b'ATI Radeon HD 2600 XT\0')
     # --- PCIR (PCI 2.3 data structure, revision 0)
     put(0xb0, b'PCIR' + struct.pack('<HHHHBBBBHHBBH', 0x1002, ci['device'], 0, 0x18, 0, 0x00, 0x00, 0x03,
                                     blocks, 0, 0, 0x80, 0))

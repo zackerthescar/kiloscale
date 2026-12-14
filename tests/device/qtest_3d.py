@@ -262,6 +262,14 @@ def run_tests():
             print("".join("#" if read_pixel(RT, xx, yy, False) else "." for xx in range(0, 64)))
     check("copy: outside untouched", read_pixel(RT, 4, 4, False) == 0 and read_pixel(RT, 50, 50, False) == 0)
 
+    # ---- DC LUT write port auto-increments the index (Mac gamma code polls it) ----
+    q.wreg(0x6488, 5); q.wreg(0x6494, 0x11111111); q.wreg(0x6494, 0x22222222)
+    check("LUT: index auto-increments on 30_COLOR writes", q.rreg(0x6488) == 7, hex(q.rreg(0x6488)))
+    q.wreg(0x6c88, 0xff); q.wreg(0x6c94, 1)
+    check("LUT: D2 index wraps at 0x100", q.rreg(0x6c88) == 0, hex(q.rreg(0x6c88)))
+    q.wreg(0x6488, 6)
+    check("LUT: entries are stored (read port)", q.rreg(0x6494) == 0x22222222)
+
     # ---- HDP surface aperture: CPU sees a tiled scanout surface linearly through BAR0 ----
     S0, SW, SH = 0x180000, 64, 64                 # VRAM offset / size of the HDP surface
     DST = 0x1c0000
