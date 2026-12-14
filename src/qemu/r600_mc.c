@@ -86,6 +86,34 @@ bool r600_mc_xlate(R600State *s, uint64_t gpu_addr, uint64_t *addr,
             if (!(pte & R600_PTE_VALID)) {
                 static unsigned misses;
 
+                if (misses == 3 || misses == 600) {
+                    /* debug: how populated is the table? (valid entries per 512-entry group) */
+                    uint64_t groups[512] = { 0 }, total = 0, flagsum[16] = { 0 };
+                    uint64_t nent = (end - start + 1) >> 12, tvram;
+
+                    if (r600_vram_range(s, table_gpu, &tvram) && tvram + nent * 8 <= s->vram_size) {
+                        char line[1500];
+                        int w = 0;
+
+                        for (uint64_t k = 0; k < nent; k++) {
+                            uint64_t e = ldq_le_p(s->vram_ptr + tvram + k * 8);
+
+                            if (e & R600_PTE_VALID) {
+                                groups[k >> 9]++;
+                                total++;
+                            }
+                            flagsum[(e >> 0) & 15]++;
+                        }
+                        for (uint64_t g = 0; g < (nent >> 9) && w < 1300; g++) {
+                            if (groups[g]) {
+                                w += snprintf(line + w, sizeof(line) - w, " %" PRIx64 ":%" PRIu64, g << 9, groups[g]);
+                            }
+                        }
+                        qemu_log("r600: GART table dump: %" PRIu64 " entries, %" PRIu64 " valid; valid per 512-group:%s; low-nibble histogram:"
+                                 " %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64 " (0,1,2,3)\n", nent, total, line,
+                                 flagsum[0], flagsum[1], flagsum[2], flagsum[3]);
+                    }
+                }
                 if (misses++ < 64) {
                     qemu_log("r600: GART miss va=0x%" PRIx64 " page %" PRIu64 " pte@vram 0x%" PRIx64
                              " = 0x%016" PRIx64 " (table base 0x%" PRIx64 ")\n", gpu_addr,
@@ -127,12 +155,38 @@ static void watch_parse(void)
     }
 }
 
+/* debug=0x80: CPU-dirtied VRAM pages per 1 MiB bucket (all consumers of the KVM dirty log) */
+static uint32_t cpu_bucket[2048];
+
+static void stat_cpu_page(uint64_t page_off)
+{
+    cpu_bucket[(page_off >> 20) & 2047]++;
+}
+
+int r600_stat_buckets(char *buf, size_t n)
+{
+    int w = 0, shown = 0;
+
+    if (!buf) {
+        memset(cpu_bucket, 0, sizeof(cpu_bucket));
+        return 0;
+    }
+    for (int i = 0; i < 2048 && shown < 48; i++) {
+        if (cpu_bucket[i]) {
+            w += snprintf(buf + w, n - w, " %dM:%u", i, cpu_bucket[i]);
+            shown++;
+        }
+    }
+    return w;
+}
+
 /* debug: aggregate page-granular CPU writes into the watched range; flushed per fan-out */
 static unsigned watch_pages;
 static uint64_t watch_first, watch_last;
 
 void r600_watch_cpu_page(uint64_t page_off, const char *who)
 {
+    stat_cpu_page(page_off);
     watch_parse();
     if (watch_on && page_off < watch_off + watch_len && page_off + 4096 > watch_off) {
         if (!watch_pages++) {

@@ -136,6 +136,9 @@ typedef struct r600vk_host_iface {
      * out earlier (rate-limited), which shows up as stale textures.
      */
     void (*cpu_sync)(void *opaque, uint64_t vram_off, uint64_t len);
+    /* Optional.  Quiet probe: is the GPU virtual page containing gpu_addr currently mapped (VRAM or system)?
+     * Used for surfaces whose real extent is unknown so unmapped pages are skipped without error logs. */
+    bool (*gpu_mapped)(void *opaque, uint64_t gpu_addr);
     /*
      * Translate a GPU VA to an offset in `vram` (fast path).  Returns false if the address is not
      * VRAM-backed.  *contig_len = bytes contiguous from there (optional, may be NULL).

@@ -1206,6 +1206,8 @@ static int draw_inner(r600vk *rv, const r600_draw *d)
             off = rv->host.vram_size + base;
             gart = base;
         }
+        bool unbounded = false;
+
         pitch = (FLD(size, 0, 10) + 1) * 8;
         slice = (FLD(size, 10, 20) + 1) * 64;
         h = slice / pitch;
@@ -1236,6 +1238,7 @@ static int draw_inner(r600vk *rv, const r600_draw *d)
             }
             pitch = (w2 + 7) & ~7u;
             h = h2;
+            unbounded = true;
             if (rv->trace) {
                 rv_log(rv, 2, "render target %d: unbounded CB_COLOR_SIZE -> %ux%u from scissor/viewport", i, pitch, h);
             }
@@ -1245,6 +1248,9 @@ static int draw_inner(r600vk *rv, const r600_draw *d)
                                 .array_mode = FLD(info, 8, 4), .vkfmt = rtf[i].vk, .pack = RV_PACK_RAW, .perm = rtf[i].perm,
                                 .slice = FLD(info, 8, 4) <= 1 ? 0 : FLD(DCTX(d, 0x28080u + 4 * i), 0, 11),   /* linear: no slices */
                                 .swz = { 0, 0, 0, 0 } };
+        if (unbounded && gart) {
+            rq.key.flags |= RV_SURF_UNBOUNDED;
+        }
         rq.for_write = true;
         rq.gart_addr = gart;
         rt[i] = rv_surf_acquire(rv, &rq);

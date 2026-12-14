@@ -249,6 +249,7 @@ void r600_raise_irq(R600State *s);
 
 /* r600_mc.c */
 void r600_watch_cpu_page(uint64_t page_off, const char *who);
+int r600_stat_buckets(char *buf, size_t n);
 void r600_watch_cpu_flush(const char *who);
 void r600_watch_vram_written(uint64_t off, uint64_t len);
 extern __thread uint32_t r600_cur_op;   /* PM4 opcode / 0x1000|DMA cmd being executed (debug) */

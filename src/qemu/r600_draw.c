@@ -49,6 +49,14 @@ static bool host_gpu_to_vram(void *opaque, uint64_t gpu_addr, uint64_t *off,
     return false;
 }
 
+static bool host_gpu_mapped(void *opaque, uint64_t gpu_addr)
+{
+    uint64_t a;
+    bool v;
+
+    return r600_mc_xlate(opaque, gpu_addr, &a, &v);
+}
+
 static void host_vram_written(void *opaque, uint64_t vram_off, uint64_t len)
 {
     r600_watch_vram_written(vram_off, len);
@@ -124,6 +132,7 @@ r600vk *r600_rv_get(R600State *s)
             .gpu_to_vram = host_gpu_to_vram,
             .vram_written = host_vram_written,
             .cpu_sync = host_cpu_sync,
+            .gpu_mapped = host_gpu_mapped,
             .log = host_log,
         };
         r600vk_config cfg;

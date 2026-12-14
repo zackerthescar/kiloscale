@@ -14,6 +14,7 @@
 #include "r600isa.h"
 #include "r600_drawinfo.h"
 
+#define RV_SURF_UNBOUNDED (1u << 8)     /* surface key flag: extent guessed from scissor/viewport (guest declared 'unbounded') */
 #define RV_MAX_SURFS      192
 #define RV_MAX_SURF_BYTES (192ull << 20)    /* one surface, as laid out in guest memory */
 #define RV_MAX_IMG_BYTES  (2048ull << 20)   /* all cached images together */

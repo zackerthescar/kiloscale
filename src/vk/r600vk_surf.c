@@ -501,6 +501,29 @@ static bool gwb_pending_overlaps(const r600vk *rv, uint64_t off, uint64_t len)
     return false;
 }
 
+/* Read guest memory page by page: mapped pages from the guest, unmapped ones as zero, silently. */
+static void gart_read_quiet(r600vk *rv, uint64_t gaddr, uint8_t *dst, uint64_t len)
+{
+    uint64_t done = 0;
+
+    memset(dst, 0, len);
+    while (done < len) {
+        uint64_t chunk = 4096 - ((gaddr + done) & 4095);
+
+        chunk = chunk > len - done ? len - done : chunk;
+        if ((!rv->host.gpu_mapped || rv->host.gpu_mapped(rv->host.opaque, gaddr + done)) && rv->host.read_gpu_mem) {
+            rv->host.read_gpu_mem(rv->host.opaque, gaddr + done, dst + done, chunk);
+        }
+        done += chunk;
+    }
+}
+
+static bool gart_range_mapped(r600vk *rv, uint64_t gaddr, uint64_t len)
+{
+    return !rv->host.gpu_mapped || (rv->host.gpu_mapped(rv->host.opaque, gaddr) &&
+                                    rv->host.gpu_mapped(rv->host.opaque, gaddr + len - 1));
+}
+
 static int surf_upload(r600vk *rv, rv_surf *s, const uint8_t *src_override, bool no_upload)
 {
     const rv_surf_key *k = &s->key;
@@ -545,7 +568,9 @@ static int surf_upload(r600vk *rv, rv_surf *s, const uint8_t *src_override, bool
             if (!gbuf) {
                 return -1;
             }
-            if (!rv->host.read_gpu_mem || !rv_read_gpu_partial(rv, s->gart_addr, gbuf, s->size)) {
+            if ((k->flags & RV_SURF_UNBOUNDED) && rv->host.read_gpu_mem) {
+                gart_read_quiet(rv, s->gart_addr, gbuf, s->size);
+            } else if (!rv->host.read_gpu_mem || !rv_read_gpu_partial(rv, s->gart_addr, gbuf, s->size)) {
                 rv_log(rv, 1, "GART surface %#" PRIx64 " unreadable (+%" PRIu64 " bytes)", s->gart_addr, s->size);
                 memset(gbuf, 0, s->size);
             }
@@ -824,26 +849,19 @@ static int wb_one(r600vk *rv, rv_surf *s, bool force)
             apply_perm(rb, npx, k->perm, false);
         }
         if (s->gart_addr) {
-            uint8_t *gbuf = calloc(1, s->size);
-
-            if (!gbuf) {
-                return -1;
-            }
             if (rv->trace) {
                 rv_log(rv, 2, "writeback GART surf %#" PRIx64 " %ux%u mode %u (%" PRIu64 " bytes)", s->gart_addr,
                        k->pitch_px, k->h, k->array_mode, s->size);
             }
-            if (rv->host.read_gpu_mem) {
-                rv->host.read_gpu_mem(rv->host.opaque, s->gart_addr, gbuf, s->size);    /* keep padding bytes */
-            }
             if (s->snap) {
-                /* Merge: only bytes the GPU actually changed since the baseline go to guest memory; the CPU may have
-                 * rewritten the rest (it draws text/buttons into the same bitmap) and must not be overwritten with
-                 * stale image content. */
+                /* Merge, one 4 KiB block at a time: only blocks the GPU changed since the baseline are read, patched
+                 * (only the bytes it changed: the CPU may have rewritten the rest, e.g. text drawn into the same bitmap)
+                 * and written; blocks whose pages the guest has unmapped meanwhile are skipped instead of failing the
+                 * whole surface. */
                 uint8_t *tmp = malloc(s->size);
+                uint8_t blkbuf[4096];
 
                 if (!tmp) {
-                    free(gbuf);
                     return -1;
                 }
                 memcpy(tmp, s->snap, s->size);
@@ -854,23 +872,39 @@ static int wb_one(r600vk *rv, rv_surf *s, bool force)
                     if (!memcmp(tmp + blk, s->snap + blk, n)) {
                         continue;
                     }
-                    for (uint64_t b = blk; b < blk + n; b++) {
-                        if (tmp[b] != s->snap[b]) {
-                            gbuf[b] = tmp[b];
+                    if ((k->flags & RV_SURF_UNBOUNDED) && !gart_range_mapped(rv, s->gart_addr + blk, n)) {
+                        continue;           /* guessed extent reaches unmapped memory: never write back there */
+                    }
+                    memcpy(blkbuf, s->snap + blk, n);       /* if the read fails the baseline stands in for it */
+                    if (rv->host.read_gpu_mem) {
+                        rv->host.read_gpu_mem(rv->host.opaque, s->gart_addr + blk, blkbuf, n);
+                    }
+                    for (uint64_t bb = 0; bb < n; bb++) {
+                        if (tmp[blk + bb] != s->snap[blk + bb]) {
+                            blkbuf[bb] = tmp[blk + bb];
                         }
                     }
+                    if (rv->host.write_gpu_mem) {
+                        rv->host.write_gpu_mem(rv->host.opaque, s->gart_addr + blk, blkbuf, n);
+                    }
+                    memcpy(s->snap + blk, blkbuf, n);
                 }
                 free(tmp);
             } else {
+                uint8_t *gbuf = calloc(1, s->size);
+
+                if (!gbuf) {
+                    return -1;
+                }
+                if (rv->host.read_gpu_mem) {
+                    rv->host.read_gpu_mem(rv->host.opaque, s->gart_addr, gbuf, s->size);    /* keep padding bytes */
+                }
                 r600_surface_tile_slice(&rv->cfg, &d, gbuf, rb, k->pitch_px * k->bpp, k->slice);
+                if (rv->host.write_gpu_mem) {
+                    rv->host.write_gpu_mem(rv->host.opaque, s->gart_addr, gbuf, s->size);
+                }
+                free(gbuf);
             }
-            if (rv->host.write_gpu_mem) {
-                rv->host.write_gpu_mem(rv->host.opaque, s->gart_addr, gbuf, s->size);
-            }
-            if (s->snap) {
-                memcpy(s->snap, gbuf, s->size);
-            }
-            free(gbuf);
             s->valid = false;           /* guest memory may be modified behind our back: re-read next use */
         } else if (s->snap) {
             /* Three-way merge: bytes the GPU changed (image != snapshot taken at upload) go to VRAM, bytes it did not
@@ -1220,7 +1254,11 @@ rv_surf *rv_surf_acquire(r600vk *rv, const rv_surf_req *req)
         } else if (s->snap && !s->gart_addr) {
             memcpy(s->snap, (const uint8_t *)rv->host.vram + s->key.off, s->size);   /* refresh the baseline */
         } else if (s->snap && s->gart_addr && rv->host.read_gpu_mem) {
-            rv->host.read_gpu_mem(rv->host.opaque, s->gart_addr, s->snap, s->size);
+            if (s->key.flags & RV_SURF_UNBOUNDED) {
+                gart_read_quiet(rv, s->gart_addr, s->snap, s->size);
+            } else {
+                rv->host.read_gpu_mem(rv->host.opaque, s->gart_addr, s->snap, s->size);
+            }
         }
     }
     if (!rv->nomerge && req->for_write && !s->snap_buf && !s->snap && !req->src_override &&
@@ -1237,7 +1275,11 @@ rv_surf *rv_surf_acquire(r600vk *rv, const rv_surf_req *req)
         rv->host.read_gpu_mem) {
         s->snap = calloc(1, s->size);   /* baseline of the guest bytes the image was loaded from (GART writeback merge) */
         if (s->snap) {
-            rv->host.read_gpu_mem(rv->host.opaque, s->gart_addr, s->snap, s->size);
+            if (s->key.flags & RV_SURF_UNBOUNDED) {
+                gart_read_quiet(rv, s->gart_addr, s->snap, s->size);
+            } else {
+                rv->host.read_gpu_mem(rv->host.opaque, s->gart_addr, s->snap, s->size);
+            }
         }
     }
     if (!rv->nomerge && req->for_write && !s->snap && !s->snap_buf && !s->gart_addr && !req->src_override &&
