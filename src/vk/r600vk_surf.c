@@ -614,6 +614,9 @@ rv_surf *rv_surf_acquire(r600vk *rv, const rv_surf_req *req)
         }
     }
     s->stamp = ++rv->stamp;
+    if (rv->nocache && !req->for_write && !s->gpu_dirty && !req->src_override) {
+        s->valid = false;           /* debug: R600VK_NOCACHE=1 re-reads every texture from VRAM for each draw */
+    }
     /* Coherency with other cache entries over the same bytes. */
     if (!req->src_override) {
         for (int i = 0; i < RV_MAX_SURFS; i++) {

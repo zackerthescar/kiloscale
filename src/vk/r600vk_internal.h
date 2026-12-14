@@ -158,6 +158,7 @@ struct r600vk {
     uint64_t st_size, st_off;        /* upload staging: bump allocator, reset when the batch is submitted */
     bool st_coherent;
     bool has_provoking;
+    bool nocache;
     uint64_t img_bytes;
     bool occlusion_on;
     uint64_t samples_passed;
@@ -185,6 +186,8 @@ struct r600vk {
     const char *capture_dir;
     uint32_t capture_count, capture_max, capture_lo, capture_hi;
     uint64_t draw_seq;
+    uint32_t cap_sc_w, cap_sc_h;     /* R600VK_CAPTURE_SC=WxH: capture draws whose final scissor is this size */
+    uint64_t cap_ps;                 /* R600VK_CAPTURE_PS=<hex addr of the pixel shader> */
     uint32_t last_so_count[4];
     uint32_t dump_max, dump_count;
     /* stats */

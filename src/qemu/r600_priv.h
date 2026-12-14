@@ -117,6 +117,8 @@ struct R600State {
     R600HdpSurface hdp[R600_HDP_MAX];
     QemuMutex hdp_lock;
     bool hdp_active;
+    bool shut_down;             /* threads and renderer already torn down (QEMU exiting) */
+    VMChangeStateEntry *vmsh;
     bool cp_pred_skip;          /* SET_PREDICATION says: skip draws */
     bool occlusion_valid;       /* renderer provides sample counts */
     uint64_t pstat[11];         /* SAMPLE_PIPELINESTAT counters */

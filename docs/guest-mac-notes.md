@@ -130,6 +130,14 @@ bus. Keys: `model`, `device_type=ATY,RV630`, `name=display`, `ATY,DeviceID/Vendo
 * Snapshots (`qemu-img snapshot -l guest/images/sl.qcow2`): `clean-install`, `ssh-ready`; matching
   `OVMF_VARS-sl.clean.fd`, `OVMF_VARS-sl.ssh-ready.fd`.
 
+## SL ssh race (important when interpreting results)
+
+* On some SL boots launchd does not bind the `ssh` socket (com.openssh.sshd loaded, nothing listening on :22 ->
+  host sees "Connection reset"). Unloading/loading `/System/Library/LaunchDaemons/ssh.plist` fixes it. The SL image now
+  has `/Library/LaunchDaemons/com.kiloscale.sshfix.plist` (RunAtLoad: sleep 15, unload+load ssh.plist), snapshot
+  `ssh-fixed` (`OVMF_VARS-sl.ssh-fixed.fd`). An earlier report of an "SL display hang" was actually this ssh race.
+* Guest input gets laggy under load: type slowly (`q.type(..., delay=0.1)`), a delayed key-up causes autorepeat.
+
 ## Lion install (working procedure) and gotchas
 
 * **Boot the "Mac OS X Install ESD" OpenCore entry (not "Mac OS X Base System")** with `INSTALL=1 SMP=1`. That is the

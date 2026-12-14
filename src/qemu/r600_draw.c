@@ -62,7 +62,7 @@ static void host_log(void *opaque, int level, const char *msg)
 /* Create the renderer on first use (GB_TILING_CONFIG must be programmed). */
 r600vk *r600_rv_get(R600State *s)
 {
-    if (!s->accel || s->rv_failed) {
+    if (!s->accel || s->rv_failed || s->shut_down) {
         return NULL;
     }
     if (!s->rv) {

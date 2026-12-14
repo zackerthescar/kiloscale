@@ -487,8 +487,15 @@ r600vk *r600vk_create(const r600vk_host_iface *host, const r600vk_config *cfg)
     }
     rv->host = *host;
     rv->trace = getenv("R600VK_TRACE") != NULL;
+    rv->nocache = getenv("R600VK_NOCACHE") != NULL;
     rv->dump_dir = getenv("R600VK_DUMP_DIR");
     rv->capture_dir = getenv("R600VK_CAPTURE_DIR");
+    if (getenv("R600VK_CAPTURE_SC")) {
+        sscanf(getenv("R600VK_CAPTURE_SC"), "%ux%u", &rv->cap_sc_w, &rv->cap_sc_h);
+    }
+    if (getenv("R600VK_CAPTURE_PS")) {
+        rv->cap_ps = strtoull(getenv("R600VK_CAPTURE_PS"), NULL, 16);
+    }
     if (getenv("R600VK_CAPTURE_RANGE")) {
         sscanf(getenv("R600VK_CAPTURE_RANGE"), "%u-%u", &rv->capture_lo, &rv->capture_hi);
     }
@@ -498,6 +505,12 @@ r600vk *r600vk_create(const r600vk_host_iface *host, const r600vk_config *cfg)
         rv->cfg = *cfg;
     } else {
         rv->cfg.device_index = -1;
+    }
+    {
+        uint32_t np, nb, gs;
+
+        r600_cfg_geometry(&rv->cfg, &np, &nb, &gs);
+        rv_log(rv, 1, "tiling config: %u pipes, %u banks, group %u (from the host's GB_TILING_CONFIG at first draw)", np, nb, gs);
     }
     if (getenv("R600VK_VALIDATION")) {
         rv->cfg.flags |= R600VK_CFG_VALIDATION;

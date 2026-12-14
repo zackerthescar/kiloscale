@@ -17,8 +17,11 @@
 #include "hw/pci/pcie.h"
 #include "hw/pci/pci.h"
 #include "migration/vmstate.h"
+#include "system/runstate.h"
 #include "r600_priv.h"
 #include "r600_regnames.h"
+
+static void r600_vm_state_change(void *opaque, bool running, RunState state);
 
 /* ---- register classification ---------------------------------------------- */
 
@@ -637,6 +640,7 @@ static void r600_realize(PCIDevice *pdev, Error **errp)
     memory_region_init(&s->bar0, OBJECT(s), "r600.bar0", s->vram_size);
     memory_region_add_subregion(&s->bar0, 0, &s->vram);
     qemu_mutex_init(&s->hdp_lock);
+    s->vmsh = qemu_add_vm_change_state_handler(r600_vm_state_change, s);
 
     memory_region_init_io(&s->mmio, OBJECT(s), &r600_mmio_ops, s, "r600.mmio",
                           R600_MMIO_SIZE);
@@ -698,13 +702,34 @@ static void r600_realize(PCIDevice *pdev, Error **errp)
     r600_cp_init(s);
 }
 
+/*
+ * QEMU is going down (SIGTERM, quit): stop every thread that talks to the Vulkan driver and
+ * destroy the renderer *before* exit() runs the driver's atexit handlers / static
+ * destructors underneath them (that raced into a SIGSEGV with live GPU/fence/display threads).
+ */
+static void r600_vm_state_change(void *opaque, bool running, RunState state)
+{
+    R600State *s = opaque;
+
+    if (running || state != RUN_STATE_SHUTDOWN || s->shut_down) {
+        return;
+    }
+    s->shut_down = true;
+    r600_cp_exit(s);
+    r600_display_exit(s);
+    r600_draw_exit(s);
+}
+
 static void r600_exit(PCIDevice *pdev)
 {
     R600State *s = R600(pdev);
 
-    r600_cp_exit(s);
-    r600_display_exit(s);
-    r600_draw_exit(s);
+    qemu_del_vm_change_state_handler(s->vmsh);
+    if (!s->shut_down) {
+        r600_cp_exit(s);
+        r600_display_exit(s);
+        r600_draw_exit(s);
+    }
     msi_uninit(pdev);
     qemu_bh_delete(s->irq_bh);
     g_free(s->rom_data);

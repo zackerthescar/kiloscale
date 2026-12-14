@@ -100,6 +100,18 @@ int main(int argc, char **argv)
     h.gpu_to_vram = g2v;
     h.read_gpu_mem = rd;
     h.write_gpu_mem = wr;
+    if (hdr[3]) {
+        cfg.tiling_npipes = hdr[3] & 0xff;
+        cfg.tiling_nbanks = (hdr[3] >> 8) & 0xff;
+        cfg.tiling_group_size = ((hdr[3] >> 16) & 0xff) * 256;
+    }
+    for (int i = 2; i < argc; i++) {
+        if (!strncmp(argv[i], "-pipes=", 7)) {
+            cfg.tiling_npipes = atoi(argv[i] + 7);
+        } else if (!strncmp(argv[i], "-banks=", 7)) {
+            cfg.tiling_nbanks = atoi(argv[i] + 7);
+        }
+    }
     rv = r600vk_create(&h, &cfg);
     if (!rv) {
         return 1;

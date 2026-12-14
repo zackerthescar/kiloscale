@@ -1035,6 +1035,8 @@ static void trace_geometry(r600vk *rv, const r600_drawinfo *di, bool indexed, Vk
     rv_log(rv, 2, "%s", buf);
 }
 
+static void capture_draw(r600vk *rv, const r600_draw *d);
+
 static int draw_inner(r600vk *rv, const r600_draw *d)
 {
     prim_info pi;
@@ -1511,6 +1513,10 @@ static int draw_inner(r600vk *rv, const r600_draw *d)
             rv_log(rv, 2, "draw skipped: fully scissored out");
             return 0;       /* fully scissored out */
         }
+        if (rv->capture_dir && rv->cap_sc_w && sc.extent.width == rv->cap_sc_w && sc.extent.height == rv->cap_sc_h &&
+            rv->capture_count < rv->capture_max) {
+            capture_draw(rv, d);
+        }
     }
 
     /* ---- descriptors ---- */
@@ -1783,7 +1789,9 @@ static void capture_draw(r600vk *rv, const r600_draw *d)
 {
     char path[512];
     FILE *f;
-    uint32_t hdr[4] = { R6CAP_MAGIC, 1, sizeof(*d), 0 };
+    uint32_t np, nb, gsz;
+    r600_cfg_geometry(&rv->cfg, &np, &nb, &gsz);
+    uint32_t hdr[4] = { R6CAP_MAGIC, 1, sizeof(*d), np | nb << 8 | (gsz / 256) << 16 };
 
     snprintf(path, sizeof(path), "%s/cap%03u.r6cap", rv->capture_dir, rv->capture_count++);
     f = fopen(path, "wb");
@@ -1859,10 +1867,21 @@ int r600vk_draw(r600vk *rv, const r600_draw *d)
     int rc;
 
     rv->draw_seq++;
-    if (rv->capture_dir && rv->capture_count < rv->capture_max && d->struct_size == sizeof(*d) &&
-        (rv->capture_lo ? (rv->draw_seq >= rv->capture_lo && rv->draw_seq <= rv->capture_hi) :
-         (d->num_indices >= 100 || rv->capture_count < 2))) {
-        capture_draw(rv, d);
+    if (rv->capture_dir && rv->capture_count < rv->capture_max && d->struct_size == sizeof(*d)) {
+        bool want;
+
+        if (rv->cap_sc_w) {
+            want = false;                       /* captured from draw_inner once the scissor is known */
+        } else if (rv->cap_ps) {
+            want = ((uint64_t)DCTX(d, R_SQ_PGM_START_PS) << 8) == rv->cap_ps;
+        } else if (rv->capture_lo) {
+            want = rv->draw_seq >= rv->capture_lo && rv->draw_seq <= rv->capture_hi;
+        } else {
+            want = d->num_indices >= 100 || rv->capture_count < 2;
+        }
+        if (want) {
+            capture_draw(rv, d);
+        }
     }
     rc = draw_impl(rv, d);
 
