@@ -9,6 +9,7 @@
 # Env: QEMU=<binary>  R600=1  ROM=<file>  MEM=4G SMP=4  CMDLINE_EXTRA="radeon.dpm=1"
 #      BLACKLIST=0 (let udev autoload radeon; default blacklists, tests modprobe)  SSH_PORT=<auto-picked free port, printed and saved to results/ssh-port>  TIMEOUT=300  VRAM_MB=256
 #      GPU_OPTS=",vram_mb=512"  EXTRA_QEMU="..." (raw extra qemu args)
+#      SCOPE=0 disables the systemd-run memory cap scope (MEMMAX=8G default)
 #      ARCH=x86_64 (i686 guest: see docs/guest-linux-notes.md)
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -86,7 +87,12 @@ shot=$!
 trap 'kill $shot 2>/dev/null || true' EXIT
 mkdir -p "$run/vfs" "$run/shared" "$run/xchg"
 export NIX_VIRTIOFS_DIR=$run/vfs
-timeout "${TIMEOUT:-300}" "$bundle/bin/run-virtiofsd-qemu" \
+# lead's rule: every VM in its own memory-capped scope so a runaway QEMU is OOM-killed alone
+scope=()
+if [ "${SCOPE:-1}" != 0 ] && command -v systemd-run >/dev/null; then
+    scope=(systemd-run --user --scope --quiet -p "MemoryMax=${MEMMAX:-8G}" -p MemorySwapMax=0 --unit="guest-linux-$$")
+fi
+"${scope[@]}" timeout "${TIMEOUT:-300}" "$bundle/bin/run-virtiofsd-qemu" \
     --virtiofs-paths "nix-store:/nix/store:always:readonly" "results:$results:auto:readwrite" "repo:$root:auto:readonly" "shared:$run/shared:auto:readwrite" "xchg:$run/xchg:auto:readwrite" \
     -- "$QEMU" "${args[@]}" 2>"$results/host-stderr.log" || echo "qemu exited rc=$?" >&2
 if [ -n "${TEST:-}" ]; then

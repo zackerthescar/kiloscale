@@ -318,6 +318,13 @@ static void cp_set_predication(R600State *s, const uint32_t *p, uint32_t cnt)
         s->cp_pred_skip = false;
         return;
     }
+    if (op == 3) {              /* BOOL64: visible if the 64-bit value at addr is non-zero */
+        uint64_t v;
+
+        if (r600_gpu_read(s, gpu64(p[0], p[1] & 0xff), &v, 8)) {
+            visible = le64_to_cpu(v) != 0;
+        }
+    }
     if (op == 1 && s->occlusion_valid) {
         uint64_t sum = 0, addr = gpu64(p[0], p[1] & 0xff);
         uint64_t v[8];
@@ -440,6 +447,10 @@ static void cp_exec_pkt3(CpExec *x, uint32_t op, const uint32_t *p,
     case R6_PACKET3_PFP_SYNC_ME:
     case R6_PACKET3_START_3D_CMDBUF:
     case R6_PACKET3_MEM_SEMAPHORE:
+    case R6_PACKET3_STRMOUT_BASE_UPDATE:
+    case R6_PACKET3_SURFACE_BASE_UPDATE:
+    case R6_PACKET3_MPEG_INDEX:
+        break;
     case R6_PACKET3_SET_PREDICATION:
         cp_set_predication(s, p, cnt);
         break;
@@ -448,12 +459,9 @@ static void cp_exec_pkt3(CpExec *x, uint32_t op, const uint32_t *p,
     case R6_PACKET3_STRMOUT_BUFFER_UPDATE:
         cp_strmout_update(s, p, cnt);
         break;
-    case R6_PACKET3_STRMOUT_BASE_UPDATE:
-    case R6_PACKET3_SURFACE_BASE_UPDATE:
-    case R6_PACKET3_MPEG_INDEX:
-        break;
     case R6_PACKET3_INDIRECT_BUFFER:
     case R6_PACKET3_INDIRECT_BUFFER_MP:
+    case 0x3f:      /* R7xx-style INDIRECT_BUFFER (Mac Lion): same {addr_lo, addr_hi, size} body */
         if (cnt >= 3) {
             cp_run_ib(x, gpu64(p[0] & ~3u, p[1]), p[2] & 0xfffff);
         }

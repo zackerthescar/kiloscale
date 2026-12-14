@@ -15,6 +15,7 @@
 #   MEM=4G SMP=2 DISK=path VNC=:7 (unix socket if VNC=unix) HEADLESS=1 (default)
 #   BOOT_ARGS="..."        override OpenCore boot-args (default "-v keepsyms=1 debug=0x100 arch=<ARCH>")
 #   PICKER_TIMEOUT=N       OpenCore picker timeout in s (default 3 = auto-boot default entry; 0 with INSTALL=1)
+#   MEMORY_MAX=8G NO_SCOPE=1  QEMU runs under `systemd-run --user --scope -p MemoryMax=8G -p MemorySwapMax=0`
 #   EPHEMERAL=1            run with -snapshot: nothing is written to the disk images (collect.sh default)
 #   REBUILD_ESP=0          reuse the existing ESP image instead of regenerating it
 #   SNAP=name              start with -loadvm name (qcow2 internal snapshot)
@@ -94,4 +95,9 @@ args+=(-display "${DISPLAY_OPT:-none}")
 # shellcheck disable=SC2206
 args+=(${EXTRA:-})
 echo "$QEMU ${args[*]}" >&2
+# Lead's rule: every VM runs in its own memory-capped scope so a runaway QEMU is OOM-killed alone.
+if [ "${NO_SCOPE:-0}" != 1 ] && command -v systemd-run >/dev/null; then
+  exec systemd-run --user --scope --quiet -p MemoryMax="${MEMORY_MAX:-8G}" -p MemorySwapMax=0 \
+       --unit="guestmac-$OSNAME-$$" "$QEMU" "${args[@]}"
+fi
 exec "$QEMU" "${args[@]}"
