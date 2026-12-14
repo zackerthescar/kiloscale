@@ -63,6 +63,11 @@ static void host_vram_written(void *opaque, uint64_t vram_off, uint64_t len)
     r600_hdp_vram_written(opaque, vram_off, len);
 }
 
+static void host_vram_pending(void *opaque, uint64_t vram_off, uint64_t len, bool pending)
+{
+    r600_vram_pending(opaque, vram_off, len, pending);
+}
+
 /* The renderer is about to read [off, off+len) of VRAM: fold in CPU writes that the (rate-limited) dirty
  * fan-out has not delivered yet, so textures/buffers uploaded by the CPU just before a draw are not stale. */
 static void host_cpu_sync(void *opaque, uint64_t off, uint64_t len)
@@ -131,6 +136,7 @@ r600vk *r600_rv_get(R600State *s)
             .write_gpu_mem = host_write,
             .gpu_to_vram = host_gpu_to_vram,
             .vram_written = host_vram_written,
+            .vram_pending = s->fence_wb ? NULL : host_vram_pending,
             .cpu_sync = host_cpu_sync,
             .gpu_mapped = host_gpu_mapped,
             .log = host_log,
@@ -168,6 +174,7 @@ void r600_rv_reset(R600State *s)
     s->draws = s->draws_synced = s->draws_submitted = 0;
     s->last_point = 0;
     qemu_mutex_unlock(&s->rv_lock);
+    r600_trap_reset(s);
 }
 
 void r600_draw_init(R600State *s)

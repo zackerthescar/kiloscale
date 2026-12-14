@@ -65,3 +65,20 @@ tiles into a 1280x800 compose buffer, then a full-screen premultiplied-alpha lay
 (0xaaaa) present copy. The 256x36 tiles are window chrome (grey 0xec + black bottom line), not the menu bar, so that suspicion
 was wrong. Use `R600VK_DUMP_PRESENT` (+`DUMP_TEX36` for 256x36 textures) to look at GPU-resident images; still to find: which
 sampled surface carries the menu-bar items. Menu bar absence after `killall SystemUIServer` is a separate (unexplained) effect.
+
+
+## Recipe: OpenArena 0.8.8 on SL/Lion (what the numbers in the logs were measured with)
+
+Binary: official `openarena-0.8.8.zip` (SourceForge `downloads.sourceforge.net/project/oarena/openarena-0.8.8.zip`), universal
+`OpenArena.app/Contents/MacOS/openarena.ub` + `baseoa/*.pk3` packed into `guest/work/apps/oa.tar.gz` (tar paths `oa/OpenArena.app/...`,
+MacOS/* mode 755; build script: see git history of this section - a 20-line python zipfile->tarfile loop).
+
+    cmd='chmod +x ~/oa/OpenArena.app/Contents/MacOS/*; open ~/oa/OpenArena.app --args +set r_fullscreen 0 +set r_mode -1
+         +set r_customwidth 1024 +set r_customheight 640 +set s_initsound 0 +set com_introPlayed 1 +set cg_drawfps 1
+         +devmap oa_dm1 +addbot sarge 3 +addbot grunt 3 +addbot major 3; sleep 70'
+    PUSH_TAR=guest/work/apps/oa.tar.gz EXTRA_CMDS="$cmd" SETTLE=40 R600VK_STATS=1 guest/mac/collect.sh sl 1
+    (under: systemd-run --user --scope -p MemoryMax=8G -p MemorySwapMax=0 --unit=vulkan-x ...)
+
+FPS = the `cg_drawfps` counter in the top-right of `screen.png` (final screenshot, ~70 s after launch; bots keep playing, no
+timedemo). Draw/writeback statistics: `R600VK_STATS=1` -> `STATS ...` lines in qemu.log. `R600_DEVPROPS=,fence_wb=off` appends
+device properties to `-device r600` (guest/mac/run.sh). Lion: same with `collect.sh lion 1`.

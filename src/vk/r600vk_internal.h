@@ -225,7 +225,8 @@ struct r600vk {
     uint32_t last_so_count[4];
     uint32_t dump_max, dump_count;
     /* stats */
-    uint64_t n_draws, n_uploads, n_writebacks, n_pipes, n_shaders;
+    uint64_t n_draws, n_uploads, n_writebacks, n_pipes, n_shaders, n_writebacks_gpu;
+    uint64_t st_wbg_n, st_wbg_ns, st_wbc_n, st_wbc_ns, st_wbgart_n;
 };
 
 void rv_log(r600vk *rv, int level, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
@@ -256,6 +257,7 @@ typedef struct rv_surf_req {
     const uint8_t *src_override;  /* explicit backing bytes (tests), else NULL */
     uint64_t gart_addr;     /* surface lives in GART/system memory at this GPU VA (key.off = vram_size + addr) */
 } rv_surf_req;
+void rv_surf_set_dirty(r600vk *rv, rv_surf *s, bool dirty);
 rv_surf *rv_surf_acquire(r600vk *rv, const rv_surf_req *req);
 int rv_surf_writeback(r600vk *rv, rv_surf *s);
 void rv_cpu_sync(r600vk *rv, uint64_t off, uint64_t len);

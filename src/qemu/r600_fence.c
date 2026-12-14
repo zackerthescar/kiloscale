@@ -120,6 +120,9 @@ static void *fence_thread_fn(void *arg)
                 r600vk_sync_gart_upto(s->rv, op->point);
             }
             qemu_mutex_unlock(&s->rv_lock);
+            if (!s->fence_wb) {
+                r600_trap_barrier(s);       /* lazy write-back: pending VRAM pages trapped (or written back) */
+            }
             r600_hdp_sync_from_vram(s);     /* refresh CPU linear views of covered surfaces */
         }
         fence_exec(s, op);

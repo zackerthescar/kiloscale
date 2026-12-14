@@ -139,6 +139,14 @@ typedef struct r600vk_host_iface {
     /* Optional.  Quiet probe: is the GPU virtual page containing gpu_addr currently mapped (VRAM or system)?
      * Used for surfaces whose real extent is unknown so unmapped pages are skipped without error logs. */
     bool (*gpu_mapped)(void *opaque, uint64_t gpu_addr);
+    /* Optional.  VRAM coherency notification: pending=true when the GPU image of a VRAM-backed surface becomes newer than
+     * the VRAM bytes (called once per false->true transition, not per draw; [vram_off, vram_off+len) is the surface's
+     * whole byte range, a superset of what a later writeback will touch); pending=false when that surface has been
+     * written back (r600vk_sync/flush/scanout/eviction) or dropped because the CPU overwrote it.  Always the WHOLE
+     * surface extent, both ways.  Called synchronously on whatever thread is inside the r600vk_* call (draw: CP thread,
+     * sync: caller's thread) with the caller's serialisation lock (rv_lock) held, so the callback must not take it.
+     * GART-backed surfaces are never reported (their writeback is not lazy). */
+    void (*vram_pending)(void *opaque, uint64_t vram_off, uint64_t len, bool pending);
     /*
      * Translate a GPU VA to an offset in `vram` (fast path).  Returns false if the address is not
      * VRAM-backed.  *contig_len = bytes contiguous from there (optional, may be NULL).

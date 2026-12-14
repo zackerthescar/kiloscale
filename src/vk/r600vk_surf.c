@@ -572,7 +572,7 @@ static int surf_upload(r600vk *rv, rv_surf *s, const uint8_t *src_override, bool
         rv_barrier_all(rv);
         rv->n_uploads++;
         s->valid = true;
-        s->gpu_dirty = false;
+        rv_surf_set_dirty(rv, s, false);
         s->dy0 = s->dy1 = 0;
         s->src_hash = 0;
         s->hashed = false;
@@ -718,7 +718,7 @@ cpu_upload:
     free(gbuf);
     rv_barrier_all(rv);
     s->valid = true;
-    s->gpu_dirty = false;
+    rv_surf_set_dirty(rv, s, false);
     s->dy0 = s->dy1 = 0;
     s->src_hash = 0;
     s->hashed = false;
@@ -729,7 +729,37 @@ cpu_upload:
     return 0;
 }
 
+static int wb_one_impl(r600vk *rv, rv_surf *s, bool force);
+
 static int wb_one(r600vk *rv, rv_surf *s, bool force)
+{
+    struct timespec ta, tb;
+    uint64_t before = rv->n_writebacks_gpu;
+    int rc;
+
+    if (!rv->stats) {
+        return wb_one_impl(rv, s, force);
+    }
+    clock_gettime(CLOCK_MONOTONIC, &ta);
+    rc = wb_one_impl(rv, s, force);
+    clock_gettime(CLOCK_MONOTONIC, &tb);
+    {
+        uint64_t ns = (tb.tv_sec - ta.tv_sec) * 1000000000ull + (tb.tv_nsec - ta.tv_nsec);
+
+        if (rv->n_writebacks_gpu != before) {
+            rv->st_wbg_n++; rv->st_wbg_ns += ns;
+        } else {
+            rv->st_wbc_n++; rv->st_wbc_ns += ns;
+            if (s->gart_addr) rv->st_wbgart_n++;
+            if (rv->st_wbc_n % 500 == 1) {
+                rv_log(rv, 0, "STATS cpu-path writeback: vram %#" PRIx64 " %ux%u mode %u bpp %u pack %d snap %d snapbuf %d gart %d %.1f ms", s->key.off, s->key.pitch_px, s->key.h, s->key.array_mode, s->key.bpp, (int)s->key.pack, s->snap != NULL, s->snap_buf != NULL, s->gart_addr != 0, ns / 1e6);
+            }
+        }
+    }
+    return rc;
+}
+
+static int wb_one_impl(r600vk *rv, rv_surf *s, bool force)
 {
     const rv_surf_key *k = &s->key;
     uint64_t npx = (uint64_t)k->pitch_px * k->h;
@@ -801,7 +831,7 @@ static int wb_one(r600vk *rv, rv_surf *s, bool force)
                 o->valid = false;
             }
         }
-        s->gpu_dirty = false;
+        rv_surf_set_dirty(rv, s, false);
         s->dy0 = s->dy1 = 0;
         gwb_note(rv, k->off + span0, span1 - span0);
         if (rv->trace) {
@@ -809,6 +839,7 @@ static int wb_one(r600vk *rv, rv_surf *s, bool force)
                    k->off, k->pitch_px, k->h, k->array_mode, ya, yb, k->h, span0, span1 - span0);
         }
         rv->n_writebacks++;
+        rv->n_writebacks_gpu++;
         return 0;
     }
     if (rv_rb_reserve(rv, lin * 3 + 4096) || rv_cmd_begin(rv)) {
@@ -979,7 +1010,7 @@ static int wb_one(r600vk *rv, rv_surf *s, bool force)
             o->valid = false;
         }
     }
-    s->gpu_dirty = false;
+    rv_surf_set_dirty(rv, s, false);
     s->dy0 = s->dy1 = 0;
     if (!s->gart_addr && s->hashed) {
         s->src_hash = hash_bytes((const uint8_t *)rv->host.vram + k->off, s->size);   /* our own writeback is not 'stale' */
@@ -1010,6 +1041,17 @@ static int wb_one(r600vk *rv, rv_surf *s, bool force)
  * VRAM region as a 1280x800 target, small tiles and texture sources in turn).  Afterwards every overlapping image is
  * re-read from VRAM at next use.
  */
+void rv_surf_set_dirty(r600vk *rv, rv_surf *s, bool dirty)
+{
+    if (s->gpu_dirty == dirty) {
+        return;
+    }
+    s->gpu_dirty = dirty;
+    if (rv->host.vram_pending && !s->gart_addr) {
+        rv->host.vram_pending(rv->host.opaque, s->key.off, s->size, dirty);
+    }
+}
+
 int rv_surf_writeback(r600vk *rv, rv_surf *s)
 {
     struct timespec ta, tb;
@@ -1093,9 +1135,17 @@ void rv_cpu_sync(r600vk *rv, uint64_t off, uint64_t len)
 
 void rv_flush_range(r600vk *rv, uint64_t off, uint64_t len)
 {
+    /* A whole-VRAM sweep (fence write-back, wait_idle) leaves depth/stencil buffers alone: the CPU practically never reads
+     * them, and writing one back goes through the slow CPU path (~18 ms for 1024x768).  A narrower range that overlaps a
+     * depth buffer (CPU access, aliasing surface) still writes it back. */
+    bool sweep = len >= rv->host.vram_size / 2;
+
     for (int i = 0; i < RV_MAX_SURFS; i++) {
         rv_surf *s = &rv->surfs[i];
 
+        if (sweep && (s->key.flags & R600VK_SURF_DEPTH) && !s->gart_addr) {
+            continue;
+        }
         if (s->used && s->gpu_dirty && overlaps(s, off, len)) {
             rv_surf_writeback(rv, s);
         }
@@ -1132,7 +1182,7 @@ void rv_invalidate_range(r600vk *rv, uint64_t off, uint64_t len)
                        s->gpu_dirty ? " (DROPS unwritten GPU data)" : "");
             }
             s->valid = false;
-            s->gpu_dirty = false;
+            rv_surf_set_dirty(rv, s, false);
             s->dy0 = s->dy1 = 0;
         }
     }

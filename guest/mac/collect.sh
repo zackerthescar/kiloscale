@@ -58,6 +58,7 @@ if [ $up = 1 ]; then
     g 'sudo -n dmesg' > "$OUT/dmesg.txt" 2>&1
     g 'system_profiler SPDisplaysDataType SPPCIDataType' > "$OUT/sysprof-displays.txt" 2>&1
     g 'ls -la /Library/Logs/DiagnosticReports /Library/Logs/CrashReporter 2>/dev/null; sudo -n cat /Library/Logs/DiagnosticReports/*.crash /Library/Logs/DiagnosticReports/*.panic 2>/dev/null' > "$OUT/crashes.txt" 2>&1
+    [ -n "${PUSH_TAR:-}" ] && g "cd /Users/kiloscale && tar xzf -" < "$PUSH_TAR" > "$OUT/push.txt" 2>&1
     [ -n "${EXTRA_CMDS:-}" ] && g "$EXTRA_CMDS" > "$OUT/extra.txt" 2>&1
     echo "ssh collected" >&2
 else

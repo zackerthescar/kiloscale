@@ -1487,7 +1487,7 @@ have_extent:;
             rv_barrier_all(rv);
             vkCmdCopyImage(rv->cb, rt[0]->image, VK_IMAGE_LAYOUT_GENERAL, rt[1]->image, VK_IMAGE_LAYOUT_GENERAL, 1, &ic);
             rv_barrier_all(rv);
-            rt[1]->gpu_dirty = true;
+            rv_surf_set_dirty(rv, rt[1], true);
             rt[1]->valid = true;
             rt[1]->wstamp = ++rv->wseq;
             rt[1]->dy0 = 0;
@@ -2166,14 +2166,14 @@ have_extent:;
         }
         for (uint32_t i = 0; i < nrt; i++) {
             if (rt[i]) {
-                rt[i]->gpu_dirty = true;
+                rv_surf_set_dirty(rv, rt[i], true);
                 rt[i]->valid = true;
                 rt[i]->wstamp = ++rv->wseq;
                 rv_mark_rows(rt[i], &sc);
             }
         }
         if (zs) {
-            zs->gpu_dirty = true;
+            rv_surf_set_dirty(rv, zs, true);
             zs->valid = true;
             zs->wstamp = ++rv->wseq;
         }
@@ -2326,6 +2326,7 @@ int r600vk_draw(r600vk *rv, const r600_draw *d)
                    " (%.1f us each), uploads %" PRIu64 " (%.1f us each)", rv->st_draws, rv->st_draw_ns / 1e3 / rv->st_draws,
                    rv->st_sync_ns / 1e3 / rv->st_draws, rv->st_sync_n, rv->st_wb_n, rv->st_wb_n ? rv->st_wb_ns / 1e3 / rv->st_wb_n : 0.0,
                    rv->st_up_n, rv->st_up_n ? rv->st_up_ns / 1e3 / rv->st_up_n : 0.0);
+             rv_log(rv, 0, "STATS wb gpu-path %" PRIu64 " (%.1f us each) cpu-path %" PRIu64 " (%.1f us each, %" PRIu64 " gart)", rv->st_wbg_n, rv->st_wbg_n ? rv->st_wbg_ns / 1e3 / rv->st_wbg_n : 0.0, rv->st_wbc_n, rv->st_wbc_n ? rv->st_wbc_ns / 1e3 / rv->st_wbc_n : 0.0, rv->st_wbgart_n);
         }
     }
     return rc;

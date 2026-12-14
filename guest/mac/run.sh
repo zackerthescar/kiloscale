@@ -83,7 +83,7 @@ if [ "${INSTALL:-0}" = 1 ]; then
 fi
 if [ "${R600:-0}" != 0 ]; then
   [ -f "${ROMFILE:-}" ] || ROMFILE=
-  args+=(-device "r600,addr=0x4${ROMFILE:+,romfile=$ROMFILE}")
+  args+=(-device "r600,addr=0x4${ROMFILE:+,romfile=$ROMFILE}${R600_DEVPROPS:-}")
   [ "${R600}" = 2 ] && args+=(-vga none -device VGA,addr=0x1) || args+=(-vga none)
 else
   args+=(-vga none -device VGA,addr=0x1)
