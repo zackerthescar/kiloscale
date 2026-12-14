@@ -1057,6 +1057,9 @@ static int get_texture_real(r600vk *rv, const r600_draw *d, uint32_t res_id, rv_
     uint32_t dim = FLD(res[0], 0, 3);
 
     *tmp = false;
+    if (dim == 6 || dim == 7) {
+        dim = 1;                        /* 2D MSAA / reserved: sampled as plain single-sample 2D (LD/resolve copies) */
+    }
     if (FLD(res[6], 30, 2) != 2 || dim > 5) {
         return -1;                      /* MSAA / reserved: caller substitutes a dummy */
     }
@@ -1070,6 +1073,11 @@ static int get_texture_real(r600vk *rv, const r600_draw *d, uint32_t res_id, rv_
     rq.key.h = h;
     rq.key.pitch_px = pitch < w ? w : pitch;
     rq.key.bpp = f.bpp;
+    if (FLD(res[0], 3, 4) <= 1 && rv->cur_fbh && (uint64_t)rq.key.pitch_px * rq.key.h * f.bpp > (64u << 20)) {
+        /* a gigantic linear 'texture' used as a data array (LD with small coordinates): only the rows the draw can
+         * address matter - bound them by the render target's extent */
+        rq.key.h = rq.key.h > rv->cur_fbh ? rv->cur_fbh : rq.key.h;
+    }
     rq.key.array_mode = FLD(res[0], 3, 4);
     rq.key.vkfmt = f.vk;
     rq.key.pack = f.pack;
@@ -1185,6 +1193,63 @@ static void rv_mark_rows(rv_surf *s, const VkRect2D *sc)
     }
 }
 
+/* Apple's copy shaders take the quad corners from the first vertex-shader constants (C0..C3 = x,y,0,1). */
+static bool vtx_bbox_consts(const r600_draw *d, uint32_t *mx, uint32_t *my)
+{
+    const float *c = (const float *)d->alu_const[1];
+    float fx = 0, fy = 0;
+
+    for (int v = 0; v < 4; v++) {
+        float x = c[v * 4], y = c[v * 4 + 1];
+
+        if (!(x >= 0.0f && x < 16384.0f && y >= 0.0f && y < 16384.0f)) {
+            return false;
+        }
+        fx = x > fx ? x : fx;
+        fy = y > fy ? y : fy;
+    }
+    *mx = (uint32_t)ceilf(fx);
+    *my = (uint32_t)ceilf(fy);
+    return *mx && *my;
+}
+
+/* Bounding box (max x, max y in pixels, rounded up) of the first position attribute of the draw's vertices, for draws
+ * whose vertex shader passes window-space coordinates straight through.  false if implausible. */
+static bool vtx_bbox(r600vk *rv, const r600_draw *d, uint32_t *mx, uint32_t *my)
+{
+    const uint32_t *res = r600_res_c(d, R600_RES_FS_FIRST);
+    uint64_t base, bound = draw_vertex_bound(rv, d);
+    uint32_t stride = FLD(res[2], 8, 11), n, first;
+    float fx = 0, fy = 0;
+
+    if (FLD(res[6], 30, 2) != 3 || stride < 8 || !bound) {
+        return vtx_bbox_consts(d, mx, my);
+    }
+    base = res[0] | ((uint64_t)FLD(res[2], 0, 8) << 32);
+    {
+        int64_t b0 = (int32_t)DCTX(d, R_VGT_INDX_OFFSET);
+
+        first = b0 < 0 ? 0 : (uint32_t)b0;
+    }
+    if (first >= bound) {
+        return vtx_bbox_consts(d, mx, my);
+    }
+    n = bound - first > 64 ? first + 64 : (uint32_t)bound;
+    for (uint32_t v = first; v < n; v++) {
+        float xy[2];
+
+        if (!rv_read_gpu(rv, base + (uint64_t)v * stride, xy, 8) ||
+            !(xy[0] > -16384.0f && xy[0] < 16384.0f && xy[1] > -16384.0f && xy[1] < 16384.0f)) {
+            return vtx_bbox_consts(d, mx, my);
+        }
+        fx = xy[0] > fx ? xy[0] : fx;
+        fy = xy[1] > fy ? xy[1] : fy;
+    }
+    *mx = (uint32_t)ceilf(fx);
+    *my = (uint32_t)ceilf(fy);
+    return (*mx && *my) || vtx_bbox_consts(d, mx, my);
+}
+
 static int draw_inner(r600vk *rv, const r600_draw *d)
 {
     prim_info pi;
@@ -1226,9 +1291,24 @@ static int draw_inner(r600vk *rv, const r600_draw *d)
         rv_log(rv, 2, "draw skipped: empty");
         return 0;
     }
+    bool resolve = false;
+
     if (!prim_decode(d->prim_type, &pi)) {
-        rv_log(rv, 1, "unsupported primitive type %u", d->prim_type);
-        return -2;
+        if (d->prim_type == 0 && FLD(ccc, 4, 3) == 7) {
+            /* DI_PT_NONE with CB special op RESOLVE_BOX: MSAA resolve, CB_COLOR0 (source samples) -> CB_COLOR1.
+             * Surfaces are single-sampled here, so it is a plain copy, done below once the targets are acquired. */
+            resolve = true;
+            prim_decode(R600_PT_TRILIST, &pi);
+        } else if (d->prim_type == 0) {
+            rv_log(rv, 2, "draw with primitive type NONE (special op %u): skipped", FLD(ccc, 4, 3));
+            if (rv->cap_fail && rv->capture_dir && rv->capture_count < rv->capture_max) {
+                capture_draw(rv, d);
+            }
+            return 0;
+        } else {
+            rv_log(rv, 1, "unsupported primitive type %u", d->prim_type);
+            return -2;
+        }
     }
     if (zclear || sclear) {
         /* Hardware depth/stencil clear: emulate by forcing "always pass, write clear value". */
@@ -1299,12 +1379,27 @@ static int draw_inner(r600vk *rv, const r600_draw *d)
                 h2 = (uint32_t)(fabsf(vpf[3]) + fabsf(vpf[2]) + 0.5f);
             }
             if (w2 < 1 || w2 >= 8192 || h2 < 1 || h2 >= 8192) {
-                rv_log(rv, 1, "render target %d: unbounded size and no usable scissor/viewport (%ux%u)", i, w2, h2);
+                /* no scissor/viewport bound: the vertices are in window coordinates (VTE scale disabled), so the
+                 * rows the draw can touch follow from their bounding box; the row pitch is the declared maximum. */
+                uint32_t bx, by;
+
+                if (!(vtec & 1) && vtx_bbox(rv, d, &bx, &by) && by < 4096) {
+                    pitch = pitch ? pitch : 8192;
+                    h = by;
+                    unbounded = true;
+                    if (rv->trace) {
+                        rv_log(rv, 2, "render target %d: unbounded size -> pitch %u rows %u from vertex bbox (%u,%u)", i,
+                               pitch, h, bx, by);
+                    }
+                    goto have_extent;
+                }
+                rv_log(rv, 1, "render target %d: unbounded size and no usable scissor/viewport/vertices (%ux%u)", i, w2, h2);
                 return -3;
             }
             pitch = (w2 + 7) & ~7u;
             h = h2;
             unbounded = true;
+have_extent:;
             if (rv->trace) {
                 rv_log(rv, 2, "render target %d: unbounded CB_COLOR_SIZE -> %ux%u from scissor/viewport", i, pitch, h);
             }
@@ -1379,6 +1474,30 @@ static int draw_inner(r600vk *rv, const r600_draw *d)
                 }
             }
         }
+    }
+    rv->cur_fbh = fbh == UINT32_MAX ? 0 : fbh;
+    if (resolve) {
+        if (nrt >= 2 && rt[0] && rt[1] && rt[0]->key.w == rt[1]->key.w && rt[0]->key.h == rt[1]->key.h &&
+            rt[0]->key.vkfmt == rt[1]->key.vkfmt && rt[0] != rt[1] && !rv_cmd_begin(rv)) {
+            VkImageCopy ic = {
+                .srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
+                .extent = { rt[0]->key.w, rt[0]->key.h, 1 },
+            };
+
+            rv_barrier_all(rv);
+            vkCmdCopyImage(rv->cb, rt[0]->image, VK_IMAGE_LAYOUT_GENERAL, rt[1]->image, VK_IMAGE_LAYOUT_GENERAL, 1, &ic);
+            rv_barrier_all(rv);
+            rt[1]->gpu_dirty = true;
+            rt[1]->valid = true;
+            rt[1]->wstamp = ++rv->wseq;
+            rt[1]->dy0 = 0;
+            rt[1]->dy1 = rt[1]->key.h;
+            rv_log(rv, 2, "MSAA resolve %#" PRIx64 " -> %#" PRIx64 " (%ux%u)", rt[0]->key.off, rt[1]->key.off, rt[0]->key.w,
+                   rt[0]->key.h);
+        } else {
+            rv_log(rv, 1, "MSAA resolve: unsupported target pair (nrt %u)", nrt);
+        }
+        return 0;
     }
     uint32_t so_en = (DCTX(d, R_VGT_STRMOUT_EN) & 1) ? FLD(DCTX(d, R_VGT_STRMOUT_BUFFER_EN), 0, 4) : 0;
     bool discard = !nrt && !zs;
@@ -2192,6 +2311,8 @@ static int r600vk_draw_inner2(r600vk *rv, const r600_draw *d)
 
             want = cp == rv->cap_cb_w && ch == rv->cap_cb_h && FLD(DCTX(d, R_CB_COLOR0_INFO), 2, 6) != 0 &&
                    rv->cap_match++ >= rv->cap_skip;
+        } else if (rv->cap_fail) {
+            want = false;                       /* only failing draws, captured after the attempt */
         } else if (rv->cap_clip) {
             uint32_t ru = DCTX(d, 0x2820cu) & 0xffff;
 
@@ -2210,6 +2331,11 @@ static int r600vk_draw_inner2(r600vk *rv, const r600_draw *d)
         }
     }
     rc = draw_impl(rv, d);
+    if (rc < 0 && rv->capture_dir && rv->cap_fail && rv->capture_count < rv->capture_max && d->struct_size == sizeof(*d)) {
+        rv_log(rv, 1, "draw failed rc=%d prim=%u kind=%u n=%u inst=%u ps=%#x vs=%#x: capturing", rc, d->prim_type, d->kind,
+               d->num_indices, d->num_instances, DCTX(d, R_SQ_PGM_START_PS), DCTX(d, 0x28858u));
+        capture_draw(rv, d);
+    }
 
     if (rv->trace && d->struct_size == sizeof(*d)) {
         uint32_t info = DCTX(d, R_CB_COLOR0_INFO), size = DCTX(d, R_CB_COLOR0_SIZE);

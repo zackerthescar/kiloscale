@@ -170,7 +170,8 @@ struct r600vk {
     bool has_provoking;
     bool nocache, nohash, alias_reload;
     uint64_t stale_hits, wseq;
-    bool stats, nomerge, nobatch, no_cliprect, clip_winoff, cap_clip;
+    bool stats, nomerge, nobatch, no_cliprect, clip_winoff, cap_clip, cap_fail;
+    uint32_t cur_fbh;               /* framebuffer height of the draw being set up */
     uint64_t cur_vbound;            /* vertex-id bound (+1) of the draw being set up, 0 = unknown */
     /* GPU tiling (compute): see r600vk_surf.c */
     int tile_state;                  /* 0 = untried, 1 = ready, -1 = unavailable */
