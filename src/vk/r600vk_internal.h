@@ -259,6 +259,8 @@ typedef struct rv_surf_req {
 } rv_surf_req;
 void rv_surf_set_dirty(r600vk *rv, rv_surf *s, bool dirty);
 rv_surf *rv_surf_acquire(r600vk *rv, const rv_surf_req *req);
+bool rv_surf_cached_valid(r600vk *rv, const rv_surf_key *k);
+#define RV_SURF_BCDEC (1u << 9)      /* key.flags: S3TC/RGTC texture decoded to RGBA8 on the CPU; hw format in flags[15:10] */
 int rv_surf_writeback(r600vk *rv, rv_surf *s);
 void rv_cpu_sync(r600vk *rv, uint64_t off, uint64_t len);
 void rv_flush_range(r600vk *rv, uint64_t off, uint64_t len);

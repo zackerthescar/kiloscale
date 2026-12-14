@@ -105,14 +105,6 @@ typedef struct R600HdpSurface {
     uint8_t *shadow, *ref;
 } R600HdpSurface;
 
-#define R600_TRAPS 16
-typedef struct R600Trap {
-    struct R600State *s;
-    MemoryRegion mr;
-    uint64_t start, len;        /* VRAM byte range while active */
-    bool active;
-} R600Trap;
-
 /* One command ring executed by the GPU thread */
 typedef struct R600Draw R600Draw;
 
@@ -127,14 +119,6 @@ struct R600State {
     R600HdpSurface hdp[R600_HDP_MAX];
     QemuMutex hdp_lock;
     bool hdp_active;
-    /* lazy RT write-back (fence_wb=off), r600_trap.c */
-    QemuMutex trap_lock;
-    QemuCond trap_cond;
-    unsigned long *trap_pend, *trap_installed;   /* page bitmaps: GPU data newer than VRAM / MMIO trap installed */
-    QEMUBH *trap_bh;
-    uint64_t trap_req_gen, trap_done_gen;
-    R600Trap trap[R600_TRAPS];
-    uint32_t st_trap_hits, st_trap_installs, st_trap_fallbacks;
     struct R600Uvd *uvd;        /* UVD HLE worker (created on the first ring kick) */
     uint32_t st_predexec[256], st_pred_draws, st_predicate_set;
     uint32_t st_ih_try[256], st_ih_drop, st_irq_bh, st_eop_irq_ops, st_rptr_wr;   /* debug=0x80 statistics */
@@ -347,13 +331,6 @@ typedef struct R600FenceOp {
 void r600_fence_init(R600State *s);
 
 extern uint32_t r600_stat_rd[4096], r600_stat_wr[4096];
-
-/* r600_trap.c */
-void r600_trap_init(R600State *s);
-void r600_trap_exit(R600State *s);
-void r600_trap_reset(R600State *s);
-void r600_vram_pending(R600State *s, uint64_t off, uint64_t len, bool pending);
-void r600_trap_barrier(R600State *s);
 
 /* r600_uvd.c */
 typedef struct R600Uvd R600Uvd;

@@ -30,7 +30,7 @@ OSNAME=${OSNAME:?}
 MEM=${MEM:-4G}; SMP=${SMP:-$([ "$OSNAME" = lion ] && echo 1 || echo 2)}  # SL 10.6.3 panics with 4, Lion hung the installer with 2
 DISK=${DISK:-$IMG/$OSNAME.qcow2}
 VARS=$IMG/OVMF_VARS-$OSNAME.fd
-QMP=$IMG/$OSNAME.qmp
+QMP=${QMP:-$IMG/$OSNAME.qmp}
 OSK="ourhardworkbythesewordsguardedpleasedontsteal(c)AppleComputerInc"
 
 if [ "${R600:-0}" != 0 ]; then

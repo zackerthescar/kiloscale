@@ -1362,3 +1362,17 @@ rv_surf *rv_surf_acquire(r600vk *rv, const rv_surf_req *req)
     }
     return s;
 }
+
+
+/* True if a surface with exactly this key is cached and still reflects its source (no upload needed). */
+bool rv_surf_cached_valid(r600vk *rv, const rv_surf_key *k)
+{
+    for (int i = 0; i < RV_MAX_SURFS; i++) {
+        const rv_surf *c = &rv->surfs[i];
+
+        if (c->used && c->valid && !c->gpu_dirty && key_equal(&c->key, k)) {
+            return true;
+        }
+    }
+    return false;
+}

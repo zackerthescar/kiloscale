@@ -1046,6 +1046,171 @@ static int get_texture(r600vk *rv, const r600_draw *d, uint32_t res_id, rv_surf 
     return dummy_texture(rv, out);
 }
 
+
+/* ---- S3TC / RGTC (BC1..BC5) textures: decoded to RGBA8 on the CPU (level 0 only), cached like any texture ---- */
+
+static void bc_color_block(const uint8_t *b, uint8_t px[16][4], bool dxt1)
+{
+    uint16_t c0 = b[0] | b[1] << 8, c1 = b[2] | b[3] << 8;
+    uint8_t col[4][4];
+    uint32_t idx = b[4] | b[5] << 8 | b[6] << 16 | (uint32_t)b[7] << 24;
+
+    for (int i = 0; i < 2; i++) {
+        uint16_t c = i ? c1 : c0;
+        uint8_t r5 = (c >> 11) & 31, g6 = (c >> 5) & 63, b5 = c & 31;
+
+        col[i][0] = r5 << 3 | r5 >> 2; col[i][1] = g6 << 2 | g6 >> 4; col[i][2] = b5 << 3 | b5 >> 2; col[i][3] = 255;
+    }
+    if (c0 > c1 || !dxt1) {
+        for (int k = 0; k < 3; k++) {
+            col[2][k] = (2 * col[0][k] + col[1][k]) / 3;
+            col[3][k] = (col[0][k] + 2 * col[1][k]) / 3;
+        }
+        col[2][3] = col[3][3] = 255;
+    } else {
+        for (int k = 0; k < 3; k++) {
+            col[2][k] = (col[0][k] + col[1][k]) / 2;
+        }
+        col[2][3] = 255;
+        col[3][0] = col[3][1] = col[3][2] = col[3][3] = 0;
+    }
+    for (int i = 0; i < 16; i++) {
+        memcpy(px[i], col[(idx >> (2 * i)) & 3], 4);
+    }
+}
+
+static void bc_alpha_block(const uint8_t *b, uint8_t out[16])
+{
+    uint8_t a[8];
+    uint64_t bits = 0;
+
+    for (int i = 0; i < 6; i++) {
+        bits |= (uint64_t)b[2 + i] << (8 * i);
+    }
+    a[0] = b[0]; a[1] = b[1];
+    if (a[0] > a[1]) {
+        for (int i = 1; i < 7; i++) {
+            a[1 + i] = ((7 - i) * a[0] + i * a[1]) / 7;
+        }
+    } else {
+        for (int i = 1; i < 5; i++) {
+            a[1 + i] = ((5 - i) * a[0] + i * a[1]) / 5;
+        }
+        a[6] = 0; a[7] = 255;
+    }
+    for (int i = 0; i < 16; i++) {
+        out[i] = a[(bits >> (3 * i)) & 7];
+    }
+}
+
+static int get_texture_bc(r600vk *rv, const r600_draw *d, const uint32_t *res, uint32_t hw, rv_surf **out)
+{
+    uint32_t w = FLD(res[0], 19, 13) + 1, h = FLD(res[1], 0, 13) + 1;
+    uint32_t pitch = (FLD(res[0], 8, 11) + 1) * 8, mode = FLD(res[0], 3, 4);
+    uint32_t bw = (w + 3) / 4, bh = (h + 3) / 4, pb = pitch / 4 < bw ? bw : pitch / 4;
+    uint32_t bs = (hw == 49 || hw == 52) ? 8 : 16;
+    uint64_t base = (uint64_t)res[2] << 8, off, bytes;
+    rv_surf_req rq;
+    uint8_t *rgba = NULL;
+    r600vk_surface sd;
+
+    (void)d;
+    if (FLD(res[0], 0, 3) != 1 || mode > 4 || w * (uint64_t)h > (16u << 20) || !rv_vram_off(rv, base, &off, NULL)) {
+        return -1;
+    }
+    memset(&sd, 0, sizeof(sd));
+    sd.width = pb; sd.height = bh; sd.pitch_px = pb; sd.bpp = bs; sd.array_mode = mode;
+    bytes = r600_surface_size(&rv->cfg, &sd);
+    if (off + bytes > rv->host.vram_size) {
+        return -1;
+    }
+    memset(&rq, 0, sizeof(rq));
+    rq.key.off = off;
+    rq.key.w = w; rq.key.h = h; rq.key.pitch_px = w; rq.key.bpp = 4;
+    rq.key.vkfmt = FLD(res[4], 11, 1) ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
+    rq.key.flags = RV_SURF_BCDEC | (hw << 10);
+    for (int c = 0; c < 4; c++) {
+        static const VkComponentSwizzle ident[4] = { VK_COMPONENT_SWIZZLE_R, VK_COMPONENT_SWIZZLE_G,
+                                                     VK_COMPONENT_SWIZZLE_B, VK_COMPONENT_SWIZZLE_A };
+        rq.key.swz[c] = swz_map(FLD(res[4], 16 + 3 * c, 3), ident[c]);
+    }
+    rv_cpu_sync(rv, off, bytes);
+    rv_flush_range(rv, off, bytes);
+    if (rv_surf_cached_valid(rv, &rq.key)) {
+        static const uint8_t none[4] = { 0 };
+
+        rq.src_override = none;
+        *out = rv_surf_acquire(rv, &rq);
+        return *out ? 0 : -1;
+    }
+    rgba = malloc((uint64_t)w * h * 4);
+    if (!rgba) {
+        return -1;
+    }
+    for (uint32_t by = 0; by < bh; by++) {
+        for (uint32_t bx = 0; bx < bw; bx++) {
+            const uint8_t *blk = (const uint8_t *)rv->host.vram + off + r600_surface_offset(&rv->cfg, &sd, bx, by);
+            uint8_t px[16][4];
+
+            memset(px, 0, sizeof(px));
+            switch (hw) {
+            case 49:
+                bc_color_block(blk, px, true);
+                break;
+            case 50: {                  /* explicit 4-bit alpha */
+                bc_color_block(blk + 8, px, false);
+                for (int i = 0; i < 16; i++) {
+                    uint8_t a4 = (blk[i >> 1] >> ((i & 1) * 4)) & 15;
+
+                    px[i][3] = a4 << 4 | a4;
+                }
+                break;
+            }
+            case 51: {
+                uint8_t al[16];
+
+                bc_color_block(blk + 8, px, false);
+                bc_alpha_block(blk, al);
+                for (int i = 0; i < 16; i++) {
+                    px[i][3] = al[i];
+                }
+                break;
+            }
+            case 52: {                  /* RGTC1: red only */
+                uint8_t al[16];
+
+                bc_alpha_block(blk, al);
+                for (int i = 0; i < 16; i++) {
+                    px[i][0] = al[i]; px[i][3] = 255;
+                }
+                break;
+            }
+            default: {                  /* 53: RGTC2: red, green */
+                uint8_t r_[16], g_[16];
+
+                bc_alpha_block(blk, r_);
+                bc_alpha_block(blk + 8, g_);
+                for (int i = 0; i < 16; i++) {
+                    px[i][0] = r_[i]; px[i][1] = g_[i]; px[i][3] = 255;
+                }
+                break;
+            }
+            }
+            for (int i = 0; i < 16; i++) {
+                uint32_t x = bx * 4 + (i & 3), y = by * 4 + (i >> 2);
+
+                if (x < w && y < h) {
+                    memcpy(rgba + ((uint64_t)y * w + x) * 4, px[i], 4);
+                }
+            }
+        }
+    }
+    rq.src_override = rgba;
+    *out = rv_surf_acquire(rv, &rq);
+    free(rgba);
+    return *out ? 0 : -1;
+}
+
 static int get_texture_real(r600vk *rv, const r600_draw *d, uint32_t res_id, rv_surf **out, bool *tmp)
 {
     const uint32_t *res = r600_res_c(d, res_id);
@@ -1062,6 +1227,9 @@ static int get_texture_real(r600vk *rv, const r600_draw *d, uint32_t res_id, rv_
     }
     if (FLD(res[6], 30, 2) != 2 || dim > 5) {
         return -1;                      /* MSAA / reserved: caller substitutes a dummy */
+    }
+    if (FLD(res[1], 26, 6) >= 49 && FLD(res[1], 26, 6) <= 53) {
+        return get_texture_bc(rv, d, res, FLD(res[1], 26, 6), out);
     }
     if (!rv_tex_format(FLD(res[1], 26, 6), FLD(res[4], 8, 2), FLD(res[4], 0, 2) == 1,
                        FLD(res[4], 11, 1), &f)) {

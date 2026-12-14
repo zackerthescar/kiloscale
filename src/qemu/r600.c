@@ -718,7 +718,6 @@ static void r600_realize(PCIDevice *pdev, Error **errp)
     s->irq_bh = qemu_bh_new(r600_irq_bh, s);
     r600_ih_init(s);
     r600_draw_init(s);
-    r600_trap_init(s);
     r600_display_init(s, errp);
     if (*errp) {
         return;
@@ -757,7 +756,6 @@ static void r600_exit(PCIDevice *pdev)
         r600_display_exit(s);
         r600_draw_exit(s);
     }
-    r600_trap_exit(s);
     msi_uninit(pdev);
     qemu_bh_delete(s->irq_bh);
     g_free(s->rom_data);

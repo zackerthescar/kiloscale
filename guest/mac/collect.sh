@@ -14,7 +14,8 @@ set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 OSN=${1:-sl}; MODE=${2:-0}
-PORT=$([ "$OSN" = sl ] && echo 2222 || echo 2223)
+# pick a free host port unless SSH_PORT is given, so concurrent runs never collide
+PORT=${SSH_PORT:-$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')}
 TS=$(date +%Y%m%d-%H%M%S)
 OUT=$ROOT/guest/work/mac-results/$TS-$OSN-r600$MODE
 mkdir -p "$OUT"
@@ -25,10 +26,11 @@ SSH=(ssh -i "$ROOT/guest/work/ssh/id_rsa" -p "$PORT" -o StrictHostKeyChecking=no
 g() { "${SSH[@]}" "$@"; }
 
 cd "$ROOT"
-OSNAME=$OSN R600=$MODE EPHEMERAL=${EPHEMERAL:-1} bash "$HERE/run.sh" > "$OUT/qemu.log" 2>&1 &
+QMP=$OUT/qmp.sock
+export QMP
+SSH_PORT=$PORT OSNAME=$OSN R600=$MODE EPHEMERAL=${EPHEMERAL:-1} bash "$HERE/run.sh" > "$OUT/qemu.log" 2>&1 &
 QPID=$!
 trap 'kill $QPID 2>/dev/null' EXIT
-QMP=$ROOT/guest/images/$OSN.qmp
 
 shot() { python3 - "$QMP" "$1" <<'PY'
 import sys; sys.path.insert(0, "guest/common")
