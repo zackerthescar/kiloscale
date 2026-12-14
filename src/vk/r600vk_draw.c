@@ -388,7 +388,7 @@ static uint32_t build_indices(r600vk *rv, const r600_draw *d, const prim_info *p
     uint32_t n = d->num_indices, cnt = 0;
     uint32_t *src = NULL, *dst;
     uint32_t *idx;
-    uint64_t maxout = (uint64_t)n * 3 / 2 + 8;
+    uint64_t maxout = (uint64_t)n * 3 + 8;       /* QUADSTRIP: 6 indices per 2 vertices */
     void *p;
     uint64_t a;
 
@@ -2346,7 +2346,37 @@ static int r600vk_draw_inner2(r600vk *rv, const r600_draw *d)
         }
     }
     if (d->struct_size == sizeof(*d) && getenv("R600VK_BIGLOG")) {
-        static unsigned nbig;
+        static unsigned nbig, ncnt, hist[32][8];
+        uint32_t sz_ = DCTX(d, R_CB_COLOR0_SIZE);
+        {
+            uint32_t w_ = ((sz_ & 0x3ff) + 1) * 8, h_ = (((sz_ >> 10) & 0xfffff) + 1) * 64 / w_;
+            static uint32_t seen[64][2];
+            static int nseen;
+
+            if (h_ >= 18 && h_ <= 28 && w_ >= 64 && w_ <= 1300 && nseen < 64) {
+                int k_;
+
+                for (k_ = 0; k_ < nseen && !(seen[k_][0] == w_ && seen[k_][1] == h_); k_++) {
+                }
+                if (k_ == nseen) {
+                    seen[nseen][0] = w_; seen[nseen][1] = h_; nseen++;
+                    rv_log(rv, 1, "MENURT %ux%u cb0 %#x info %#x prim %u n %u", w_, h_, DCTX(d, R_CB_COLOR0_BASE) << 8, DCTX(d, R_CB_COLOR0_INFO), d->prim_type, d->num_indices);
+                }
+            }
+        }
+
+        if (sz_ == 0x5efc4f || sz_ == 0x5ffc4f || (((sz_ & 0x3ff) + 1) * 8 == 640)) {
+            uint32_t b_ = d->num_indices < 5 ? 0 : d->num_indices < 20 ? 1 : d->num_indices < 100 ? 2 : d->num_indices < 500 ? 3 : 4;
+
+            hist[d->prim_type & 31][b_]++;
+            if (++ncnt % 300 == 0) {
+                for (int p_ = 0; p_ < 32; p_++) {
+                    if (hist[p_][0] + hist[p_][1] + hist[p_][2] + hist[p_][3] + hist[p_][4]) {
+                        rv_log(rv, 1, "HIST prim %d: <5:%u <20:%u <100:%u <500:%u big:%u (kind %u)", p_, hist[p_][0], hist[p_][1], hist[p_][2], hist[p_][3], hist[p_][4], d->kind);
+                    }
+                }
+            }
+        }
 
         if (d->num_indices >= 150 && nbig++ < 40) {
             rv_log(rv, 1, "BIG draw prim %u n %u kind %u inst %u cb0 %#x size %#x z %#x ctl %#x ps %#x", d->prim_type, d->num_indices,

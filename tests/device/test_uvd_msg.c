@@ -51,7 +51,7 @@ int main(int argc, char **argv)
         CHECK(r600_uvd_find_slices(bs, nb, pic) == 0);
         CHECK(pic->num_slices == 1 && pic->slices[0].offset == 0 && pic->slices[0].size == pic->bitstream_size);
         CHECK(!pic->field_pic && pic->frame_num == (uint32_t)(k - 3));
-        CHECK(k == 3 ? (pic->idr && pic->num_refs == 0) : (!pic->idr && pic->num_refs == 1));
+        CHECK(k == 3 ? (pic->idr && pic->num_refs == 0) : (!pic->idr && pic->num_refs >= 1));
         free(pic); free(m); free(bs);
     }
     printf(fails ? "RESULT: FAIL %d\n" : "RESULT: ALL PASS\n", fails);

@@ -145,6 +145,25 @@ static void vblank_fire(void *opaque)
         char pe[300];
         int pn = 0;
 
+        {
+            static uint32_t prev_rd[4096], prev_wr[4096];
+            char rb[400];
+            int rn = 0;
+
+            rb[0] = 0;
+            for (int i = 0; i < 4096; i++) {
+                uint32_t dr = r600_stat_rd[i] - prev_rd[i], dw = r600_stat_wr[i] - prev_wr[i];
+
+                if ((dr > 2000 || dw > 2000) && rn < (int)sizeof(rb) - 40) {
+                    rn += snprintf(rb + rn, sizeof(rb) - rn, " 0x%x:r%u/w%u", i * 4, dr, dw);
+                }
+                prev_rd[i] = r600_stat_rd[i];
+                prev_wr[i] = r600_stat_wr[i];
+            }
+            if (rn) {
+                qemu_log("r600 STAT hot regs per 2s:%s\n", rb);
+            }
+        }
         pe[0] = 0;
         for (int i = 0; i < 256; i++) {
             if (s->st_predexec[i]) {

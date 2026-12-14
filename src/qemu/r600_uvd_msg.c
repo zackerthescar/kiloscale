@@ -333,21 +333,10 @@ int r600_uvd_find_slices(const uint8_t *data, uint32_t size, r600_uvd_h264_pic *
     }
     pic->num_slices = ns;
 
-    /* reference list: entries up to the first "zero" entry after index 0 (the VA frontend resets the
-     * first invalid entry to 0/0/0 and stops; later entries are stale); an IDR has no references */
-    if (pic->idr) {
-        pic->num_refs = 0;
-    } else {
-        uint32_t n = 0;
-
-        for (n = 0; n < pic->num_refs && n < pic->seq.num_ref_frames; n++) {
-            const r600_uvd_h264_ref *r = &pic->refs[n];
-
-            if (n > 0 && r->frame_num == 0 && r->poc[0] == 0 && r->poc[1] == 0) {
-                break;
-            }
-        }
-        pic->num_refs = n;
-    }
+    /* Reference list: the VA frontend fills entries in DPB order, resets the first unused entry to
+     * 0/0/0 and leaves STALE values behind it, so the true count cannot be told from the message
+     * alone (an IDR with frame_num 0 / POC 0 looks like a terminator).  Hand all candidates
+     * (max_num_ref_frames) to the device, which knows its DPB; an IDR picture has no references. */
+    pic->num_refs = pic->idr ? 0 : (pic->num_refs < pic->seq.num_ref_frames ? pic->num_refs : pic->seq.num_ref_frames);
     return ns ? 0 : -ENOENT;
 }

@@ -393,19 +393,36 @@ static int uvd_map_slots(UvdSession *se, r600_uvd_h264_pic *pic)
     if (pic->idr) {
         memset(se->slot, 0, sizeof(se->slot));
     }
-    for (uint32_t i = 0; i < pic->num_refs; i++) {
-        r600_uvd_h264_ref *r = &pic->refs[i];
+    {
+        uint32_t used = 0, matched = 0, n = pic->num_refs;
 
-        r->valid = false;
         for (int k = 0; k < UVD_SLOTS; k++) {
-            if (se->slot[k].used && !keep[k] && se->slot[k].frame_num == r->frame_num &&
-                (se->slot[k].poc[0] == r->poc[0] || se->slot[k].poc[1] == r->poc[1] ||
-                 r->poc[0] == 0x7fffffff || r->poc[1] == 0x7fffffff)) {
-                r->dpb_idx = k;
-                r->valid = true;
-                keep[k] = true;
-                break;
+            used += se->slot[k].used;
+        }
+        pic->num_refs = 0;
+        for (uint32_t i = 0; i < n && matched < used; i++) {
+            const r600_uvd_h264_ref *r = &pic->refs[i];
+            int found = -1;
+
+            for (int k = 0; k < UVD_SLOTS && found < 0; k++) {
+                if (se->slot[k].used && !keep[k] && se->slot[k].frame_num == r->frame_num &&
+                    (se->slot[k].poc[0] == r->poc[0] || se->slot[k].poc[1] == r->poc[1] ||
+                     r->poc[0] == 0x7fffffff || r->poc[1] == 0x7fffffff)) {
+                    found = k;
+                }
             }
+            if (found < 0) {
+                if (i > 0 && r->frame_num == 0 && r->poc[0] == 0 && r->poc[1] == 0) {
+                    break;                          /* terminator: the rest is stale */
+                }
+                continue;                           /* not in our DPB (lost/non-existing) */
+            }
+            pic->refs[pic->num_refs] = *r;
+            pic->refs[pic->num_refs].dpb_idx = found;
+            pic->refs[pic->num_refs].valid = true;
+            pic->num_refs++;
+            keep[found] = true;
+            matched++;
         }
     }
     /* second field of a frame already in the DPB goes into the same slot */
@@ -480,7 +497,7 @@ static void uvd_do_decode(R600State *s, UvdOp *op)
 
     r = r600vk_video_decode_h264(se->video, pic, &fb);
     int64_t t_dec = qemu_clock_get_ms(QEMU_CLOCK_REALTIME) - t0;
-    se->slot[cur] = (UvdSlot){ .used = pic->is_reference || true, .frame_num = pic->frame_num,
+    se->slot[cur] = (UvdSlot){ .used = pic->is_reference, .frame_num = pic->frame_num,
                                .poc = { pic->curr_poc[0], pic->curr_poc[1] }, .seq = ++se->decode_no };
     if (s->debug & R600_DBG_UVD) {
         qemu_log("r600: UVD decode h264 %ux%u frame_num=%u idr=%d ref=%d slices=%u refs=%u slot=%d -> %d (status %d) "
@@ -599,6 +616,15 @@ static void uvd_kick(R600State *s)
 
 /* ---- register interface ------------------------------------------------------------------------ */
 
+static void uvd_reg_log(R600State *s, bool wr, uint32_t off, uint32_t val)
+{
+    static unsigned n;
+
+    if ((s->debug & R600_DBG_UVD) && n++ < 400) {
+        qemu_log("r600: UVD reg %s 0x%04x = 0x%08x\n", wr ? "W" : "R", off, val);
+    }
+}
+
 bool r600_uvd_reg_read(R600State *s, uint32_t off, uint32_t *val)
 {
     if (off == 0x7e0) {                       /* CG_UPLL_FUNC_CNTL: control request acknowledged */
@@ -613,11 +639,13 @@ bool r600_uvd_reg_read(R600State *s, uint32_t off, uint32_t *val)
         /* bit 1: VCPU booted (run set, not held in reset) */
         *val = ((r600_rd(s, R6_UVD_VCPU_CNTL) & (1u << 9)) &&
                 !(r600_rd(s, R6_UVD_SOFT_RESET) & R6_VCPU_SOFT_RESET)) ? 0x2 : 0;
-        return true;
+        break;
     default:
         *val = r600_rd(s, off);
-        return true;
+        break;
     }
+    uvd_reg_log(s, false, off, *val);
+    return true;
 }
 
 bool r600_uvd_reg_write(R600State *s, uint32_t off, uint32_t val)
@@ -626,6 +654,7 @@ bool r600_uvd_reg_write(R600State *s, uint32_t off, uint32_t val)
         return false;
     }
     r600_wr(s, off, val);
+    uvd_reg_log(s, true, off, val);
     switch (off) {
     case R6_UVD_RBC_RB_WPTR:
         uvd_kick(s);

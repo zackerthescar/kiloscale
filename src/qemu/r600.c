@@ -126,11 +126,14 @@ static uint32_t r600_gpu_clock(void)
     return (uint32_t)(qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) / 10);
 }
 
+uint32_t r600_stat_rd[4096], r600_stat_wr[4096];   /* debug=0x80: per-register access counts (reg>>2 & 0xfff... hashed) */
+
 uint32_t r600_reg_read(R600State *s, uint32_t off)
 {
     uint32_t val;
 
     off &= ~3u;
+    r600_stat_rd[(off >> 2) & 4095]++;
     if (off >= R600_REG_SPACE) {
         qemu_log_mask(LOG_GUEST_ERROR, "r600: read beyond register space 0x%x\n",
                       off);
@@ -214,6 +217,10 @@ uint32_t r600_reg_read(R600State *s, uint32_t off)
     case 0x7af8:    /* LVTMA_PWRSEQ_STATE: sequencer done (bit 4) once powered; no timeout in the kext */
         val = r600_rd(s, off) | 0x10;
         break;
+    case 0x1470:    /* VM_CONTEXT0_REQUEST_RESPONSE: invalidation requests complete at once (RESPONSE_TYPE = 1),
+                     * the guest polls this register up to usec_timeout (100k) times after every TLB flush */
+        val = (r600_rd(s, off) & ~0xf0u) | 0x10;
+        break;
     case 0x450:     /* P1PLL_CNTL / P2PLL_CNTL: PLLs always report lock (bits 21:20) */
     case 0x454:
         val = r600_rd(s, off) | 0x00300000;
@@ -242,6 +249,7 @@ static void r600_scratch_wb(R600State *s, uint32_t idx, uint32_t val)
 void r600_reg_write(R600State *s, uint32_t off, uint32_t val)
 {
     off &= ~3u;
+    r600_stat_wr[(off >> 2) & 4095]++;
     if (off >= R600_REG_SPACE) {
         qemu_log_mask(LOG_GUEST_ERROR, "r600: write beyond register space "
                       "0x%x\n", off);

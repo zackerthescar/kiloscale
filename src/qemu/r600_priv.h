@@ -330,6 +330,8 @@ typedef struct R600FenceOp {
 
 void r600_fence_init(R600State *s);
 
+extern uint32_t r600_stat_rd[4096], r600_stat_wr[4096];
+
 /* r600_uvd.c */
 typedef struct R600Uvd R600Uvd;
 bool r600_uvd_reg_read(R600State *s, uint32_t off, uint32_t *val);

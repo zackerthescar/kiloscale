@@ -1,6 +1,6 @@
 { config, lib, pkgs, modulesPath, ... }:
 {
-  imports = [ "${modulesPath}/virtualisation/qemu-vm.nix" ];
+  imports = [ "${modulesPath}/virtualisation/qemu-vm.nix" ./mesa-uvd.nix ];
 
   system.stateVersion = "25.11";
   nixpkgs.config.allowUnfree = true;
