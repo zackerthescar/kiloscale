@@ -67,6 +67,10 @@ int r600vk_copy(r600vk *rv, uint64_t dst, uint64_t src, uint64_t len)
         memmove((uint8_t *)rv->host.vram + doff, (uint8_t *)rv->host.vram + soff, len);
         return 0;
     }
+    if (len > (256ull << 20)) {
+        rv_log(rv, 0, "copy of %" PRIu64 " bytes refused", len);
+        return -1;
+    }
     tmp = malloc(len);
     if (!tmp) {
         return -1;
@@ -101,7 +105,7 @@ int r600vk_fill(r600vk *rv, uint64_t dst, uint32_t value, uint64_t len)
         return 0;
     }
     {
-        uint32_t *tmp = malloc(len + 4);
+        uint32_t *tmp = len > (256ull << 20) ? NULL : malloc(len + 4);
 
         if (!tmp) {
             return -1;
@@ -136,7 +140,7 @@ int r600vk_blit(r600vk *rv, const r600vk_surface *dst, int32_t dx, int32_t dy,
     dp = (uint8_t *)rv->host.vram + doff;
     rv_invalidate_range(rv, doff, r600_surface_size(&rv->cfg, dst));
     /* gather first to be safe for overlapping surfaces */
-    uint8_t *tmp = malloc((uint64_t)w * h * bpp);
+    uint8_t *tmp = (uint64_t)w * h * bpp > (256ull << 20) ? NULL : malloc((uint64_t)w * h * bpp);
 
     if (!tmp) {
         return -1;
@@ -217,7 +221,7 @@ int r600vk_sync_gart(r600vk *rv)
 int r600vk_dump_ppm(r600vk *rv, const char *path, const r600vk_surface *s, uint32_t fmt_bpp_bits)
 {
     uint32_t pitch = s->width * 4;
-    uint8_t *px = malloc((uint64_t)pitch * s->height);
+    uint8_t *px = (uint64_t)pitch * s->height > (256ull << 20) ? NULL : malloc((uint64_t)pitch * s->height);
     FILE *f;
     int ret;
 

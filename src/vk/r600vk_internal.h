@@ -14,6 +14,9 @@
 #include "r600_drawinfo.h"
 
 #define RV_MAX_SURFS      192
+#define RV_MAX_SURF_BYTES (192ull << 20)    /* one surface, as laid out in guest memory */
+#define RV_MAX_IMG_BYTES  (2048ull << 20)   /* all cached images together */
+#define RV_MAX_STAGING    (640ull << 20)
 #define RV_MAX_PIPES      256
 #define RV_MAX_SHADERS    256
 #define RV_MAX_SAMPLERS   128
@@ -155,6 +158,7 @@ struct r600vk {
     uint64_t st_size, st_off;        /* upload staging: bump allocator, reset when the batch is submitted */
     bool st_coherent;
     bool has_provoking;
+    uint64_t img_bytes;
     bool occlusion_on;
     uint64_t samples_passed;
     VkQueryPool occ_pool;
@@ -223,6 +227,7 @@ void rv_surf_free(r600vk *rv, rv_surf *s);
 void rv_surfs_destroy(r600vk *rv);
 uint64_t rv_surf_bytes(const r600vk *rv, const rv_surf_key *k);
 uint64_t rv_staging_alloc(r600vk *rv, uint64_t size);   /* offset into st_ptr, UINT64_MAX on failure */
+void rv_trim_buffers(r600vk *rv);
 int rv_rb_reserve(r600vk *rv, uint64_t size);
 void rv_rb_invalidate(r600vk *rv);
 int rv_cmd_submit_keep(r600vk *rv);       /* submit + wait without recycling the per-draw arena */

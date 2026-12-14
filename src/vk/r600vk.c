@@ -223,6 +223,11 @@ uint64_t rv_staging_alloc(r600vk *rv, uint64_t size)
     uint64_t o = (rv->st_off + 255) & ~255ull;
     void *p;
 
+    if (size > RV_MAX_STAGING) {
+        rv_log(rv, 1, "staging request of %" PRIu64 " bytes refused", size);
+        return UINT64_MAX;
+    }
+
     if (o + size > rv->st_size) {
         if (rv->st_off) {
             if (rv_cmd_submit_keep(rv)) {      /* executes pending copies, resets st_off */
@@ -258,6 +263,9 @@ int rv_rb_reserve(r600vk *rv, uint64_t size)
 {
     void *p;
 
+    if (size > RV_MAX_STAGING) {
+        return -1;
+    }
     if (size <= rv->rb_size) {
         return 0;
     }
@@ -297,6 +305,31 @@ uint64_t r600vk_samples_passed(r600vk *rv)
 {
     rv_cmd_submit(rv);          /* every counted draw is already complete; this just drains the batch */
     return rv->samples_passed;
+}
+
+/* Drop oversized one-off staging buffers (call only at a draw boundary). */
+void rv_trim_buffers(r600vk *rv)
+{
+    if ((rv->st_buf && rv->st_size > (96u << 20)) || (rv->rb_buf && rv->rb_size > (96u << 20))) {
+        rv_cmd_submit_keep(rv);
+        vkDeviceWaitIdle(rv->dev);
+    }
+    if (rv->st_buf && rv->st_size > (96u << 20)) {
+        vkUnmapMemory(rv->dev, rv->st_mem);
+        vkDestroyBuffer(rv->dev, rv->st_buf, NULL);
+        vkFreeMemory(rv->dev, rv->st_mem, NULL);
+        rv->st_buf = VK_NULL_HANDLE;
+        rv->st_size = 0;
+        rv->st_ptr = NULL;
+    }
+    if (rv->rb_buf && rv->rb_size > (96u << 20)) {
+        vkUnmapMemory(rv->dev, rv->rb_mem);
+        vkDestroyBuffer(rv->dev, rv->rb_buf, NULL);
+        vkFreeMemory(rv->dev, rv->rb_mem, NULL);
+        rv->rb_buf = VK_NULL_HANDLE;
+        rv->rb_size = 0;
+        rv->rb_ptr = NULL;
+    }
 }
 
 void rv_staging_flush(r600vk *rv)

@@ -101,6 +101,7 @@ typedef struct reader_ctx {
     uint64_t base[3];
     struct rv_read *reads;
     uint32_t n, cap;
+    uint64_t bytes;
     bool failed;
 } reader_ctx;
 
@@ -109,9 +110,11 @@ static const uint32_t *shader_read(void *user, r600isa_prog_id prog, uint32_t of
     reader_ctx *c = user;
     uint32_t *buf;
 
-    if (!c->base[prog] || ndw > 1u << 16) {
+    if (!c->base[prog] || ndw > 1u << 16 || c->n >= 2048 || c->bytes + ndw * 4ull > (8u << 20)) {
+        c->failed = true;        /* bounded: guest shader memory may contain a CF loop / garbage */
         return NULL;
     }
+    c->bytes += ndw * 4ull;
     buf = malloc(ndw * 4);
     if (!buf || !rv_read_gpu(c->rv, c->base[prog] + (uint64_t)off * 4, buf, ndw * 4)) {
         rv_log(c->rv, 1, "shader read failed: prog %d gpu addr %#" PRIx64 " (+%u dwords)", (int)prog, c->base[prog] + (uint64_t)off * 4, ndw);
@@ -363,6 +366,10 @@ static uint32_t build_indices(r600vk *rv, const r600_draw *d, const prim_info *p
     uint64_t a;
 
     (void)out_first;
+    if (n > (1u << 24)) {
+        rv_log(rv, 0, "draw with %u indices refused", n);
+        return 0;
+    }
     /* source indices */
     idx = malloc((uint64_t)(n ? n : 1) * 4);
     if (!idx) {
@@ -1061,6 +1068,10 @@ static int draw_inner(r600vk *rv, const r600_draw *d)
         rv_log(rv, 0, "r600_draw struct size mismatch (%u != %zu)", d->struct_size, sizeof(*d));
         return -1;
     }
+    if (d->num_instances > (1u << 20) || d->num_indices > (1u << 26)) {
+        rv_log(rv, 0, "draw refused: %u indices x %u instances", d->num_indices, d->num_instances);
+        return -9;
+    }
     if (!d->num_indices || !d->num_instances) {
         rv_log(rv, 2, "draw skipped: empty");
         return 0;
@@ -1730,6 +1741,7 @@ static int draw_impl(r600vk *rv, const r600_draw *d)
     if (rv->up_off > RV_UPLOAD_SIZE / 2 || rv->batch_draws >= 1500) {
         rv_cmd_submit(rv);
     }
+    rv_trim_buffers(rv);
     rv->in_draw = true;
     rc = draw_inner(rv, d);
     rv->in_draw = false;

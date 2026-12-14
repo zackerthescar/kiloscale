@@ -546,6 +546,14 @@ rv_surf *rv_surf_acquire(r600vk *rv, const rv_surf_req *req)
     rv_surf *s = NULL, *lru = NULL;
     uint64_t bytes = rv_surf_bytes(rv, &req->key);
 
+    /* guest-controlled sizes: refuse absurd surfaces instead of allocating gigabytes of host memory */
+    if (!bytes || bytes > RV_MAX_SURF_BYTES || req->key.pitch_px > 16384 || req->key.h > 16384 ||
+        req->key.w > 16384 || req->key.layers > 2048 || req->key.levels > RV_MAX_LEVELS) {
+        rv_log(rv, 1, "surface rejected: %ux%u pitch %u layers %u levels %u (%" PRIu64 " bytes)", req->key.w,
+               req->key.h, req->key.pitch_px, req->key.layers, req->key.levels, bytes);
+        return NULL;
+    }
+
     if (!req->src_override && !req->gart_addr && req->key.off + bytes > rv->host.vram_size) {
         rv_log(rv, 0, "surface %#" PRIx64 "+%#" PRIx64 " exceeds VRAM", req->key.off, bytes);
         return NULL;
@@ -573,13 +581,34 @@ rv_surf *rv_surf_acquire(r600vk *rv, const rv_surf_req *req)
         if (!s) {
             s = lru;
             rv_surf_writeback(rv, s);
+            rv->img_bytes -= s->size;
             rv_surf_free(rv, s);
         }
+        /* keep the total of cached image bytes bounded (LRU eviction) */
+        while (rv->img_bytes + bytes > RV_MAX_IMG_BYTES) {
+            rv_surf *ev = NULL;
+
+            for (int i = 0; i < RV_MAX_SURFS; i++) {
+                rv_surf *c = &rv->surfs[i];
+
+                if (c->used && (!ev || c->stamp < ev->stamp)) {
+                    ev = c;
+                }
+            }
+            if (!ev) {
+                break;
+            }
+            rv_surf_writeback(rv, ev);
+            rv->img_bytes -= ev->size;
+            rv_surf_free(rv, ev);
+        }
         s->used = true;
+        rv->img_bytes += bytes;
         s->key = req->key;
         s->size = bytes;
         s->gart_addr = req->gart_addr;
         if (create_image(rv, s)) {
+            rv->img_bytes -= bytes;
             rv_surf_free(rv, s);
             return NULL;
         }
