@@ -62,7 +62,8 @@ int main(int argc, char **argv)
     r600vk_host_iface h = { 0 };
     r600vk_config cfg = { .device_index = -1, .tiling_npipes = 2, .tiling_nbanks = 4, .tiling_group_size = 256 };
     r600vk *rv;
-    int rc, loops = 1, dosync = 0;
+    int rc, loops = 1, dosync = 0, fillrt = 0;
+    uint8_t *before = NULL;
 
     if (argc < 2 || !(f = fopen(argv[1], "rb"))) {
         fprintf(stderr, "usage: %s cap.r6cap [out.ppm]\n", argv[0]);
@@ -116,8 +117,26 @@ int main(int argc, char **argv)
     if (!rv) {
         return 1;
     }
+    {
+        uint64_t cb = (uint64_t)d->context[(0x28040 - R600_CONTEXT_REG_BASE) / 4] << 8;
+
+        for (int i = 0; i < nblobs; i++) {
+            if (blobs[i].addr == cb) {
+                uint64_t nz = 0;
+
+                for (uint64_t k = 0; k < blobs[i].len; k++) {
+                    nz += blobs[i].data[k] != 0;
+                }
+                printf("RT blob %#llx BEFORE: %llu nonzero bytes\n", (unsigned long long)cb, (unsigned long long)nz);
+                before = malloc(blobs[i].len);
+                memcpy(before, blobs[i].data, blobs[i].len);
+            }
+        }
+    }
     for (int i = 3; i < argc; i++) {
-        if (!strcmp(argv[i], "-nocull")) {
+        if (!strcmp(argv[i], "-fillrt")) {
+            fillrt = 1;
+        } else if (!strcmp(argv[i], "-nocull")) {
             d->context[(0x28814 - R600_CONTEXT_REG_BASE) / 4] &= ~3u;
         } else if (!strcmp(argv[i], "-nodepth")) {
             d->context[(0x28800 - R600_CONTEXT_REG_BASE) / 4] = 0;
@@ -134,6 +153,15 @@ int main(int argc, char **argv)
             loops = atoi(argv[i] + 2);
         } else if (!strcmp(argv[i], "-trilist")) {
             d->prim_type = R600_PT_TRILIST;
+        }
+    }
+    if (fillrt) {
+        uint64_t cb = (uint64_t)d->context[(0x28040 - R600_CONTEXT_REG_BASE) / 4] << 8;
+
+        memset(vram + cb, 0xaa, 256 * 256 * 4);
+        r600vk_dirty(rv, cb, 256 * 256 * 4);
+        if (before) {
+            memset(before, 0xaa, 256 * 256 * 4);
         }
     }
     {
@@ -153,6 +181,16 @@ int main(int argc, char **argv)
     }
     printf("draw rc=%d\n", rc);
     r600vk_wait_idle(rv);
+    r600vk_sync(rv, 0, 1ull << 30);
+    if (getenv("REPLAY_RTDUMP")) {
+        FILE *fo = fopen(getenv("REPLAY_RTDUMP"), "wb");
+        uint64_t cb = (uint64_t)d->context[(0x28040 - R600_CONTEXT_REG_BASE) / 4] << 8;
+
+        if (fo) {
+            fwrite(vram + cb, 1, 1 << 20, fo);
+            fclose(fo);
+        }
+    }
     {
         uint64_t cb = (uint64_t)d->context[(0x28040 - R600_CONTEXT_REG_BASE) / 4] << 8;
         for (int i = 0; i < nblobs; i++) {
@@ -160,7 +198,17 @@ int main(int argc, char **argv)
                 uint64_t nz = 0;
 
                 for (uint64_t k = 0; k < blobs[i].len; k++) {
-                    nz += blobs[i].data[k] != 0;
+                    nz += (cb < VRAM_SIZE ? vram[cb + k] : blobs[i].data[k]) != 0;
+                }
+                if (before) {
+                    uint64_t diff = 0;
+
+                    const uint8_t *after = cb < VRAM_SIZE ? vram + cb : blobs[i].data;
+
+                    for (uint64_t k = 0; k < blobs[i].len; k++) {
+                        diff += before[k] != after[k];
+                    }
+                    printf("RT blob bytes changed by the draw: %llu\n", (unsigned long long)diff);
                 }
                 printf("RT blob %#llx: %llu nonzero bytes after wait_idle (first dword %08x)\n", (unsigned long long)cb,
                        (unsigned long long)nz, *(uint32_t *)blobs[i].data);

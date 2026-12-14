@@ -1278,7 +1278,7 @@ static void emit_vtx(tctx *c, const r600isa_vtx *vin, uint32_t cond)
         gs_ring_fetch(c, v, cond);
         return;
     }
-    if (v->fetch_type == 2 && v->buffer_id < 16) {
+    if (v->fetch_type == 2 && v->buffer_id < 16 && !v->use_const_fields) {
         /* constant-buffer fetch (relative addressing of constant buffers): vec4 at index GPR[src].x + offset/16 */
         unsigned k;
         uint32_t cidx = uop2(c, SPV_OP_IAdd, read_gpr(c, v->src_gpr, v->src_sel_x & 3, v->src_rel, 0),

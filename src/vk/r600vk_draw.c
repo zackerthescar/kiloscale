@@ -775,7 +775,7 @@ static void fill_tex_keys(r600isa_key *key, const r600_draw *d, uint32_t first)
         key->tex[i].dim = tex_dim_of(res);
         key->tex[i].type = nf == 1 ? (sgn == 1 ? R600ISA_TEXT_SINT : R600ISA_TEXT_UINT) : R600ISA_TEXT_FLOAT;
         key->tex[i].depth = false;
-        if (i >= 18 && FLD(res[6], 30, 2) == 3) {
+        if (FLD(res[6], 30, 2) == 3) {
             key->tex[i].dim = R600ISA_DIM_BUFFER;
             key->tex[i].buf_fmt = FLD(res[2], 20, 6) | FLD(res[2], 26, 2) << 6 | FLD(res[2], 28, 1) << 8 |
                                   FLD(res[2], 29, 1) << 9 | FLD(res[2], 30, 2) << 10;
@@ -1307,6 +1307,14 @@ static int draw_inner(r600vk *rv, const r600_draw *d)
     ps_key = vk_key;
     memset(ps_key.vtx_fmt, 0, sizeof(ps_key.vtx_fmt));
     memset(ps_key.vtx_semantic, 0, sizeof(ps_key.vtx_semantic));
+    for (int i = 0; i < 16; i++) {          /* pixel-shader VFETCH (Apple's CPU->surface upload path): resources 0..15 */
+        const uint32_t *res = r600_res_c(d, R600_RES_PS_FIRST + i);
+
+        if (FLD(res[6], 30, 2) == 3) {
+            ps_key.vtx_fmt[i] = FLD(res[2], 20, 6) | FLD(res[2], 26, 2) << 6 | FLD(res[2], 28, 1) << 8 |
+                                FLD(res[2], 29, 1) << 9 | FLD(res[2], 30, 2) << 10;
+        }
+    }
     ps_key.stage = R600ISA_STAGE_PS;
     ps_key.first_binding = 32;
     spi_ctl = DCTX(d, R_SPI_PS_IN_CONTROL_0);
@@ -1668,6 +1676,11 @@ static int draw_inner(r600vk *rv, const r600_draw *d)
             }
         }
         rv_log(rv, 2, "  resources:%s", buf);
+        rv_log(rv, 2, "  ps vtx0: addr=%#" PRIx64 " size=%u stride=%u fmt=%#x", di->stage[R600_STAGE_PS].vtx[0].addr,
+               di->stage[R600_STAGE_PS].vtx[0].size, di->stage[R600_STAGE_PS].vtx[0].stride, ps ? ps_key.tex[0].buf_fmt : 0);
+        rv_log(rv, 2, "  io: vs_param_mask=%#x ps_input_mask=%#x ps_color_mask=%#x ps uses_frag_coord=%d vs uses_vertex_id=%d",
+               vs->out.vs_param_mask, ps ? ps->out.ps_input_mask : 0, ps ? ps->out.ps_color_mask : 0,
+               ps ? ps->out.uses_frag_coord : 0, vs->out.uses_vertex_id);
         rv_log(rv, 2, "  gs: mode=%#x outprim=%#x maxvert=%u es=%#x gs=%#x copy(vs)=%#x gs_in=%d gs_obj=%s", DCTX(d, R_VGT_GS_MODE), DCTX(d, R_VGT_GS_OUT_PRIM_TYPE), DCTX(d, R_VGT_GS_MAX_VERT_OUT), DCTX(d, R_SQ_PGM_START_ES) << 8, DCTX(d, R_SQ_PGM_START_GS) << 8, DCTX(d, R_SQ_PGM_START_VS) << 8, pi.gs_in, gs ? "yes" : "no");
         if (nidx >= 100) {
             trace_geometry(rv, di, indexed, idx_off, nidx);
