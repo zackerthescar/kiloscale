@@ -1599,6 +1599,76 @@ static int draw_inner(r600vk *rv, const r600_draw *d)
         }
     }
 
+    /* ---- PA_SC_CLIPRECT_n / PA_SC_CLIPRECT_RULE: up to 4 rectangles; the 16-bit rule is indexed by the 4-bit
+     * "inside rect n" mask of a pixel (bit set = draw).  Decompose the scissor into disjoint cells that share a mask. */
+    VkRect2D cells[40];
+    uint32_t ncell = 0;
+    {
+        uint32_t rule = DCTX(d, 0x2820cu) & 0xffff;
+        int32_t rx0[4], ry0[4], rx1[4], ry1[4];
+        int32_t xs[10], ys[10];
+        uint32_t nx = 0, ny = 0;
+        int32_t cx0 = sc.offset.x, cy0 = sc.offset.y, cx1 = sc.offset.x + (int32_t)sc.extent.width,
+                cy1 = sc.offset.y + (int32_t)sc.extent.height;
+
+        if (rule == 0xffff || rule == 0 || so_en || rv->occlusion_on) {   /* 0 = never programmed */
+            cells[ncell++] = sc;
+        } else {
+            xs[nx++] = cx0; xs[nx++] = cx1; ys[ny++] = cy0; ys[ny++] = cy1;
+            for (int i = 0; i < 4; i++) {
+                uint32_t tl = DCTX(d, 0x28210u + 8 * i), br = DCTX(d, 0x28214u + 8 * i);
+
+                rx0[i] = tl & 0x7fff; ry0[i] = (tl >> 16) & 0x7fff;
+                rx1[i] = br & 0x7fff; ry1[i] = (br >> 16) & 0x7fff;
+                if (rx1[i] > rx0[i] && ry1[i] > ry0[i]) {
+                    int32_t v;
+
+                    v = rx0[i]; if (v > cx0 && v < cx1) xs[nx++] = v;
+                    v = rx1[i]; if (v > cx0 && v < cx1) xs[nx++] = v;
+                    v = ry0[i]; if (v > cy0 && v < cy1) ys[ny++] = v;
+                    v = ry1[i]; if (v > cy0 && v < cy1) ys[ny++] = v;
+                }
+            }
+            for (uint32_t a = 1; a < nx; a++) { int32_t t = xs[a]; int b = a - 1; while (b >= 0 && xs[b] > t) { xs[b + 1] = xs[b]; b--; } xs[b + 1] = t; }
+            for (uint32_t a = 1; a < ny; a++) { int32_t t = ys[a]; int b = a - 1; while (b >= 0 && ys[b] > t) { ys[b + 1] = ys[b]; b--; } ys[b + 1] = t; }
+            for (uint32_t yi = 0; yi + 1 < ny; yi++) {
+                int32_t run0 = 0;
+                bool in_run = false;
+
+                if (ys[yi + 1] <= ys[yi]) {
+                    continue;
+                }
+                for (uint32_t xi = 0; xi + 1 <= nx; xi++) {
+                    bool pass = false;
+
+                    if (xi + 1 < nx && xs[xi + 1] > xs[xi]) {
+                        uint32_t m = 0;
+
+                        for (int i = 0; i < 4; i++) {
+                            if (xs[xi] >= rx0[i] && xs[xi] < rx1[i] && ys[yi] >= ry0[i] && ys[yi] < ry1[i]) {
+                                m |= 1u << i;
+                            }
+                        }
+                        pass = (rule >> m) & 1;
+                    }
+                    if (pass && !in_run) {
+                        run0 = xs[xi];
+                        in_run = true;
+                    }
+                    if (!pass && in_run) {
+                        if (ncell < 40) {
+                            cells[ncell++] = (VkRect2D){ { run0, ys[yi] }, { (uint32_t)(xs[xi] - run0), (uint32_t)(ys[yi + 1] - ys[yi]) } };
+                        }
+                        in_run = false;
+                    }
+                }
+            }
+            if (rv->trace) {
+                rv_log(rv, 2, "cliprect rule %#x -> %u cells (scissor %d,%d..%d,%d)", rule, ncell, cx0, cy0, cx1, cy1);
+            }
+        }
+    }
+
     /* ---- descriptors ---- */
     VkDescriptorSet dset = VK_NULL_HANDLE;
     {
@@ -1746,7 +1816,6 @@ static int draw_inner(r600vk *rv, const r600_draw *d)
         }
         vkCmdBindPipeline(rv->cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe->pipe);
         vkCmdSetViewport(rv->cb, 0, 1, &vpt);
-        vkCmdSetScissor(rv->cb, 0, 1, &sc);
         vkCmdSetBlendConstants(rv->cb, bc);
         vkCmdSetStencilCompareMask(rv->cb, VK_STENCIL_FACE_FRONT_BIT, FLD(sr, 8, 8));
         vkCmdSetStencilWriteMask(rv->cb, VK_STENCIL_FACE_FRONT_BIT, FLD(sr, 16, 8));
@@ -1762,10 +1831,15 @@ static int draw_inner(r600vk *rv, const r600_draw *d)
                            VK_SHADER_STAGE_GEOMETRY_BIT, 0, 8, &di_addr);
         if (indexed) {
             vkCmdBindIndexBuffer(rv->cb, rv->up_buf, idx_off, VK_INDEX_TYPE_UINT32);
-            vkCmdDrawIndexed(rv->cb, nidx, d->num_instances, 0,
-                             (int32_t)DCTX(d, R_VGT_INDX_OFFSET), d->start_instance);
-        } else {
-            vkCmdDraw(rv->cb, d->num_indices, d->num_instances, 0, d->start_instance);
+        }
+        for (uint32_t ci = 0; ci < ncell; ci++) {
+            vkCmdSetScissor(rv->cb, 0, 1, &cells[ci]);
+            if (indexed) {
+                vkCmdDrawIndexed(rv->cb, nidx, d->num_instances, 0,
+                                 (int32_t)DCTX(d, R_VGT_INDX_OFFSET), d->start_instance);
+            } else {
+                vkCmdDraw(rv->cb, d->num_indices, d->num_instances, 0, d->start_instance);
+            }
         }
         if (rv->occlusion_on && rv->occ_pool) {
             vkCmdEndQuery(rv->cb, rv->occ_pool, 0);
