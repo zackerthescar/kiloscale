@@ -298,6 +298,44 @@ static void cp_strmout_update(R600State *s, const uint32_t *p, uint32_t cnt)
                  r600_rd(s, offreg));
 }
 
+/*
+ * SET_PREDICATION {addr_lo, addr_hi | flags}: flags: PRED_OP bits 18:16 (0 clear, 1 ZPASS,
+ * 2 PRIMCOUNT), DRAW_VISIBLE bit 8, CONTINUE bit 31.  ZPASS reads the per-backend
+ * {begin, end} u64 pairs written by ZPASS_DONE.  Without renderer occlusion counts
+ * everything stays visible.
+ */
+static void cp_set_predication(R600State *s, const uint32_t *p, uint32_t cnt)
+{
+    uint32_t op;
+    bool want_visible, visible = true;
+
+    if (cnt < 2) {
+        return;
+    }
+    op = (p[1] >> 16) & 7;
+    want_visible = (p[1] >> 8) & 1;
+    if (op == 0) {
+        s->cp_pred_skip = false;
+        return;
+    }
+    if (op == 1 && s->occlusion_valid) {
+        uint64_t sum = 0, addr = gpu64(p[0], p[1] & 0xff);
+        uint64_t v[8];
+
+        if (r600_gpu_read(s, addr, v, sizeof(v))) {
+            for (int i = 0; i < 4; i++) {
+                uint64_t b = le64_to_cpu(v[2 * i]), e = le64_to_cpu(v[2 * i + 1]);
+
+                if ((b & e) >> 63) {
+                    sum += (e & ~(1ULL << 63)) - (b & ~(1ULL << 63));
+                }
+            }
+            visible = sum != 0;
+        }
+    }
+    s->cp_pred_skip = visible != want_visible;
+}
+
 static void cp_event_write(CpExec *x, const uint32_t *p, uint32_t cnt)
 {
     R600State *s = x->s;
@@ -320,11 +358,26 @@ static void cp_event_write(CpExec *x, const uint32_t *p, uint32_t cnt)
             r600_gpu_write64(s, addr, s->so_generated);
             r600_gpu_write64(s, addr + 8, s->so_written);
             break;
-        case 0x15: /* ZPASS_DONE: per-backend begin counts, all zero passes */
+        case 0x15: /* ZPASS_DONE: per-backend {begin,end} u64 pairs; bit 63 = valid */
+        {
+            uint64_t samples = 0;
+            r600vk *rv = r600_rv_get(s);
+
+            if (rv) {
+                r600_draw_flush(s);
+                qemu_mutex_lock(&s->rv_lock);
+                if (!s->occlusion_valid) {
+                    r600vk_set_occlusion(rv, true);
+                    s->occlusion_valid = true;
+                }
+                samples = r600vk_samples_passed(rv);
+                qemu_mutex_unlock(&s->rv_lock);
+            }
             for (int i = 0; i < 4; i++) {
-                r600_gpu_write64(s, addr + 16 * i, 1ULL << 63);
+                r600_gpu_write64(s, addr + 16 * i, (1ULL << 63) | (i ? 0 : samples));
             }
             break;
+        }
         default:
             break;
         }
@@ -386,9 +439,12 @@ static void cp_exec_pkt3(CpExec *x, uint32_t op, const uint32_t *p,
     case R6_PACKET3_ME_INITIALIZE:
     case R6_PACKET3_PFP_SYNC_ME:
     case R6_PACKET3_START_3D_CMDBUF:
-    case R6_PACKET3_SET_PREDICATION:
-    case R6_PACKET3_PRED_EXEC:
     case R6_PACKET3_MEM_SEMAPHORE:
+    case R6_PACKET3_SET_PREDICATION:
+        cp_set_predication(s, p, cnt);
+        break;
+    case R6_PACKET3_PRED_EXEC:
+        break;      /* conditional execution of the next dwords: always executed */
     case R6_PACKET3_STRMOUT_BUFFER_UPDATE:
         cp_strmout_update(s, p, cnt);
         break;
@@ -554,7 +610,9 @@ static void cp_exec_pkt3(CpExec *x, uint32_t op, const uint32_t *p,
     case R6_PACKET3_DRAW_INDEX_AUTO:
     case R6_PACKET3_DRAW_INDEX_IMMD:
     case R6_PACKET3_DRAW_INDEX_IMMD_BE:
-        r600_draw_submit(s, op, p, cnt);
+        if (!s->cp_pred_skip) {
+            r600_draw_submit(s, op, p, cnt);
+        }
         break;
     default:
         qemu_log_mask(LOG_UNIMP, "r600: unhandled PM4 opcode 0x%02x (%u dw)\n",
@@ -931,6 +989,7 @@ static void *r600_gpu_thread(void *arg)
         s->kick_cp = false;
         s->kick_dma = false;
         s->cp_idle = !cp;
+        s->gpu_busy = true;
         qemu_mutex_unlock(&s->gpu_lock);
         if (cp) {
             cp_run_ring(s);
@@ -939,6 +998,8 @@ static void *r600_gpu_thread(void *arg)
             dma_run_ring(s);
         }
         qemu_mutex_lock(&s->gpu_lock);
+        s->gpu_busy = false;
+        qemu_cond_broadcast(&s->gpu_idle_cond);
     }
     qemu_mutex_unlock(&s->gpu_lock);
     rcu_unregister_thread();
@@ -949,6 +1010,7 @@ void r600_cp_init(R600State *s)
 {
     qemu_mutex_init(&s->gpu_lock);
     qemu_cond_init(&s->gpu_cond);
+    qemu_cond_init(&s->gpu_idle_cond);
     s->gpu_stop = false;
     qemu_thread_create(&s->gpu_thread, "r600-gpu", r600_gpu_thread, s,
                        QEMU_THREAD_JOINABLE);
@@ -970,6 +1032,7 @@ void r600_cp_exit(R600State *s)
     r600_fence_exit(s);
     qemu_mutex_destroy(&s->gpu_lock);
     qemu_cond_destroy(&s->gpu_cond);
+    qemu_cond_destroy(&s->gpu_idle_cond);
 }
 
 void r600_cp_reset(R600State *s)
@@ -978,7 +1041,47 @@ void r600_cp_reset(R600State *s)
     cp_bump_gen(s);
     qatomic_set(&s->cp_rptr, 0);
     qatomic_set(&s->dma_rptr, 0);
+    s->cp_pred_skip = false;
     qemu_mutex_unlock(&s->gpu_lock);
+}
+
+/*
+ * Stop the command processors and wait until the GPU thread and the fence queue are idle.
+ * With abort the ring being executed is abandoned (soft reset); without it the rings are
+ * run to the current WPTR first (used before saving state).  BQL held; the GPU thread never
+ * takes it.
+ */
+void r600_gpu_quiesce(R600State *s, bool abort)
+{
+    if (!s->gpu_thread_running) {
+        return;
+    }
+    qemu_mutex_lock(&s->gpu_lock);
+    if (abort) {
+        cp_bump_gen(s);
+        s->kick_cp = false;
+        s->kick_dma = false;
+    }
+    {
+        int64_t deadline = qemu_clock_get_ms(QEMU_CLOCK_REALTIME) + 2000;
+
+        while (s->gpu_busy || s->kick_cp || s->kick_dma) {
+            qemu_cond_timedwait(&s->gpu_idle_cond, &s->gpu_lock, 100);
+            if (!s->gpu_busy && !s->kick_cp && !s->kick_dma) {
+                break;
+            }
+            if (!s->gpu_busy) {
+                qemu_cond_signal(&s->gpu_cond);     /* a kick is pending: let it run */
+            }
+            if (!abort && qemu_clock_get_ms(QEMU_CLOCK_REALTIME) > deadline) {
+                /* the ring is stuck (e.g. WAIT_REG_MEM on a stopped CPU): abandon it */
+                cp_bump_gen(s);
+                abort = true;
+            }
+        }
+    }
+    qemu_mutex_unlock(&s->gpu_lock);
+    r600_fence_drain(s);
 }
 
 void r600_cp_kick(R600State *s)

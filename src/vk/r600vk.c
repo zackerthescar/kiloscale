@@ -288,6 +288,17 @@ void rv_rb_invalidate(r600vk *rv)
     }
 }
 
+void r600vk_set_occlusion(r600vk *rv, bool enable)
+{
+    rv->occlusion_on = enable;
+}
+
+uint64_t r600vk_samples_passed(r600vk *rv)
+{
+    rv_cmd_submit(rv);          /* every counted draw is already complete; this just drains the batch */
+    return rv->samples_passed;
+}
+
 void rv_staging_flush(r600vk *rv)
 {
     (void)rv;      /* upload staging uses coherent write-combined memory */
@@ -585,7 +596,7 @@ r600vk *r600vk_create(const r600vk_host_iface *host, const r600vk_config *cfg)
                       .fragmentStoresAndAtomics = sf.features.fragmentStoresAndAtomics,
                       .vertexPipelineStoresAndAtomics = sf.features.vertexPipelineStoresAndAtomics,
                       .geometryShader = sf.features.geometryShader,
-                      .depthClamp = sf.features.depthClamp, .depthBiasClamp = sf.features.depthBiasClamp,
+                      .occlusionQueryPrecise = sf.features.occlusionQueryPrecise, .depthClamp = sf.features.depthClamp, .depthBiasClamp = sf.features.depthBiasClamp,
                       .fillModeNonSolid = sf.features.fillModeNonSolid,
                       .wideLines = sf.features.wideLines, .largePoints = sf.features.largePoints,
                       .dualSrcBlend = sf.features.dualSrcBlend, .logicOp = sf.features.logicOp,
@@ -717,6 +728,9 @@ void r600vk_destroy(r600vk *rv)
         }
         if (rv->vram_mem) {
             vkFreeMemory(rv->dev, rv->vram_mem, NULL);
+        }
+        if (rv->occ_pool) {
+            vkDestroyQueryPool(rv->dev, rv->occ_pool, NULL);
         }
         vkDestroyDevice(rv->dev, NULL);
     }

@@ -243,6 +243,8 @@ static void test_depth(r600vk *rv, int zmode)
     r600_draw *d;
 
     printf("depth clear + LESS test, depth array_mode %d\n", zmode);
+    uint64_t sp0 = r600vk_samples_passed(rv);
+    r600vk_set_occlusion(rv, true);
     memset(vram + host_off(rt), 0x11, W * H * 4);
     memset(vram + host_off(zb), 0, W * H * 4);
     r600vk_dirty(rv, rt, W * H * 4);
@@ -269,6 +271,17 @@ static void test_depth(r600vk *rv, int zmode)
         }
         rc = r600vk_draw(rv, d);
         free(d);
+    }
+    r600vk_set_occlusion(rv, false);
+    {
+        uint64_t sp = r600vk_samples_passed(rv) - sp0;
+
+        /* 4096 (depth-clear rect) + A (~675) + B (part outside A) */
+        printf("  occlusion samples passed = %llu\n", (unsigned long long)sp);
+        if (sp < 4096 + 675 || sp > 8000) {
+            printf("  FAIL occlusion count\n");
+            bad++;
+        }
     }
     r600vk_sync(rv, rt, W * H * 4);
     if (!rc) {

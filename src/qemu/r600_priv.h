@@ -115,6 +115,8 @@ struct R600State {
     R600HdpSurface hdp[R600_HDP_MAX];
     QemuMutex hdp_lock;
     bool hdp_active;
+    bool cp_pred_skip;          /* SET_PREDICATION says: skip draws */
+    bool occlusion_valid;       /* renderer provides sample counts */
     uint64_t pstat[11];         /* SAMPLE_PIPELINESTAT counters */
     uint64_t so_generated, so_written;
     uint32_t lut[2][256];       /* AVIVO DC_LUT_30_COLOR entries per CRTC */
@@ -175,6 +177,8 @@ struct R600State {
     bool kick_cp;
     bool kick_dma;
     bool cp_idle;
+    bool gpu_busy;           /* the GPU thread is executing a ring */
+    QemuCond gpu_idle_cond;
     bool dma_idle;
     bool cp_reset;
     uint32_t cp_rptr;        /* dwords */
@@ -259,11 +263,14 @@ bool r600_ih_pending(R600State *s);
 void r600_display_init(R600State *s, Error **errp);
 void r600_display_exit(R600State *s);
 void r600_display_reset(R600State *s);
+void r600_display_post_load(R600State *s);
 bool r600_display_reg_read(R600State *s, uint32_t off, uint32_t *val);
 bool r600_display_reg_write(R600State *s, uint32_t off, uint32_t val);
 void r600_ddc_update(R600State *s, int block);
 
 /* r600_cp.c */
+void r600_gpu_quiesce(R600State *s, bool abort);
+void r600_rv_reset(R600State *s);
 void r600_cp_init(R600State *s);
 void r600_cp_exit(R600State *s);
 void r600_cp_reset(R600State *s);
@@ -280,6 +287,7 @@ void r600_tiling_config(R600State *s, r600vk_config *cfg);
 
 /* r600_hdp.c */
 void r600_hdp_update(R600State *s);
+void r600_hdp_reset(R600State *s);
 bool r600_hdp_sync_to_vram(R600State *s);
 void r600_hdp_sync_from_vram(R600State *s);
 void r600_hdp_debug_dump(R600State *s);

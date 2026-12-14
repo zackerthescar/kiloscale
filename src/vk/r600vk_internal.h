@@ -155,6 +155,9 @@ struct r600vk {
     uint64_t st_size, st_off;        /* upload staging: bump allocator, reset when the batch is submitted */
     bool st_coherent;
     bool has_provoking;
+    bool occlusion_on;
+    uint64_t samples_passed;
+    VkQueryPool occ_pool;
     VkBuffer rb_buf;                 /* read-back (GPU -> CPU) staging, cached memory */
     VkDeviceMemory rb_mem;
     uint8_t *rb_ptr;

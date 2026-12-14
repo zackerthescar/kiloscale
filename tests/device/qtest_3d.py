@@ -184,17 +184,35 @@ def read_pixel(base, x, y, tiled):
     o = tiled_off_2d(x, y, W) if tiled else (y * W + x) * 4
     return struct.unpack("<I", q.read(BAR0 + base + o, 4))[0]
 
-def run_tests():
+def cp_bringup(shaders=True):
+    """PCI BARs, ring buffer and (optionally) the xf86 shaders.  Resets the ring write pointer."""
+    global wptr, ring
+    wptr = 0; ring = []
     q.cfg_w(0x10, BAR0); q.cfg_w(0x18, BAR2); q.cfg_w(4, 0x7)
-    # GB_TILING_CONFIG (4 pipes, 4 banks, 256B) is the device reset default
-    check("GB_TILING_CONFIG default", q.rreg(0x98f0) == 4, hex(q.rreg(0x98f0)))
-    # CP bring-up
     q.wreg(0xc104, 13)                         # RB_BUFSZ: 8<<13 = 64 KiB
     q.wreg(0xc100, RING >> 8); q.wreg(0xc108, 0); q.wreg(0xc114, 0)
     q.wreg(0x86d8, 0xff)
-    # shaders
-    upload(VS_ADDR, shader("xf_solid_vs_r6")); upload(PS_ADDR, shader("xf_solid_ps_r6"))
-    upload(VS2_ADDR, shader("xf_copy_vs_r6")); upload(PS2_ADDR, shader("xf_copy_ps_r6"))
+    if shaders:
+        upload(VS_ADDR, shader("xf_solid_vs_r6")); upload(PS_ADDR, shader("xf_solid_ps_r6"))
+        upload(VS2_ADDR, shader("xf_copy_vs_r6")); upload(PS2_ADDR, shader("xf_copy_ps_r6"))
+
+def solid_fill(base, fence_val, rect=(8, 8, 40, 40), color=(0.2, 0.4, 0.6, 1.0)):
+    x1, y1, x2, y2 = rect
+    q.write(BAR0 + VB, struct.pack("<6f", x1, y1, x1, y2, x2, y2))
+    default_state(); scissors(W, H)
+    vs_setup(VS_ADDR, 2); ps_setup(PS_ADDR, 1)
+    render_target(base, 0, W, H)
+    reg(SPI_VS_OUT_CONFIG, 0); reg(SPI_PS_IN_CONTROL_0, 0, 0, 0)
+    reg(SQ_ALU_CONSTANT_PS, *[f32(c) for c in color])
+    vtx_resource(VB, 24, 8)
+    draw_rect(3)
+    return fence(fence_val)
+
+def run_tests():
+    cp_bringup(False)
+    # GB_TILING_CONFIG (4 pipes, 4 banks, 256B) is the device reset default
+    check("GB_TILING_CONFIG default", q.rreg(0x98f0) == 4, hex(q.rreg(0x98f0)))
+    cp_bringup()
 
     for name, tiled in (("linear", False), ("2D-tiled", True)):
         base = RT2 if tiled else RT
@@ -324,6 +342,7 @@ def run_tests():
     b = struct.unpack_from("<I", raw, tiled_off_2d(20, 20, SW))[0]
     check("HDP: later CPU write reaches VRAM, GPU pixel kept", a == 0x12345678 and b == 0xff336699, "%x %x" % (a, b))
 
-main()
-print("RESULT:", "FAIL %d: %s" % (len(fails), ", ".join(fails)) if fails else "ALL PASS")
-sys.exit(1 if fails else 0)
+if __name__ == "__main__":
+    main()
+    print("RESULT:", "FAIL %d: %s" % (len(fails), ", ".join(fails)) if fails else "ALL PASS")
+    sys.exit(1 if fails else 0)

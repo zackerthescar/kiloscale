@@ -94,6 +94,22 @@ r600vk *r600_rv_get(R600State *s)
     return s->rv;
 }
 
+/* Drop the renderer (device reset / state load): everything is rebuilt on first use. */
+void r600_rv_reset(R600State *s)
+{
+    qemu_mutex_lock(&s->rv_lock);
+    if (s->rv) {
+        r600vk_wait_idle(s->rv);
+        r600vk_destroy(s->rv);
+        s->rv = NULL;
+    }
+    s->rv_failed = false;
+    s->occlusion_valid = false;
+    s->draws = s->draws_synced = s->draws_submitted = 0;
+    s->last_point = 0;
+    qemu_mutex_unlock(&s->rv_lock);
+}
+
 void r600_draw_init(R600State *s)
 {
     uint64_t pages = s->vram_size >> 12;

@@ -16,6 +16,7 @@
 #include "hw/pci/msi.h"
 #include "hw/pci/pcie.h"
 #include "hw/pci/pci.h"
+#include "migration/vmstate.h"
 #include "r600_priv.h"
 #include "r600_regnames.h"
 
@@ -281,14 +282,23 @@ void r600_reg_write(R600State *s, uint32_t off, uint32_t val)
         break;      /* read-only */
     case R6_GRBM_SOFT_RESET:
         r600_wr(s, off, val);
-        if (val & 1) {          /* SOFT_RESET_CP */
+        if (val & 1) {          /* SOFT_RESET_CP: abandon the ring, back to ring start */
+            if (!r600_in_cp) {
+                r600_gpu_quiesce(s, true);
+            }
             r600_cp_reset(s);
+            r600_wr(s, R6_CP_RB_RPTR, 0);
+            r600_wr(s, R6_CP_ME_CNTL, r600_rd(s, R6_CP_ME_CNTL) | (1u << 28));
         }
         break;
     case R6_SRBM_SOFT_RESET:
         r600_wr(s, off, val);
         if (val & (1u << 10)) { /* IH */
             r600_ih_reset(s);
+        }
+        if ((val & (1u << 12)) && !r600_in_cp) {   /* DMA */
+            r600_gpu_quiesce(s, true);
+            r600_cp_reset(s);
         }
         break;
     case R6_SCRATCH_REG0 ... R6_SCRATCH_REG7:
@@ -463,13 +473,112 @@ static void r600_reset(DeviceState *dev)
 {
     R600State *s = R600(dev);
 
+    /* stop everything that can still touch guest/VRAM memory, then drop renderer state */
+    r600_gpu_quiesce(s, true);
+    r600_rv_reset(s);
+    r600_hdp_reset(s);
     r600_reset_regs(s);
     r600_cp_reset(s);
     r600_ih_reset(s);
     r600_display_reset(s);
+    s->cp_set_index_type = 0;
+    s->cp_num_instances = 1;
+    s->cp_pred_skip = false;
+    memset(s->pstat, 0, sizeof(s->pstat));
+    s->so_generated = s->so_written = 0;
+    memset(s->lut, 0, sizeof(s->lut));
+    if (s->dirty_disp) {
+        bitmap_fill(s->dirty_disp, s->vram_size >> 12);
+        bitmap_fill(s->dirty_rv, s->vram_size >> 12);
+    }
     s->irq_level = false;
     pci_set_irq(PCI_DEVICE(s), 0);
 }
+
+/* ---- migration ---------------------------------------------------------------------- */
+
+static int r600_pre_save(void *opaque)
+{
+    R600State *s = opaque;
+
+    /* the VM is stopped: let queued work finish, then make VRAM canonical */
+    r600_gpu_quiesce(s, false);
+    if (s->rv) {
+        qemu_mutex_lock(&s->rv_lock);
+        r600vk_wait_idle(s->rv);
+        r600vk_sync(s->rv, r600_fb_start(s), s->vram_size);
+        qemu_mutex_unlock(&s->rv_lock);
+    }
+    r600_hdp_sync_to_vram(s);
+    return 0;
+}
+
+static int r600_post_load(void *opaque, int version_id)
+{
+    R600State *s = opaque;
+
+    r600_gpu_quiesce(s, true);
+    r600_rv_reset(s);                   /* renderer caches are rebuilt lazily */
+    r600_hdp_reset(s);
+    r600_hdp_update(s);                 /* shadows are rebuilt from the loaded VRAM */
+    r600_display_post_load(s);
+    bitmap_fill(s->dirty_disp, s->vram_size >> 12);
+    bitmap_fill(s->dirty_rv, s->vram_size >> 12);
+    qatomic_inc(&s->flush_serial);
+    r600_update_irq(s);
+    /* resume ring processing where the saved state left off */
+    r600_cp_kick(s);
+    return 0;
+}
+
+static const VMStateDescription vmstate_r600 = {
+    .name = "r600",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .pre_save = r600_pre_save,
+    .post_load = r600_post_load,
+    .fields = (const VMStateField[]) {
+        VMSTATE_PCI_DEVICE(parent_obj, R600State),
+        VMSTATE_UINT32_ARRAY(regs, R600State, R600_REG_DW),
+        VMSTATE_UINT32(mm_index, R600State),
+        VMSTATE_UINT32(pcie_port_index, R600State),
+        VMSTATE_UINT32_ARRAY(pcie_port, R600State, 256),
+        VMSTATE_UINT32(rom_index, R600State),
+        VMSTATE_UINT8_ARRAY(hwi2c_fifo, R600State, 512),
+        VMSTATE_INT32(hwi2c_wmax, R600State),
+        VMSTATE_UINT32(hwi2c_idx, R600State),
+        VMSTATE_BOOL(hwi2c_rw, R600State),
+        VMSTATE_UINT32(rcu_index, R600State),
+        VMSTATE_UINT32_ARRAY(rcu_data, R600State, 256),
+        VMSTATE_UINT32(smc_index, R600State),
+        VMSTATE_UINT32(uvd_ctx_index, R600State),
+        VMSTATE_UINT32_ARRAY(uvd_ctx, R600State, 256),
+        VMSTATE_UINT32(pif_index, R600State),
+        VMSTATE_UINT32_ARRAY(pif, R600State, 256),
+        VMSTATE_UINT32(mc_ind_index, R600State),
+        VMSTATE_UINT32_ARRAY(mc_ind, R600State, 256),
+        VMSTATE_UINT32_ARRAY(ucode_addr, R600State, 4),
+        VMSTATE_UINT32(cp_rptr, R600State),
+        VMSTATE_UINT32(dma_rptr, R600State),
+        VMSTATE_UINT32(cp_set_index_type, R600State),
+        VMSTATE_UINT32(cp_num_instances, R600State),
+        VMSTATE_UINT64(cp_index_base, R600State),
+        VMSTATE_UINT32(cp_predicate, R600State),
+        VMSTATE_BOOL(cp_pred_skip, R600State),
+        VMSTATE_UINT64_ARRAY(pstat, R600State, 11),
+        VMSTATE_UINT64(so_generated, R600State),
+        VMSTATE_UINT64(so_written, R600State),
+        VMSTATE_UINT32_2DARRAY(lut, R600State, 2, 256),
+        VMSTATE_UINT32(ih_rptr, R600State),
+        VMSTATE_UINT32(ih_wptr, R600State),
+        VMSTATE_BOOL(irq_level, R600State),
+        VMSTATE_UINT32_ARRAY(vblank_status, R600State, R600_NUM_CRTC),
+        VMSTATE_UINT32_ARRAY(vline_status, R600State, R600_NUM_CRTC),
+        VMSTATE_UINT32_ARRAY(grph_int_status, R600State, R600_NUM_CRTC),
+        VMSTATE_UINT32(hpd_int_status, R600State),
+        VMSTATE_END_OF_LIST()
+    },
+};
 
 static uint32_t r600_config_read(PCIDevice *pdev, uint32_t addr, int len)
 {
@@ -640,6 +749,7 @@ static void r600_class_init(ObjectClass *klass, const void *data)
     set_bit(DEVICE_CATEGORY_DISPLAY, dc->categories);
     device_class_set_props(dc, r600_props);
     device_class_set_legacy_reset(dc, r600_reset);
+    dc->vmsd = &vmstate_r600;
 }
 
 static void r600_instance_init(Object *o)

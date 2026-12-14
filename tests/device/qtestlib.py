@@ -9,7 +9,7 @@ QEMU = os.environ.get("QEMU") or os.path.join(
 BAR0, BAR2 = 0x80000000, 0xfe000000
 
 class Q:
-    def __init__(self, vram_mb=64, opts=""):
+    def __init__(self, vram_mb=64, opts="", qmp=False, incoming=False):
         self.vram_mb = vram_mb
         self.opts = opts + os.environ.get("R600_GPU_OPTS", "")
         self.dir = tempfile.mkdtemp()
@@ -18,11 +18,32 @@ class Q:
         self.p = subprocess.Popen([QEMU, "-machine", "pc", "-accel", "qtest", "-m", "64",
             "-display", "none", "-qtest", "unix:" + sock, "-qtest-log", "/dev/null",
             "-device", f"r600,addr=4,vram_mb={self.vram_mb},debug=0" + self.opts,
-            "-d", "unimp,guest_errors", "-D", self.dir + "/qemu.log", "-S"],
+            "-d", "unimp,guest_errors", "-D", self.dir + "/qemu.log", "-S"] +
+            (["-qmp", f"unix:{self.dir}/qmp.sock,server=on,wait=off"] if qmp else []) +
+            (["-incoming", "defer"] if incoming else []),
             stderr=subprocess.PIPE)
+        self.qmp_f = None
         self.srv.settimeout(20)
         self.c, _ = self.srv.accept()
         self.f = self.c.makefile("rw")
+    def qmp(self, name, args=None):
+        """Run one QMP command (the monitor socket is connected lazily); returns the 'return' value."""
+        import json
+        if self.qmp_f is None:
+            for _ in range(200):
+                try:
+                    s = socket.socket(socket.AF_UNIX); s.connect(self.dir + "/qmp.sock"); break
+                except OSError:
+                    s.close(); time.sleep(0.05)
+            self.qmp_s = s; self.qmp_f = s.makefile("rw")
+            self.qmp_f.readline()                                  # greeting
+            self.qmp_f.write(json.dumps({"execute": "qmp_capabilities"}) + "\n"); self.qmp_f.flush()
+            while "return" not in json.loads(self.qmp_f.readline()): pass
+        self.qmp_f.write(json.dumps({"execute": name, "arguments": args or {}}) + "\n"); self.qmp_f.flush()
+        while True:
+            r = json.loads(self.qmp_f.readline())
+            if "return" in r: return r["return"]
+            if "error" in r: raise RuntimeError("%s: %s" % (name, r["error"]))
     def cmd(self, s):
         self.f.write(s + "\n"); self.f.flush()
         l = self.f.readline().split()

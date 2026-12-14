@@ -1630,7 +1630,18 @@ static int draw_inner(r600vk *rv, const r600_draw *d)
                 ri.pStencilAttachment = &da;
             }
         }
+        if (rv->occlusion_on) {
+            if (!rv->occ_pool) {
+                VkQueryPoolCreateInfo qi = { .sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO,
+                                             .queryType = VK_QUERY_TYPE_OCCLUSION, .queryCount = 1 };
+                vkCreateQueryPool(rv->dev, &qi, NULL, &rv->occ_pool);
+            }
+            vkCmdResetQueryPool(rv->cb, rv->occ_pool, 0, 1);
+        }
         vkCmdBeginRendering(rv->cb, &ri);
+        if (rv->occlusion_on && rv->occ_pool) {
+            vkCmdBeginQuery(rv->cb, rv->occ_pool, 0, VK_QUERY_CONTROL_PRECISE_BIT);
+        }
         vkCmdBindPipeline(rv->cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe->pipe);
         vkCmdSetViewport(rv->cb, 0, 1, &vpt);
         vkCmdSetScissor(rv->cb, 0, 1, &sc);
@@ -1654,19 +1665,39 @@ static int draw_inner(r600vk *rv, const r600_draw *d)
         } else {
             vkCmdDraw(rv->cb, d->num_indices, d->num_instances, 0, d->start_instance);
         }
+        if (rv->occlusion_on && rv->occ_pool) {
+            vkCmdEndQuery(rv->cb, rv->occ_pool, 0);
+        }
         vkCmdEndRendering(rv->cb);
     }
     rv_barrier_all(rv);
     ret = 0;
     rv->batch_draws++;
-    if (gs && so_en) {
-        ret = rv_cmd_submit_keep(rv) ? -11 : 0;     /* stream-out counts are written by the GPU: read them back now */
+    if (so_en || (rv->occlusion_on && rv->occ_pool)) {
+        ret = rv_cmd_submit_keep(rv) ? -11 : 0;
+        if (!ret && rv->occlusion_on && rv->occ_pool) {
+            uint64_t n = 0;
+
+            if (vkGetQueryPoolResults(rv->dev, rv->occ_pool, 0, 1, sizeof(n), &n, sizeof(n),
+                                      VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT) == VK_SUCCESS) {
+                rv->samples_passed += n;
+            }
+        }     /* stream-out counts are written by the GPU: read them back now */
     }
     if (ret == 0) {
         for (int i = 0; i < 4; i++) {
             rv->last_so_count[i] = gs ? di->so_count[i] : (so_en & (1u << i)) ? d->num_indices * d->num_instances : 0;
         }
         for (int i = 0; i < 4; i++) {
+            if (so_len[i] && rv->trace) {
+                uint32_t w0 = 0;
+
+                if (so_host[i]) {
+                    memcpy(&w0, so_host[i], 4);
+                }
+                rv_log(rv, 2, "streamout buf%d gpu=%#" PRIx64 " len=%" PRIu64 " stride=%u emitted=%u first_dword=%#x vram=%d", i, so_gpu[i],
+                       so_len[i], di->so_buf[i].stride, rv->last_so_count[i], w0, so_vram[i]);
+            }
             if (so_vram[i]) {
                 uint64_t off;
 

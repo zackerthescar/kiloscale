@@ -163,6 +163,10 @@ void r600vk_get_info(const r600vk *rv, r600vk_info *out);
 /* ---- rendering ---- */
 /* Stream-out: vertices written to each of the 4 buffers by the most recent r600vk_draw (GS stream-out counts
  * every emitted vertex; VS stream-out counts the drawn vertices). */
+/* Occlusion: while enabled every draw is wrapped in an occlusion query and submitted immediately; the
+ * counter accumulates samples passing the depth/stencil tests over all draws since the first enable. */
+void r600vk_set_occlusion(r600vk *rv, bool enable);
+uint64_t r600vk_samples_passed(r600vk *rv);
 void r600vk_get_streamout_counts(const r600vk *rv, uint32_t counts[4]);
 /* Returns 0 on success; negative: unsupported state (logged), the draw is skipped. */
 int r600vk_draw(r600vk *rv, const r600_draw *d);

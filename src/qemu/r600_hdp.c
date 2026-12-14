@@ -229,7 +229,7 @@ void r600_hdp_update(R600State *s)
         h->stride = h->sf.pitch_px * h->sf.bpp;
         h->rows = MIN(h->sf.height, h->vram_len / h->stride);
         snprintf(name, sizeof(name), "r600.hdp%d", (int)(h - s->hdp));
-        memory_region_init_ram(&h->mr, OBJECT(s), name, size, &error_abort);
+        memory_region_init_ram_flags_nomigrate(&h->mr, OBJECT(s), name, size, 0, &error_abort);
         h->shadow = memory_region_get_ram_ptr(&h->mr);
         h->ref = g_malloc((size_t)h->stride * h->rows);
         /* initial linear view = the current (tiled) VRAM contents */
@@ -302,5 +302,16 @@ void r600_hdp_debug_dump(R600State *s)
         }
         g_free(lin);
     }
+    qemu_mutex_unlock(&s->hdp_lock);
+}
+
+/* Drop every aperture (device reset / state load); r600_hdp_update() rebuilds from the regs. */
+void r600_hdp_reset(R600State *s)
+{
+    qemu_mutex_lock(&s->hdp_lock);
+    for (int i = 0; i < R600_HDP_MAX; i++) {
+        hdp_teardown(s, &s->hdp[i]);
+    }
+    qatomic_set(&s->hdp_active, false);
     qemu_mutex_unlock(&s->hdp_lock);
 }

@@ -967,6 +967,19 @@ void r600_display_exit(R600State *s)
     }
 }
 
+void r600_display_post_load(R600State *s)
+{
+    for (int c = 0; c < R600_NUM_CRTC; c++) {
+        timer_del(&s->crtc[c].vblank_timer);
+        s->crtc[c].timer_running = false;
+        s->crtc[c].active = false;         /* console surface is rebuilt by the next refresh */
+        s->crtc[c].surface = NULL;
+        s->crtc[c].cur_crc = 0;
+        s->crtc[c].cur_defined = false;
+        crtc_timer_update(s, c);
+    }
+}
+
 void r600_display_reset(R600State *s)
 {
     for (int c = 0; c < R600_NUM_CRTC; c++) {
