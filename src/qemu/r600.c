@@ -219,7 +219,7 @@ uint32_t r600_reg_read(R600State *s, uint32_t off)
         break;
     case 0x1470:    /* VM_CONTEXT0_REQUEST_RESPONSE: invalidation requests complete at once (RESPONSE_TYPE = 1),
                      * the guest polls this register up to usec_timeout (100k) times after every TLB flush */
-        val = (r600_rd(s, off) & ~0xf0u) | 0x10;
+        val = getenv("R600_VMRESP_OLD") ? r600_rd(s, off) : (r600_rd(s, off) & ~0xf0u) | 0x10;     /* env: A/B measurement only */
         break;
     case 0x450:     /* P1PLL_CNTL / P2PLL_CNTL: PLLs always report lock (bits 21:20) */
     case 0x454:
