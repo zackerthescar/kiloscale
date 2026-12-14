@@ -223,6 +223,83 @@ static void snapshot_state(R600State *s, r600_draw *d, uint32_t kind,
     }
 }
 
+/* primitives produced by n vertices of a VGT primitive type */
+static uint64_t prim_count(uint32_t type, uint64_t n)
+{
+    switch (type) {
+    case 1: return n;                               /* point list */
+    case 2: return n / 2;                           /* line list */
+    case 3: return n >= 2 ? n - 1 : 0;              /* line strip */
+    case 18: return n >= 2 ? n : 0;                 /* line loop */
+    case 4: return n / 3;                           /* triangle list */
+    case 5: case 6: case 21: return n >= 3 ? n - 2 : 0;   /* fan / strip / polygon */
+    case 10: return n / 4;                          /* line list adj */
+    case 11: return n >= 4 ? n - 3 : 0;             /* line strip adj */
+    case 12: return n / 6;                          /* triangle list adj */
+    case 13: return n >= 6 ? (n - 4) / 2 : 0;       /* triangle strip adj */
+    case 17: return n / 3;                          /* rect list */
+    case 19: return n / 4;                          /* quad list */
+    case 20: return n >= 4 ? (n - 2) / 2 : 0;       /* quad strip */
+    default: return 0;
+    }
+}
+
+/*
+ * Pipeline / stream-out statistics for the draw that just ran (rv_lock held): counts for
+ * SAMPLE_PIPELINESTAT / SAMPLE_STREAMOUTSTATS and the stream-out buffer offsets (hardware
+ * advances VGT_STRMOUT_BUFFER_OFFSET_n by the dwords written).
+ */
+static void account_draw(R600State *s, const r600_draw *d, uint32_t count)
+{
+    uint32_t gsmode = r600_rd(s, 0x28a40) & 3;
+    uint64_t inst = d->num_instances ? d->num_instances : 1;
+    uint64_t in_prims = prim_count(d->prim_type, count) * inst;
+    uint64_t out_prims = in_prims;
+    uint32_t sc[4] = { 0 };
+
+    s->pstat[0] += (uint64_t)count * inst;          /* IA vertices */
+    s->pstat[1] += in_prims;                        /* IA primitives */
+    s->pstat[2] += (uint64_t)count * inst;          /* VS invocations */
+    if (r600_rd(s, R6_VGT_STRMOUT_EN) & 1) {
+        r600vk_get_streamout_counts(s->rv, sc);
+    }
+    if (gsmode) {
+        uint32_t opt = r600_rd(s, 0x28a6c) & 3;
+        uint32_t vpp = opt == 0 ? 1 : opt == 1 ? 2 : 3;
+        uint64_t verts = sc[0];
+
+        /* GS output primitives: assume one strip per invocation */
+        out_prims = 0;
+        if (in_prims && verts) {
+            uint64_t per = verts / in_prims;
+
+            out_prims = per >= vpp ? in_prims * (per - vpp + 1) : 0;
+        } else if (!(r600_rd(s, R6_VGT_STRMOUT_EN) & 1)) {
+            out_prims = in_prims;           /* unknown without stream-out: 1:1 */
+        }
+        s->pstat[3] += in_prims;                    /* GS invocations */
+        s->pstat[4] += out_prims;                   /* GS primitives */
+    }
+    R600_DPRINTF(s, R600_DBG_CP, "account: prim=%u n=%u inst=%u gs=%u in=%" PRIu64 " out=%" PRIu64
+                 " so=%u sc=%u,%u,%u,%u\n", d->prim_type, count, (uint32_t)inst, gsmode, in_prims,
+                 out_prims, r600_rd(s, R6_VGT_STRMOUT_EN) & 1, sc[0], sc[1], sc[2], sc[3]);
+    s->pstat[5] += gsmode ? out_prims : in_prims;   /* clipper invocations */
+    s->pstat[6] += gsmode ? out_prims : in_prims;   /* clipper primitives */
+    if (r600_rd(s, R6_VGT_STRMOUT_EN) & 1) {
+        uint32_t en = r600_rd(s, R6_R_028B20_VGT_STRMOUT_BUFFER_EN);
+
+        for (int i = 0; i < 4; i++) {
+            uint32_t rb = 0x28ad0 + 16 * i;
+
+            if (en & (1u << i)) {
+                r600_wr(s, rb + 12, r600_rd(s, rb + 12) + sc[i] * r600_rd(s, rb + 4));
+            }
+        }
+        s->so_generated += out_prims;
+        s->so_written += out_prims;
+    }
+}
+
 static void do_draw(R600State *s, uint32_t opcode, const uint32_t *p,
                     uint32_t ndw)
 {
@@ -283,6 +360,9 @@ static void do_draw(R600State *s, uint32_t opcode, const uint32_t *p,
         s->draws_rejected++;
         R600_DPRINTF(s, R600_DBG_CP, "renderer rejected draw (prim %u, %u idx)\n",
                      d->prim_type, count);
+    }
+    else {
+        account_draw(s, d, count);
     }
     R600_DPRINTF(s, R600_DBG_RV, "rv draw end\n");
     qemu_mutex_unlock(&s->rv_lock);

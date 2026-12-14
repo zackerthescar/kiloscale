@@ -93,6 +93,7 @@ typedef struct rv_pipe_key {
     uint32_t blend_en[8];
     uint32_t logic_op;
     uint32_t cull, front_cw, poly_mode;
+    uint32_t prov_last;             /* PA_SU_SC_MODE_CNTL.PROVOKING_VTX_LAST */
     uint32_t depth_ctl;             /* DB_DEPTH_CONTROL */
     uint32_t stencil_masks[2];
     uint32_t depth_clamp, depth_bias_en;
@@ -153,6 +154,7 @@ struct r600vk {
     uint8_t *st_ptr;
     uint64_t st_size, st_off;        /* upload staging: bump allocator, reset when the batch is submitted */
     bool st_coherent;
+    bool has_provoking;
     VkBuffer rb_buf;                 /* read-back (GPU -> CPU) staging, cached memory */
     VkDeviceMemory rb_mem;
     uint8_t *rb_ptr;

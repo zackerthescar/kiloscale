@@ -527,6 +527,17 @@ r600vk *r600vk_create(const r600vk_host_iface *host, const r600vk_config *cfg)
         rv->hostmem_align = hpp.minImportedHostPointerAlignment;
     }
 
+    if (has_ext(exts, next, VK_EXT_PROVOKING_VERTEX_EXTENSION_NAME)) {
+        VkPhysicalDeviceProvokingVertexFeaturesEXT pvf = {
+            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROVOKING_VERTEX_FEATURES_EXT };
+        VkPhysicalDeviceFeatures2 q2 = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &pvf };
+
+        vkGetPhysicalDeviceFeatures2(rv->phys, &q2);
+        if (pvf.provokingVertexLast) {
+            dext[ndext++] = VK_EXT_PROVOKING_VERTEX_EXTENSION_NAME;
+            rv->has_provoking = true;
+        }
+    }
     vkGetPhysicalDeviceQueueFamilyProperties(rv->phys, &nq, NULL);
     qf = calloc(nq, sizeof(*qf));
     vkGetPhysicalDeviceQueueFamilyProperties(rv->phys, &nq, qf);
@@ -585,6 +596,12 @@ r600vk *r600vk_create(const r600vk_host_iface *host, const r600vk_config *cfg)
                       .textureCompressionBC = sf.features.textureCompressionBC },
     };
     float prio = 1.0f;
+    VkPhysicalDeviceProvokingVertexFeaturesEXT pvf_on = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROVOKING_VERTEX_FEATURES_EXT, .provokingVertexLast = VK_TRUE };
+    if (rv->has_provoking) {
+        pvf_on.pNext = f2.pNext;
+        f2.pNext = &pvf_on;
+    }
     VkDeviceQueueCreateInfo qci = {
         .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueFamilyIndex = rv->qfam,
         .queueCount = 1, .pQueuePriorities = &prio,

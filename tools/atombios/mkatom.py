@@ -1162,7 +1162,10 @@ def d_powerplay():
     b = bytearray()
     b += struct.pack('<BBBBB', 2, n_states, st_size, ck_size, nc_size)       # +4 DataRevision .. +8 NonClockSize
     b += struct.pack('<HHH', st_off, ck_off, nc_off)                          # +9 state/clock/nonclock arrays
-    b += struct.pack('<HHH', 0, 0, total)                                     # backbias, voltage time, usTableSize
+    # usTableSize = sizeof(ATOM_PPLIB_POWERPLAYTABLE2) (the fixed header incl. common header), NOT the whole table:
+    # Lion's PP_Tables parser treats > 0x2d as 'has VCE table offset' and > 0x41 as 'has clock/voltage dependency
+    # tables' and then dereferences NULL arrays (kernel panic in getValidClk) when they are absent.
+    b += struct.pack('<HHH', 0, 0, st_off)                                    # backbias, voltage time, usTableSize
     b += struct.pack('<I', 0x2)                                               # ulPlatformCaps: POWERPLAY
     b += bytes(8)                                                             # sThermalController: none
     b += struct.pack('<HH', ck_off, nc_off)                                   # boot clock / non-clock info offsets

@@ -580,6 +580,13 @@ static rv_pipe *pipe_get(r600vk *rv, const rv_pipe_key *key, rv_shader *vs, rv_s
         .frontFace = key->front_cw ? VK_FRONT_FACE_CLOCKWISE : VK_FRONT_FACE_COUNTER_CLOCKWISE,
         .depthBiasEnable = key->depth_bias_en, .lineWidth = 1.0f,
     };
+    VkPipelineRasterizationProvokingVertexStateCreateInfoEXT prov = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_PROVOKING_VERTEX_STATE_CREATE_INFO_EXT,
+        .provokingVertexMode = VK_PROVOKING_VERTEX_MODE_LAST_VERTEX_EXT,
+    };
+    if (key->prov_last && rv->has_provoking) {
+        rs.pNext = &prov;
+    }
     VkPipelineMultisampleStateCreateInfo ms = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO, .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT,
     };
@@ -1303,6 +1310,7 @@ static int draw_inner(r600vk *rv, const r600_draw *d)
         }
         pk.logic_op = (rop != 0xcc && rop != 0) ? rop_lut[rop & 0xf] : 0xff;
         pk.cull = pi.rect ? 0 : cull;
+        pk.prov_last = (DCTX(d, 0x28814u) >> 19) & 1;
         pk.front_cw = (sc_mode >> 2) & 1;
         pk.poly_mode = pmode == 0 ? VK_POLYGON_MODE_POINT : pmode == 1 ? VK_POLYGON_MODE_LINE : VK_POLYGON_MODE_FILL;
         pk.depth_ctl = dctl;
@@ -1378,9 +1386,12 @@ static int draw_inner(r600vk *rv, const r600_draw *d)
         }
         for (int i = 0; i < 4; i++) {
             uint32_t rb = R_VGT_STRMOUT_SIZE_0 + 16 * i;
-            uint64_t base = (uint64_t)DCTX(d, rb + 8) << 8;
+            uint64_t soff = (uint64_t)DCTX(d, rb + 12) * 4;       /* VGT_STRMOUT_BUFFER_OFFSET (dwords): resume point */
+            uint64_t base = ((uint64_t)DCTX(d, rb + 8) << 8) + soff;
             uint64_t sz = (uint64_t)DCTX(d, rb) * 4;
             uint32_t eff;
+
+            sz = sz > soff ? sz - soff : 0;
             uint64_t off, contig;
 
             if (!(so_en & (1u << i)) || !base || !sz) {

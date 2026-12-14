@@ -58,6 +58,7 @@ Reference = llvmpipe (-vga std), `R600=1` = RV630 emulated through r600vk. Defau
 
 | date (build) | llvmpipe | r600 | notes |
 |---|---|---|---|
+| 2026-12-13 after GS stream-out/RGB565/mip/cube (build 19:42) | 59 pass / 1 skip | 11 pass / 42 fail / 5 timeout / 2 skip | GS: 34 xfb-count tests still 0 invocations (STRMOUT_BUFFER_UPDATE ignored by CP?), primitive-id-in now passes |
 | 2026-12-13 after RECTLIST fix (vulkan) | 59 pass / 1 skip | 10 pass / 43 fail / 5 timeout / 2 skip | GS (41 tests: stream-out ignored), RGB565, depth/stencil, 3D/mipmap |
 | 2026-12-13 HEAD 6b12fb0 | 59 pass / 1 skip | 0 pass / 55 fail / 3 timeout / 2 skip | glxgears renders; piglit FBO readback returns 0 |
 

@@ -115,6 +115,8 @@ struct R600State {
     R600HdpSurface hdp[R600_HDP_MAX];
     QemuMutex hdp_lock;
     bool hdp_active;
+    uint64_t pstat[11];         /* SAMPLE_PIPELINESTAT counters */
+    uint64_t so_generated, so_written;
     uint32_t lut[2][256];       /* AVIVO DC_LUT_30_COLOR entries per CRTC */
     uint64_t vram_size;
 

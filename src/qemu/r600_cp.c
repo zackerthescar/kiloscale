@@ -259,6 +259,45 @@ static void cp_wait_reg_mem(CpExec *x, const uint32_t *p, uint32_t cnt)
     }
 }
 
+/*
+ * STRMOUT_BUFFER_UPDATE {control, dst_lo, dst_hi, src_lo/offset, src_hi}: set the buffer's
+ * write offset (dwords) from the packet / memory, optionally store the current offset
+ * (the "filled size") to memory.
+ */
+static void cp_strmout_update(R600State *s, const uint32_t *p, uint32_t cnt)
+{
+    uint32_t ctl, buf, src, offreg;
+
+    if (cnt < 5) {
+        return;
+    }
+    ctl = p[0];
+    buf = (ctl >> 8) & 3;
+    src = (ctl >> 1) & 3;
+    offreg = 0x28ad0 + 16 * buf + 12;       /* VGT_STRMOUT_BUFFER_OFFSET_n */
+    r600_draw_flush(s);
+    if (ctl & 1) {
+        r600_gpu_write32(s, gpu64(p[1], p[2]), r600_rd(s, offreg));
+    }
+    switch (src) {
+    case 0:
+        r600_wr(s, offreg, p[3]);
+        break;
+    case 2: {
+        uint32_t v;
+
+        if (r600_gpu_read32(s, gpu64(p[3], p[4]), &v)) {
+            r600_wr(s, offreg, v);
+        }
+        break;
+    }
+    default:
+        break;
+    }
+    R600_DPRINTF(s, R600_DBG_CP, "STRMOUT_BUFFER_UPDATE buf=%u ctl=0x%x off=%u\n", buf, ctl,
+                 r600_rd(s, offreg));
+}
+
 static void cp_event_write(CpExec *x, const uint32_t *p, uint32_t cnt)
 {
     R600State *s = x->s;
@@ -270,7 +309,17 @@ static void cp_event_write(CpExec *x, const uint32_t *p, uint32_t cnt)
     if (cnt >= 3) {
         uint64_t addr = gpu64(p[1] & ~7u, p[2]);
 
+        R600_DPRINTF(s, R600_DBG_CP, "EVENT_WRITE ev=0x%x idx=%u addr=0x%" PRIx64 "\n", ev, (p[0] >> 8) & 0xf, addr);
         switch (ev) {
+        case 0x1e: /* SAMPLE_PIPELINESTAT: 11 x u64 */
+            for (int i = 0; i < 11; i++) {
+                r600_gpu_write64(s, addr + 8 * i, s->pstat[i]);
+            }
+            break;
+        case 0x20: /* SAMPLE_STREAMOUTSTATS: { PrimitiveStorageNeeded, NumPrimitivesWritten } */
+            r600_gpu_write64(s, addr, s->so_generated);
+            r600_gpu_write64(s, addr + 8, s->so_written);
+            break;
         case 0x15: /* ZPASS_DONE: per-backend begin counts, all zero passes */
             for (int i = 0; i < 4; i++) {
                 r600_gpu_write64(s, addr + 16 * i, 1ULL << 63);
@@ -340,8 +389,10 @@ static void cp_exec_pkt3(CpExec *x, uint32_t op, const uint32_t *p,
     case R6_PACKET3_SET_PREDICATION:
     case R6_PACKET3_PRED_EXEC:
     case R6_PACKET3_MEM_SEMAPHORE:
-    case R6_PACKET3_STRMOUT_BASE_UPDATE:
     case R6_PACKET3_STRMOUT_BUFFER_UPDATE:
+        cp_strmout_update(s, p, cnt);
+        break;
+    case R6_PACKET3_STRMOUT_BASE_UPDATE:
     case R6_PACKET3_SURFACE_BASE_UPDATE:
     case R6_PACKET3_MPEG_INDEX:
         break;
