@@ -16,6 +16,7 @@ LIBVA_MESSAGING_LEVEL=2 R600_DEBUG=${R600_DEBUG:-} timeout 60 $FFMPEG -loglevel 
 echo "ffmpeg rc=$?" >>ffmpeg-vaapi.txt
 if [ -n "$GDBBT" ]; then LIBVA_MESSAGING_LEVEL=2 timeout 120 $GDB -batch -ex run -ex bt -ex 'info registers rip' --args $FFMPEG -threads 1 -hwaccel vaapi -hwaccel_device /dev/dri/renderD128 -i $CLIP -f null - >gdb-bt.txt 2>&1; fi
 ulimit -c 0
+if [ -n "$MPVTEST" ]; then LIBVA_MESSAGING_LEVEL=2 timeout 90 $MPV --no-config --hwdec=vaapi-copy --vo=null --ao=null --frames=20 --msg-level=all=v $CLIP >mpv.txt 2>&1; echo "mpv rc=$?" >>mpv.txt; fi
 dmesg >dmesg-full.txt
 touch READY
 echo done >DONE
