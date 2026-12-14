@@ -1656,6 +1656,7 @@ have_extent:;
             if (dbg & 4) pk.depth_bias_en = 0;
             if (dbg & 8) pk.front_cw = !pk.front_cw;
             if (dbg & 16) pk.depth_clamp = 1;
+            if (dbg & 32) pk.depth_ctl &= ~1u;      /* no stencil test */
         }
     }
     pipe = pipe_get(rv, &pk, vs, ps, gs, false);
@@ -1720,7 +1721,7 @@ have_extent:;
             di->viewport_xform[2] = ys; di->viewport_xform[3] = yo;
             di->viewport_xform[4] = zs_; di->viewport_xform[5] = zo;
         }
-        rv->cur_vbound = draw_vertex_bound(rv, d);
+        rv->cur_vbound = getenv("R600VK_NO_VBOUND") ? 0 : draw_vertex_bound(rv, d);
         fill_stage_drawinfo(rv, d, &di->stage[R600_STAGE_PS], R600_STAGE_PS);
         fill_stage_drawinfo(rv, d, &di->stage[R600_STAGE_VS], R600_STAGE_VS);
         if (gs) {
@@ -2322,6 +2323,7 @@ static int r600vk_draw_inner2(r600vk *rv, const r600_draw *d)
             uint32_t sz = DCTX(d, R_CB_COLOR0_SIZE), cp = (FLD(sz, 0, 10) + 1) * 8, ch = (FLD(sz, 10, 20) + 1) * 64 / cp;
 
             want = cp == rv->cap_cb_w && ch == rv->cap_cb_h && FLD(DCTX(d, R_CB_COLOR0_INFO), 2, 6) != 0 &&
+                   (!getenv("R600VK_CAPTURE_MINIDX") || d->num_indices >= strtoul(getenv("R600VK_CAPTURE_MINIDX"), NULL, 0)) &&
                    rv->cap_match++ >= rv->cap_skip;
         } else if (rv->cap_fail) {
             want = false;                       /* only failing draws, captured after the attempt */
@@ -2336,10 +2338,31 @@ static int r600vk_draw_inner2(r600vk *rv, const r600_draw *d)
         } else if (rv->capture_lo) {
             want = rv->draw_seq >= rv->capture_lo && rv->draw_seq <= rv->capture_hi;
         } else {
-            want = d->num_indices >= 100 || rv->capture_count < 2;
+            want = getenv("R600VK_CAPTURE_MINIDX") ? (d->num_indices >= strtoul(getenv("R600VK_CAPTURE_MINIDX"), NULL, 0) && rv->cap_match++ >= rv->cap_skip) :
+                   (d->num_indices >= 100 || rv->capture_count < 2);
         }
         if (want) {
             capture_draw(rv, d);
+        }
+    }
+    if (d->struct_size == sizeof(*d) && getenv("R600VK_BIGLOG")) {
+        static unsigned nbig;
+
+        if (d->num_indices >= 150 && nbig++ < 40) {
+            rv_log(rv, 1, "BIG draw prim %u n %u kind %u inst %u cb0 %#x size %#x z %#x ctl %#x ps %#x", d->prim_type, d->num_indices,
+                   d->kind, d->num_instances, DCTX(d, R_CB_COLOR0_BASE) << 8, DCTX(d, R_CB_COLOR0_SIZE), DCTX(d, 0x28010u), DCTX(d, 0x28800u),
+                   DCTX(d, R_SQ_PGM_START_PS) << 8);
+        }
+    }
+    if (d->struct_size == sizeof(*d)) {
+        static unsigned nucp;
+        uint32_t cc_ = DCTX(d, 0x28810u);
+
+        if ((cc_ & 0x3f) && nucp++ < 12) {
+            rv_log(rv, 1, "UCP in use: clip_cntl=%#x planes: %g %g %g %g | %g %g %g %g (prim %u n %u)", cc_,
+                   *(float *)&DCTX(d, 0x28e20u), *(float *)&DCTX(d, 0x28e24u), *(float *)&DCTX(d, 0x28e28u), *(float *)&DCTX(d, 0x28e2cu),
+                   *(float *)&DCTX(d, 0x28e30u), *(float *)&DCTX(d, 0x28e34u), *(float *)&DCTX(d, 0x28e38u), *(float *)&DCTX(d, 0x28e3cu),
+                   d->prim_type, d->num_indices);
         }
     }
     rc = draw_impl(rv, d);

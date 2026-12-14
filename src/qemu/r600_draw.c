@@ -156,6 +156,7 @@ r600vk *r600_rv_get(R600State *s)
 /* Drop the renderer (device reset / state load): everything is rebuilt on first use. */
 void r600_rv_reset(R600State *s)
 {
+    r600_uvd_drop_sessions(s);
     qemu_mutex_lock(&s->rv_lock);
     if (s->rv) {
         r600vk_wait_idle(s->rv);
@@ -186,6 +187,7 @@ void r600_draw_init(R600State *s)
 
 void r600_draw_exit(R600State *s)
 {
+    r600_uvd_drop_sessions(s);
     if (s->rv) {
         r600vk_wait_idle(s->rv);
         r600vk_destroy(s->rv);

@@ -16,11 +16,12 @@
 #include "qemu/log.h"
 #include "qemu/thread.h"
 #include "r600_priv.h"
+#include "r600_uvd.h"
 
 #define UVD_IH_SRC 124
 #define UVD_RING_MAX (1u << 20)
 
-typedef enum { UVD_OP_FENCE, UVD_OP_TRAP, UVD_OP_DECODE } UvdOpKind;
+typedef enum { UVD_OP_FENCE, UVD_OP_TRAP, UVD_OP_DECODE, UVD_OP_CREATE, UVD_OP_DESTROY } UvdOpKind;
 
 typedef struct UvdOp {
     UvdOpKind kind;
@@ -30,12 +31,26 @@ typedef struct UvdOp {
     uint8_t *bs;            /* decode: bitstream snapshot */
     uint32_t bs_size;
     uint64_t target[3];     /* dpb, dt, feedback */
+    uint32_t handle, codec, width, height;   /* create / destroy */
 } UvdOp;
+
+#define UVD_SLOTS 17
+
+typedef struct UvdSlot {
+    bool used;
+    uint32_t frame_num;
+    int32_t poc[2];
+    uint64_t seq;           /* decode counter when written (LRU for non-reference leftovers) */
+} UvdSlot;
 
 typedef struct UvdSession {
     uint32_t handle;
     uint32_t codec;
     uint32_t width, height;
+    r600vk_video *video;    /* created at the first decode (renderer needed) */
+    bool video_failed;
+    UvdSlot slot[UVD_SLOTS];
+    uint64_t decode_no;
 } UvdSession;
 
 struct R600Uvd {
@@ -95,8 +110,8 @@ static void uvd_dump(R600State *s, R600Uvd *u, const uint32_t *msg, uint32_t msg
         fwrite(msg, 4, msg_dw, f);
         fclose(f);
     }
-    if (type == 1 && u->have_buf[3] && u->bitstream) {
-        uint32_t bsd = msg[10] ? MIN(msg[10], 4u << 20) : (256u << 10);
+    if (type == 1 && u->bitstream) {
+        uint32_t bsd = msg[22] ? MIN(msg[22], 4u << 20) : (256u << 10);
         uint8_t *bs = g_malloc(bsd);
 
         if (r600_gpu_read(s, u->bitstream, bs, bsd)) {
@@ -132,40 +147,46 @@ static void uvd_engine_start(R600State *s, R600Uvd *u)
     type = msg[1];
     handle = msg[2];
     if (s->debug & R600_DBG_UVD) {
-        qemu_log("r600: UVD msg type=%u handle=0x%x stream=%u dw[5..12]=%08x %08x %08x %08x %08x %08x %08x %08x"
+        qemu_log("r600: [%" PRId64 "] UVD msg type=%u handle=0x%x stream=%u dw[5..12]=%08x %08x %08x %08x %08x %08x %08x %08x"
                  " dw[28]=%u buffers dpb=%d dt=%d fb=%d bs=0x%" PRIx64 "\n",
-                 type, handle, msg[4], msg[5], msg[6], msg[7], msg[8], msg[9], msg[10], msg[11], msg[12],
+                 qemu_clock_get_ms(QEMU_CLOCK_REALTIME) % 1000000, type, handle, msg[4], msg[5], msg[6], msg[7], msg[8], msg[9], msg[10], msg[11], msg[12],
                  msg[28], u->have_buf[1], u->have_buf[2], u->have_buf[3], u->bitstream);
     }
     uvd_dump(s, u, msg, MIN(msg[0] / 4 ? msg[0] / 4 : 512, 512));
     switch (type) {
-    case 0:                                   /* create */
-        for (int i = 0; i < 16; i++) {
-            if (!u->sess[i].handle) {
-                u->sess[i] = (UvdSession){ handle, msg[4], msg[7], msg[8] };
-                break;
-            }
-        }
-        break;
-    case 2:                                   /* destroy */
-        for (int i = 0; i < 16; i++) {
-            if (u->sess[i].handle == handle) {
-                memset(&u->sess[i], 0, sizeof(u->sess[i]));
-            }
-        }
-        break;
-    case 1:                                   /* decode: HLE decode comes with the video renderer (M3/M4) */
-        u->decodes++;
-        {
-            UvdOp op = { .kind = UVD_OP_DECODE };
+    case 0: {                                 /* create */
+        UvdOp op = { .kind = UVD_OP_CREATE, .handle = handle, .codec = msg[4], .width = msg[7], .height = msg[8] };
 
-            op.msg = g_memdup2(msg, sizeof(msg));
-            op.target[0] = u->buf[1];
-            op.target[1] = u->buf[2];
-            op.target[2] = u->buf[3];
-            uvd_post(s, u, &op);
-        }
+        uvd_post(s, u, &op);
         break;
+    }
+    case 2: {                                 /* destroy */
+        UvdOp op = { .kind = UVD_OP_DESTROY, .handle = handle };
+
+        uvd_post(s, u, &op);
+        break;
+    }
+    case 1: {                                 /* decode */
+        UvdOp op = { .kind = UVD_OP_DECODE };
+        uint32_t bsd = msg[22];
+
+        u->decodes++;
+        op.msg = g_memdup2(msg, sizeof(msg));
+        op.target[0] = u->buf[1];
+        op.target[1] = u->buf[2];
+        op.target[2] = u->buf[3];
+        if (u->bitstream && bsd && bsd <= (16u << 20)) {
+            op.bs = g_malloc(bsd);
+            if (r600_gpu_read(s, u->bitstream, op.bs, bsd)) {
+                op.bs_size = bsd;
+            } else {
+                g_free(op.bs);
+                op.bs = NULL;
+            }
+        }
+        uvd_post(s, u, &op);
+        break;
+    }
     default:
         qemu_log_mask(LOG_GUEST_ERROR, "r600: UVD message type %u\n", type);
         break;
@@ -345,17 +366,166 @@ next:
  * for the host decoder (and the fence/trap writes ordered behind it) goes through a FIFO that
  * the worker thread drains.
  */
+static UvdSession *uvd_find(R600Uvd *u, uint32_t handle)
+{
+    for (int i = 0; i < 16; i++) {
+        if (u->sess[i].handle == handle) {
+            return &u->sess[i];
+        }
+    }
+    return NULL;
+}
+
+static void uvd_sess_free(R600State *s, UvdSession *se)
+{
+    if (se->video) {
+        r600vk_video_destroy(se->video);
+    }
+    memset(se, 0, sizeof(*se));
+}
+
+/* DPB bookkeeping: UVD keys pictures by frame_num; map that to the host pool slots */
+static int uvd_map_slots(UvdSession *se, r600_uvd_h264_pic *pic)
+{
+    bool keep[UVD_SLOTS] = { false };
+    int cur = -1;
+
+    if (pic->idr) {
+        memset(se->slot, 0, sizeof(se->slot));
+    }
+    for (uint32_t i = 0; i < pic->num_refs; i++) {
+        r600_uvd_h264_ref *r = &pic->refs[i];
+
+        r->valid = false;
+        for (int k = 0; k < UVD_SLOTS; k++) {
+            if (se->slot[k].used && !keep[k] && se->slot[k].frame_num == r->frame_num &&
+                (se->slot[k].poc[0] == r->poc[0] || se->slot[k].poc[1] == r->poc[1] ||
+                 r->poc[0] == 0x7fffffff || r->poc[1] == 0x7fffffff)) {
+                r->dpb_idx = k;
+                r->valid = true;
+                keep[k] = true;
+                break;
+            }
+        }
+    }
+    /* second field of a frame already in the DPB goes into the same slot */
+    if (pic->field_pic) {
+        for (int k = 0; k < UVD_SLOTS; k++) {
+            if (se->slot[k].used && se->slot[k].frame_num == pic->frame_num && keep[k]) {
+                cur = k;
+                break;
+            }
+        }
+    }
+    /* everything that is not referenced any more is free */
+    for (int k = 0; k < UVD_SLOTS; k++) {
+        if (!keep[k]) {
+            se->slot[k].used = false;
+        }
+    }
+    if (cur < 0) {
+        for (int k = 0; k < UVD_SLOTS; k++) {
+            if (!se->slot[k].used) {
+                cur = k;
+                break;
+            }
+        }
+    }
+    return cur;
+}
+
+static void uvd_do_decode(R600State *s, UvdOp *op)
+{
+    R600Uvd *u = s->uvd;
+    r600_uvd_h264_pic *pic = g_new0(r600_uvd_h264_pic, 1);
+    r600_uvd_feedback fb = { 0 };
+    UvdSession *se = uvd_find(u, op->msg[2]);
+    int r, cur;
+
+    r = r600_uvd_parse_decode_msg(op->msg, 512, pic);
+    if (r < 0 || !se) {
+        qemu_log_mask(LOG_UNIMP, "r600: UVD decode not handled (parse %d, session %s)\n", r, se ? "ok" : "missing");
+        goto out;
+    }
+    if (r600_uvd_find_slices(op->bs, op->bs_size, pic) < 0) {
+        qemu_log_mask(LOG_GUEST_ERROR, "r600: UVD decode: no slices in %u bytes\n", op->bs_size);
+        goto out;
+    }
+    if (!se->video && !se->video_failed) {
+        r600vk *rv;
+
+        qemu_mutex_lock(&s->rv_lock);
+        rv = r600_rv_get(s);
+        if (rv) {
+            se->video = r600vk_video_create(rv, R600_UVD_CODEC_H264, pic->seq.width, pic->seq.height, 16);
+        }
+        qemu_mutex_unlock(&s->rv_lock);
+        se->video_failed = !se->video;
+        if (se->video_failed) {
+            qemu_log("r600: UVD: Vulkan Video H.264 unavailable, decode skipped\n");
+        }
+    }
+    if (!se->video) {
+        goto out;
+    }
+    cur = uvd_map_slots(se, pic);
+    if (cur < 0) {
+        qemu_log_mask(LOG_GUEST_ERROR, "r600: UVD: no free DPB slot\n");
+        goto out;
+    }
+    pic->curr_dpb_idx = cur;
+    pic->target.gpu_addr_luma += op->target[1];
+    pic->target.gpu_addr_chroma += op->target[1];
+    int64_t t0 = qemu_clock_get_ms(QEMU_CLOCK_REALTIME);
+
+    r = r600vk_video_decode_h264(se->video, pic, &fb);
+    int64_t t_dec = qemu_clock_get_ms(QEMU_CLOCK_REALTIME) - t0;
+    se->slot[cur] = (UvdSlot){ .used = pic->is_reference || true, .frame_num = pic->frame_num,
+                               .poc = { pic->curr_poc[0], pic->curr_poc[1] }, .seq = ++se->decode_no };
+    if (s->debug & R600_DBG_UVD) {
+        qemu_log("r600: UVD decode h264 %ux%u frame_num=%u idr=%d ref=%d slices=%u refs=%u slot=%d -> %d (status %d) "
+                 "dt=0x%" PRIx64 " pitch=%u arr=%u took %" PRId64 " ms\n", pic->seq.width, pic->seq.height, pic->frame_num, pic->idr,
+                 pic->is_reference, pic->num_slices, pic->num_refs, cur, r, fb.status, pic->target.gpu_addr_luma,
+                 pic->target.pitch_luma, pic->target.array_mode, t_dec);
+    }
+out:
+    g_free(pic);
+}
+
 static void uvd_exec_op(R600State *s, UvdOp *op)
 {
+    R600Uvd *u = s->uvd;
+    UvdSession *se;
+
     switch (op->kind) {
     case UVD_OP_FENCE:
+        if (s->debug & R600_DBG_UVD) {
+            qemu_log("r600: [%" PRId64 "] UVD fence 0x%" PRIx64 " = %u\n", qemu_clock_get_ms(QEMU_CLOCK_REALTIME) % 1000000, op->addr, op->value);
+        }
         r600_gpu_write32(s, op->addr, op->value);
         break;
     case UVD_OP_TRAP:
         r600_ih_push(s, UVD_IH_SRC, 0, 0);
         break;
+    case UVD_OP_CREATE:
+        if (!uvd_find(u, op->handle)) {
+            for (int i = 0; i < 16; i++) {
+                if (!u->sess[i].handle) {
+                    u->sess[i] = (UvdSession){ .handle = op->handle, .codec = op->codec,
+                                               .width = op->width, .height = op->height };
+                    break;
+                }
+            }
+        }
+        break;
+    case UVD_OP_DESTROY:
+        se = uvd_find(u, op->handle);
+        if (se) {
+            uvd_sess_free(s, se);
+        }
+        break;
     case UVD_OP_DECODE:
-        /* M3/M4: r600vk_video_decode_h264(); until then the picture is left untouched */
+        uvd_do_decode(s, op);
         break;
     }
     g_free(op->msg);
@@ -472,6 +642,37 @@ bool r600_uvd_reg_write(R600State *s, uint32_t off, uint32_t val)
     return true;
 }
 
+/* wait until the worker has finished everything queued */
+static void uvd_drain(R600Uvd *u)
+{
+    qemu_mutex_lock(&u->lock);
+    while (!g_queue_is_empty(&u->fifo) || u->busy) {
+        qemu_mutex_unlock(&u->lock);
+        g_usleep(1000);
+        qemu_mutex_lock(&u->lock);
+    }
+    qemu_mutex_unlock(&u->lock);
+}
+
+/* renderer going away (reset / exit): decode sessions hold its device */
+void r600_uvd_drop_sessions(R600State *s)
+{
+    R600Uvd *u = s->uvd;
+
+    if (!u) {
+        return;
+    }
+    uvd_drain(u);
+    for (int i = 0; i < 16; i++) {
+        if (u->sess[i].video) {
+            r600vk_video_destroy(u->sess[i].video);
+            u->sess[i].video = NULL;
+            u->sess[i].video_failed = false;
+            memset(u->sess[i].slot, 0, sizeof(u->sess[i].slot));
+        }
+    }
+}
+
 void r600_uvd_exit(R600State *s)
 {
     R600Uvd *u = s->uvd;
@@ -479,6 +680,7 @@ void r600_uvd_exit(R600State *s)
     if (!u) {
         return;
     }
+    r600_uvd_drop_sessions(s);
     qemu_mutex_lock(&u->lock);
     u->stop = true;
     qemu_cond_signal(&u->cond);

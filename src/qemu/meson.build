@@ -8,4 +8,5 @@ r600_qemu_files += files(
   'r600_display.c',
   'r600_hdp.c',
   'r600_uvd.c',
+  'r600_uvd_msg.c',
 )

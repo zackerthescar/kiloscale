@@ -335,6 +335,7 @@ typedef struct R600Uvd R600Uvd;
 bool r600_uvd_reg_read(R600State *s, uint32_t off, uint32_t *val);
 bool r600_uvd_reg_write(R600State *s, uint32_t off, uint32_t val);
 void r600_uvd_exit(R600State *s);
+void r600_uvd_drop_sessions(R600State *s);
 void r600_uvd_post_load(R600State *s);
 void r600_fence_exit(R600State *s);
 void r600_fence_post(R600State *s, const R600FenceOp *op);
