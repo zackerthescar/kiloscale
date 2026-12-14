@@ -1390,7 +1390,11 @@ static int draw_inner(r600vk *rv, const r600_draw *d)
         pk.ps_id = ps ? ps->id : 0;
         pk.discard = discard;
         for (uint32_t i = 0; i < nrt; i++) {
-            uint32_t bw = per_mrt ? DCTX(d, R_CB_BLEND0_CONTROL + 4 * i) : DCTX(d, R_CB_BLEND_CONTROL);
+            /* PER_MRT_BLEND=0: the single CB_BLEND_CONTROL applies to every target.  Apple leaves it 0 and programs
+             * CB_BLEND0..7_CONTROL (identical values) while the real hardware still blends: when the global register is
+             * unprogrammed fall back to the per-target one (a blend of ZERO,ZERO would just produce black). */
+            uint32_t bw = per_mrt ? DCTX(d, R_CB_BLEND0_CONTROL + 4 * i) :
+                          DCTX(d, R_CB_BLEND_CONTROL) ? DCTX(d, R_CB_BLEND_CONTROL) : DCTX(d, R_CB_BLEND0_CONTROL + 4 * i);
 
             pk.blend_en[i] = (FLD(ccc, 8, 8) >> i) & 1;
             pk.blend[i][0] = bw;
