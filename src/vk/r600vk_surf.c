@@ -120,6 +120,20 @@ int rv_mip_layout(const r600vk *rv, const rv_surf_key *k, rv_level *lv)
     return (int)n;
 }
 
+/* Cheap 64-bit content hash of guest bytes (8 bytes per step). */
+static uint64_t hash_bytes(const uint8_t *p, uint64_t n)
+{
+    uint64_t h = 0x9e3779b97f4a7c15ull ^ n, w;
+    uint64_t i;
+
+    for (i = 0; i + 8 <= n; i += 8) {
+        memcpy(&w, p + i, 8);
+        h = (h ^ w) * 0xff51afd7ed558ccdull;
+        h ^= h >> 32;
+    }
+    return h;
+}
+
 static bool key_equal(const rv_surf_key *a, const rv_surf_key *b)
 {
     return !memcmp(a, b, sizeof(*a));
@@ -180,6 +194,7 @@ void rv_surf_free(r600vk *rv, rv_surf *s)
     if (s->mem) {
         vkFreeMemory(rv->dev, s->mem, NULL);
     }
+    free(s->snap);
     memset(s, 0, sizeof(*s));
 }
 
@@ -428,10 +443,16 @@ static int surf_upload(r600vk *rv, rv_surf *s, const uint8_t *src_override, bool
     rv_barrier_all(rv);
     s->valid = true;
     s->gpu_dirty = false;
+    s->src_hash = 0;
+    s->hashed = false;
+    if (!no_upload && !src_override && !s->gart_addr && s->size <= (64u << 20)) {
+        s->src_hash = hash_bytes((const uint8_t *)rv->host.vram + k->off, s->size);
+        s->hashed = true;
+    }
     return 0;
 }
 
-int rv_surf_writeback(r600vk *rv, rv_surf *s)
+static int wb_one(r600vk *rv, rv_surf *s, bool force)
 {
     const rv_surf_key *k = &s->key;
     uint64_t npx = (uint64_t)k->pitch_px * k->h;
@@ -504,22 +525,128 @@ int rv_surf_writeback(r600vk *rv, rv_surf *s)
             if (rv->host.read_gpu_mem) {
                 rv->host.read_gpu_mem(rv->host.opaque, s->gart_addr, gbuf, s->size);    /* keep padding bytes */
             }
-            r600_surface_tile_slice(&rv->cfg, &d, gbuf, rb, k->pitch_px * k->bpp, k->slice);
+            if (s->snap) {
+                /* Merge: only bytes the GPU actually changed since the baseline go to guest memory; the CPU may have
+                 * rewritten the rest (it draws text/buttons into the same bitmap) and must not be overwritten with
+                 * stale image content. */
+                uint8_t *tmp = malloc(s->size);
+
+                if (!tmp) {
+                    free(gbuf);
+                    return -1;
+                }
+                memcpy(tmp, s->snap, s->size);
+                r600_surface_tile_slice(&rv->cfg, &d, tmp, rb, k->pitch_px * k->bpp, k->slice);
+                for (uint64_t b = 0; b < s->size; b++) {
+                    if (tmp[b] != s->snap[b]) {
+                        gbuf[b] = tmp[b];
+                    }
+                }
+                free(tmp);
+            } else {
+                r600_surface_tile_slice(&rv->cfg, &d, gbuf, rb, k->pitch_px * k->bpp, k->slice);
+            }
             if (rv->host.write_gpu_mem) {
                 rv->host.write_gpu_mem(rv->host.opaque, s->gart_addr, gbuf, s->size);
             }
+            if (s->snap) {
+                memcpy(s->snap, gbuf, s->size);
+            }
             free(gbuf);
             s->valid = false;           /* guest memory may be modified behind our back: re-read next use */
+        } else if (s->snap) {
+            /* Three-way merge: bytes the GPU changed (image != snapshot taken at upload) go to VRAM, bytes it did not
+             * touch keep whatever VRAM holds now (CPU stores / other surfaces written since the upload). */
+            uint8_t *tmp = malloc(s->size);
+            uint8_t *vr = (uint8_t *)rv->host.vram + k->off;
+            bool vram_moved = false;
+
+            if (!tmp) {
+                return -1;
+            }
+            memcpy(tmp, s->snap, s->size);
+            r600_surface_tile_slice(&rv->cfg, &d, tmp, rb, k->pitch_px * k->bpp, k->slice);
+            for (uint64_t b = 0; b < s->size; b++) {
+                if (tmp[b] != s->snap[b]) {
+                    if (force || vr[b] == s->snap[b]) {
+                        vr[b] = tmp[b];     /* GPU-written byte (a conflicting CPU store, if any, is newer: it wins) */
+                    }
+                } else if (vr[b] != tmp[b]) {
+                    vram_moved = true;          /* VRAM differs from the image in bytes the GPU left alone */
+                }
+            }
+            memcpy(s->snap, vr, s->size);
+            free(tmp);
+            if (vram_moved) {
+                s->valid = false;               /* image is stale there: re-upload at next use */
+            }
         } else {
             r600_surface_tile_slice(&rv->cfg, &d, (uint8_t *)rv->host.vram + k->off, rb, k->pitch_px * k->bpp, k->slice);
         }
     }
+    /* Other cached images over the same bytes now hold stale data (e.g. a texture view of a render target that was
+     * written back by a flush rather than by an acquire): force a re-upload on their next use. */
+    for (int i = 0; i < RV_MAX_SURFS; i++) {
+        rv_surf *o = &rv->surfs[i];
+
+        if (o != s && o->used && !o->gpu_dirty && overlaps(o, s->key.off, s->size)) {
+            o->valid = false;
+        }
+    }
     s->gpu_dirty = false;
+    if (!s->gart_addr && s->hashed) {
+        s->src_hash = hash_bytes((const uint8_t *)rv->host.vram + k->off, s->size);   /* our own writeback is not 'stale' */
+    }
     if (!s->gart_addr && rv->host.vram_written) {
         rv->host.vram_written(rv->host.opaque, k->off, r600_surface_size(&rv->cfg, &d) * (k->layers ? k->layers : (uint64_t)k->slice + 1));
     }
     rv->n_writebacks++;
     return 0;
+}
+
+/*
+ * Write a render target back to VRAM.  Other cached images over the same bytes that also hold unwritten GPU data are
+ * written back too, oldest GPU write first, so the most recent writer wins where surfaces alias (Apple reuses one
+ * VRAM region as a 1280x800 target, small tiles and texture sources in turn).  Afterwards every overlapping image is
+ * re-read from VRAM at next use.
+ */
+int rv_surf_writeback(r600vk *rv, rv_surf *s)
+{
+    rv_surf *grp[RV_MAX_SURFS];
+    int n = 0, rc = 0;
+
+    if (!s->gpu_dirty) {
+        return 0;
+    }
+    grp[n++] = s;
+    if (!s->gart_addr) {
+        for (int i = 0; i < RV_MAX_SURFS; i++) {
+            rv_surf *o = &rv->surfs[i];
+
+            if (o != s && o->used && o->gpu_dirty && !o->gart_addr && overlaps(o, s->key.off, s->size)) {
+                grp[n++] = o;
+            }
+        }
+    }
+    for (int a = 1; a < n; a++) {           /* insertion sort by last GPU write */
+        rv_surf *t = grp[a];
+        int b = a - 1;
+
+        while (b >= 0 && grp[b]->wstamp > t->wstamp) {
+            grp[b + 1] = grp[b];
+            b--;
+        }
+        grp[b + 1] = t;
+    }
+    for (int a = 0; a < n; a++) {
+        rc |= wb_one(rv, grp[a], true);     /* later GPU writers win over earlier ones */
+    }
+    if (n > 1) {
+        for (int a = 0; a < n; a++) {
+            grp[a]->valid = false;          /* images hold stale parts of each other's bytes */
+        }
+    }
+    return rc;
 }
 
 void rv_cpu_sync(r600vk *rv, uint64_t off, uint64_t len)
@@ -546,6 +673,12 @@ void rv_invalidate_range(r600vk *rv, uint64_t off, uint64_t len)
         rv_surf *s = &rv->surfs[i];
 
         if (s->used && overlaps(s, off, len)) {
+            if (s->gpu_dirty && s->snap && !s->gart_addr) {
+                /* CPU wrote VRAM under a surface holding unwritten GPU data: keep both (merge, see writeback) */
+                rv_surf_writeback(rv, s);
+                s->valid = false;
+                continue;
+            }
             if (rv->trace && (s->gpu_dirty || s->valid)) {
                 rv_log(rv, 2, "dirty [%#" PRIx64 "+%#" PRIx64 "] invalidates surf %#" PRIx64 " %ux%u mode %u%s",
                        off, len, s->key.off, s->key.pitch_px, s->key.h, s->key.array_mode,
@@ -633,8 +766,33 @@ rv_surf *rv_surf_acquire(r600vk *rv, const rv_surf_req *req)
         }
     }
     s->stamp = ++rv->stamp;
+    if (s->valid && s->hashed && !req->for_write && !s->gpu_dirty && !req->src_override && !rv->nohash &&
+        hash_bytes((const uint8_t *)rv->host.vram + s->key.off, s->size) != s->src_hash) {
+        /* the bytes changed behind the cache without a dirty notification (unseen writer): re-upload */
+        rv->stale_hits++;
+        if (rv->trace) {
+            rv_log(rv, 2, "stale texture detected: vram %#" PRIx64 " %ux%u pitch %u mode %u (re-uploading)", s->key.off,
+                   s->key.w, s->key.h, s->key.pitch_px, s->key.array_mode);
+        }
+        s->valid = false;
+    }
     if (rv->nocache && !req->for_write && !s->gpu_dirty && !req->src_override) {
         s->valid = false;           /* debug: R600VK_NOCACHE=1 re-reads every texture from VRAM for each draw */
+    }
+    if (rv->alias_reload && s->valid && !req->for_write && !s->gpu_dirty && !req->src_override) {
+        for (int i = 0; i < RV_MAX_SURFS; i++) {
+            rv_surf *o = &rv->surfs[i];
+
+            if (o != s && o->used && overlaps(o, s->key.off, s->size)) {
+                if (rv->trace) {
+                    rv_log(rv, 2, "alias reload: tex %#" PRIx64 " %ux%u p%u m%u vs surf %#" PRIx64 " %ux%u p%u m%u dirty=%d",
+                           s->key.off, s->key.w, s->key.h, s->key.pitch_px, s->key.array_mode, o->key.off, o->key.w,
+                           o->key.h, o->key.pitch_px, o->key.array_mode, o->gpu_dirty);
+                }
+                s->valid = false;
+                break;
+            }
+        }
     }
     /* Coherency with other cache entries over the same bytes. */
     if (!req->src_override) {
@@ -657,6 +815,24 @@ rv_surf *rv_surf_acquire(r600vk *rv, const rv_surf_req *req)
     if (!s->valid) {
         if (surf_upload(rv, s, req->src_override, req->no_upload)) {
             return NULL;
+        }
+        if (s->snap && !s->gart_addr) {
+            memcpy(s->snap, (const uint8_t *)rv->host.vram + s->key.off, s->size);   /* refresh the baseline */
+        } else if (s->snap && s->gart_addr && rv->host.read_gpu_mem) {
+            rv->host.read_gpu_mem(rv->host.opaque, s->gart_addr, s->snap, s->size);
+        }
+    }
+    if (req->for_write && !s->snap && s->gart_addr && !req->src_override && s->size <= (128u << 20) &&
+        rv->host.read_gpu_mem) {
+        s->snap = calloc(1, s->size);   /* baseline of the guest bytes the image was loaded from (GART writeback merge) */
+        if (s->snap) {
+            rv->host.read_gpu_mem(rv->host.opaque, s->gart_addr, s->snap, s->size);
+        }
+    }
+    if (req->for_write && !s->snap && !s->gart_addr && !req->src_override && s->size <= (128u << 20)) {
+        s->snap = malloc(s->size);      /* baseline for the three-way writeback merge (image == VRAM right now) */
+        if (s->snap) {
+            memcpy(s->snap, (const uint8_t *)rv->host.vram + s->key.off, s->size);
         }
     }
     return s;

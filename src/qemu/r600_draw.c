@@ -190,7 +190,12 @@ static void rv_push_dirty(R600State *s)
     uint64_t fb = r600_fb_start(s);
     uint64_t p = 0;
 
-    r600_vram_dirty_collect(s, false);
+    if (getenv("R600_SYNC_EVERY_DRAW")) {
+        r600_hdp_sync_to_vram(s);           /* experiment: CPU-written HDP rows -> VRAM before every draw */
+        r600_vram_dirty_collect(s, true);
+    } else {
+        r600_vram_dirty_collect(s, false);
+    }
     qemu_mutex_lock(&s->dirty_lock);
     while (p < pages) {
         uint64_t start = find_next_bit(s->dirty_rv, pages, p);

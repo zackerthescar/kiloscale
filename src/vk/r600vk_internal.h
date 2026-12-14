@@ -66,6 +66,10 @@ typedef struct rv_surf {
     bool valid;             /* image reflects VRAM */
     bool gpu_dirty;         /* image newer than VRAM */
     uint64_t stamp;
+    uint64_t src_hash;      /* hash of the VRAM bytes at upload time */
+    bool hashed;
+    uint64_t wstamp;        /* sequence number of the last GPU write (alias ordering) */
+    uint8_t *snap;          /* VRAM bytes when the image was last in sync (render targets): writeback merge baseline */
 } rv_surf;
 
 typedef struct rv_shader {
@@ -158,7 +162,8 @@ struct r600vk {
     uint64_t st_size, st_off;        /* upload staging: bump allocator, reset when the batch is submitted */
     bool st_coherent;
     bool has_provoking;
-    bool nocache;
+    bool nocache, nohash, alias_reload;
+    uint64_t stale_hits, wseq;
     uint64_t img_bytes;
     bool occlusion_on;
     uint64_t samples_passed;
@@ -188,6 +193,7 @@ struct r600vk {
     uint64_t draw_seq;
     uint32_t cap_sc_w, cap_sc_h;     /* R600VK_CAPTURE_SC=WxH: capture draws whose final scissor is this size */
     uint32_t cap_cb_w, cap_cb_h, cap_skip, cap_match;   /* R600VK_CAPTURE_CB=WxH[,skip]: draws into a colour target of that size */
+    uint32_t cap_tex_w, cap_tex_h;   /* R600VK_CAPTURE_TEX=WxH: draws whose texture 0 has this size */
     uint64_t cap_ps;                 /* R600VK_CAPTURE_PS=<hex addr of the pixel shader> */
     uint32_t last_so_count[4];
     uint32_t dump_max, dump_count;

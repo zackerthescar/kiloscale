@@ -1814,11 +1814,13 @@ static int draw_inner(r600vk *rv, const r600_draw *d)
             if (rt[i]) {
                 rt[i]->gpu_dirty = true;
                 rt[i]->valid = true;
+                rt[i]->wstamp = ++rv->wseq;
             }
         }
         if (zs) {
             zs->gpu_dirty = true;
             zs->valid = true;
+            zs->wstamp = ++rv->wseq;
         }
         rv->n_draws++;
     }
@@ -1955,7 +1957,11 @@ int r600vk_draw(r600vk *rv, const r600_draw *d)
     if (rv->capture_dir && rv->capture_count < rv->capture_max && d->struct_size == sizeof(*d)) {
         bool want;
 
-        if (rv->cap_cb_w) {
+        if (rv->cap_tex_w) {
+            const uint32_t *t0 = r600_res_c(d, R600_RES_PS_FIRST);
+
+            want = FLD(t0[6], 30, 2) == 2 && FLD(t0[0], 19, 13) + 1 == rv->cap_tex_w && FLD(t0[1], 0, 13) + 1 == rv->cap_tex_h;
+        } else if (rv->cap_cb_w) {
             uint32_t sz = DCTX(d, R_CB_COLOR0_SIZE), cp = (FLD(sz, 0, 10) + 1) * 8, ch = (FLD(sz, 10, 20) + 1) * 64 / cp;
 
             want = cp == rv->cap_cb_w && ch == rv->cap_cb_h && FLD(DCTX(d, R_CB_COLOR0_INFO), 2, 6) != 0 &&

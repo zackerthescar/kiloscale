@@ -488,6 +488,8 @@ r600vk *r600vk_create(const r600vk_host_iface *host, const r600vk_config *cfg)
     rv->host = *host;
     rv->trace = getenv("R600VK_TRACE") != NULL;
     rv->nocache = getenv("R600VK_NOCACHE") != NULL;
+    rv->alias_reload = getenv("R600VK_NO_ALIAS_RELOAD") == NULL;   /* default on: re-read textures that alias another cached surface */
+    rv->nohash = getenv("R600VK_HASH") == NULL;     /* content-hash staleness check: opt-in debug aid */
     rv->dump_dir = getenv("R600VK_DUMP_DIR");
     rv->capture_dir = getenv("R600VK_CAPTURE_DIR");
     if (getenv("R600VK_CAPTURE_SC")) {
@@ -495,6 +497,9 @@ r600vk *r600vk_create(const r600vk_host_iface *host, const r600vk_config *cfg)
     }
     if (getenv("R600VK_CAPTURE_CB")) {
         sscanf(getenv("R600VK_CAPTURE_CB"), "%ux%u,%u", &rv->cap_cb_w, &rv->cap_cb_h, &rv->cap_skip);
+    }
+    if (getenv("R600VK_CAPTURE_TEX")) {
+        sscanf(getenv("R600VK_CAPTURE_TEX"), "%ux%u", &rv->cap_tex_w, &rv->cap_tex_h);
     }
     if (getenv("R600VK_CAPTURE_PS")) {
         rv->cap_ps = strtoull(getenv("R600VK_CAPTURE_PS"), NULL, 16);
