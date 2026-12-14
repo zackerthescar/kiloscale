@@ -1,0 +1,34 @@
+# KiloScale status (2026-12-14)
+
+## Works (verified)
+- **Snow Leopard 10.6.3** and **Lion 10.7.5** boot through OpenCore 1.0.8 + OVMF with `-device r600` as the only GPU.
+  The UEFI GOP in our option ROM shows the boot picker and the boot console. The native Apple kexts (ATISupport,
+  ATI2600Controller, ATIFramebuffer, ATIRadeonX2000) attach. The desktops are composited on the emulated GPU
+  (Quartz Extreme) and render correctly. Screenshots: `guest/work/mac-results/20261214-052329-sl-r6001`,
+  `20261214-054827-lion-r6001`.
+- **Mac OpenGL**: Chess.app's 3D board renders on SL and Lion through the ATIRadeonX2000 GL driver. The path is
+  R600 ISA → SPIR-V → Vulkan on the host GPU. Screenshots: `20261214-063132-sl-r6001`, `20261214-063446-lion-r6001`.
+- **Linux debug guest**: radeon KMS works, with modeset, fbcon, page flips and passing ring/IB/DMA tests. Mesa r600
+  glxgears renders correctly.
+- Device features: migration/savevm (vmstate), soft reset, clean shutdown.
+
+## How to run
+- `nix develop`, then `scripts/qemu-dev.sh` (incremental build) and `scripts/ci.sh` (the full gate: unit tests,
+  atombios checks, device qtests).
+- ROM: `firmware/gop/build.sh` → `.build/r600-full.rom` (AtomBIOS + GOP), or `nix build .#r600-rom`.
+- Mac: `R600=1 guest/mac/run-sl.sh` / `run-lion.sh`; for automated runs use `guest/mac/collect.sh sl|lion 1`
+  (see `guest/mac/README.md`).
+- Linux: `TEST=tests/device/guest-gl.sh R600=1 guest/linux/run.sh`.
+- Run every VM under `systemd-run --user --scope -p MemoryMax=8G`. The guest scripts already do this.
+
+## Known gaps / next
+- MSAA is emulated as 1x: resolves become copies.
+- piglit on Linux is still low. The last full run passed 11 of the 60-test sanity list; several fixes landed after
+  it, so it should be re-run. The remaining failures are the GS transform-feedback query group, depth/stencil
+  formats and fbo-3d.
+- Lion menu bar extras (right side) show small glitches. A 'disk not readable' dialog comes from the ESP or installer
+  disk attached to the guest (a guest config issue).
+- Performance: about 50–80 µs per draw in the renderer. The display refresh runs on a worker thread. Not yet done:
+  direct scanout from the Vulkan image, and an async completion thread for fences.
+- Only RV630 has been exercised. RV670/RV770 IDs and DCE3 are partially plumbed but untested.
+- Docs: ARCHITECTURE.md, device-notes, vk-notes, isa-notes, atombios-notes, mac-driver-notes, guest-*-notes.
