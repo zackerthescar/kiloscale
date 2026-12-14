@@ -78,6 +78,8 @@ typedef struct R600Crtc {
     uint64_t last_draws;
     DisplaySurface *surface;
     bool tiled_surface;
+    int64_t last_update_ms;       /* previous gfx_update (REALTIME) */
+    struct DispWorker *dw;        /* tiled/converted scanout renderer thread */
     uint8_t *detile_buf;
 
     /* hardware cursor */

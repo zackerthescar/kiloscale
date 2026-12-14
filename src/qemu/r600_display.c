@@ -785,6 +785,226 @@ static void cursor_update(R600State *s, R600Crtc *cr)
     }
 }
 
+/*
+ * Tiled / converted scanouts are rendered by a per-CRTC worker thread so the BQL (main loop,
+ * vcpu MMIO) never waits for the renderer write-back, the untiling or the pixel conversion:
+ * gfx_update only collects dirty pages, hands the worker a request and copies the previous
+ * result (already linear XRGB8888) into the console surface.
+ */
+typedef struct DispWorker {
+    R600State *s;
+    R600Crtc *cr;
+    QemuThread thread;
+    QemuMutex lock;
+    QemuCond cond, done;
+    bool stop, has_req, busy, force, ready;
+    Scanout req;
+    uint8_t *out;
+    size_t cap;
+    uint32_t out_w, out_h;
+    uint64_t last_draws;
+} DispWorker;
+
+/* worker: produce one frame; returns true when `out` holds a new image */
+static bool disp_render(DispWorker *dw, const Scanout *so, bool force)
+{
+    R600State *s = dw->s;
+    uint64_t len = (uint64_t)so->stride * so->h;
+    bool rendered = false;
+    const uint8_t *src = s->vram_ptr + so->off;
+    uint8_t *tmp = NULL;
+    Scanout lin = *so;
+    size_t need = (size_t)so->w * so->h * 4;
+
+    if (so->array_mode >= R600_ARRAY_1D_TILED_THIN1) {
+        len = (uint64_t)so->stride * ((so->h + 63) & ~63u);
+    }
+    r600_hdp_debug_dump(s);
+    if (r600_hdp_sync_to_vram(s)) {
+        rendered = true;            /* CPU-written (HDP) rows were tiled into VRAM */
+    }
+    if (s->rv && qatomic_read(&s->flush_serial) != dw->last_draws) {
+        bool got;
+
+        if (getenv("R600_DUMP_PPM")) {
+            qemu_mutex_lock(&s->rv_lock);       /* debug: deterministic dump */
+            got = true;
+        } else {
+            got = qemu_mutex_trylock(&s->rv_lock) == 0;
+        }
+        if (got) {
+            r600vk_sync(s->rv, so->gpu_addr, len);
+            if (getenv("R600_DUMP_PPM")) {
+                r600vk_surface sf = {
+                    .gpu_addr = so->gpu_addr, .width = so->w, .height = so->h,
+                    .pitch_px = so->pitch_px, .bpp = so->bpp,
+                    .array_mode = so->array_mode,
+                };
+
+                r600vk_dump_ppm(s->rv, getenv("R600_DUMP_PPM"), &sf, 32);
+            }
+            qemu_mutex_unlock(&s->rv_lock);
+            dw->last_draws = qatomic_read(&s->flush_serial);
+            rendered = true;
+        }
+    }
+    if (!(r600_vram_test_clear(s, s->dirty_disp, so->base_off, len) || force || rendered)) {
+        return false;
+    }
+    if (so->array_mode >= R600_ARRAY_1D_TILED_THIN1) {
+        r600vk_config tc;
+        r600vk_surface sf = {
+            .gpu_addr = so->gpu_addr, .width = so->w, .height = so->h,
+            .pitch_px = so->pitch_px, .bpp = so->bpp,
+            .array_mode = so->array_mode,
+        };
+
+        r600_tiling_config(s, &tc);
+        tmp = g_malloc((size_t)so->w * so->bpp * so->h);
+        r600_surface_untile(&tc, &sf, s->vram_ptr + so->base_off, tmp, so->w * so->bpp);
+        src = tmp;
+        lin.stride = so->w * so->bpp;
+    }
+    if (dw->cap < need) {
+        g_free(dw->out);
+        dw->out = g_malloc(need);
+        dw->cap = need;
+    }
+    if (so->bpp == 4 && so->pf == PIXMAN_x8r8g8b8) {
+        for (uint32_t y = 0; y < so->h; y++) {
+            memcpy(dw->out + (size_t)y * so->w * 4, src + (size_t)y * lin.stride, so->w * 4);
+        }
+    } else {
+        convert_to_x8r8g8b8(&lin, src, dw->out, so->w * 4);
+    }
+    g_free(tmp);
+    R600_DPRINTF(s, R600_DBG_DISPLAY, "disp frame %ux%u mode %u force=%d rendered=%d\n", so->w, so->h, so->array_mode, force, rendered);
+    return true;
+}
+
+static void *disp_worker(void *arg)
+{
+    DispWorker *dw = arg;
+
+    rcu_register_thread();
+    qemu_mutex_lock(&dw->lock);
+    while (!dw->stop) {
+        Scanout so;
+        bool force;
+        bool got;
+
+        if (!dw->has_req) {
+            qemu_cond_wait(&dw->cond, &dw->lock);
+            continue;
+        }
+        so = dw->req;
+        force = dw->force;
+        dw->has_req = false;
+        dw->force = false;
+        dw->busy = true;
+        qemu_mutex_unlock(&dw->lock);
+        got = disp_render(dw, &so, force);
+        qemu_mutex_lock(&dw->lock);
+        dw->busy = false;
+        if (got) {
+            dw->out_w = so.w;
+            dw->out_h = so.h;
+            dw->ready = true;
+        }
+        qemu_cond_broadcast(&dw->done);
+    }
+    qemu_mutex_unlock(&dw->lock);
+    rcu_unregister_thread();
+    return NULL;
+}
+
+static DispWorker *disp_worker_get(R600Crtc *cr)
+{
+    DispWorker *dw = cr->dw;
+
+    if (!dw) {
+        dw = g_new0(DispWorker, 1);
+        dw->s = cr->s;
+        dw->cr = cr;
+        qemu_mutex_init(&dw->lock);
+        qemu_cond_init(&dw->cond);
+        qemu_cond_init(&dw->done);
+        qemu_thread_create(&dw->thread, "r600-disp", disp_worker, dw, QEMU_THREAD_JOINABLE);
+        cr->dw = dw;
+    }
+    return dw;
+}
+
+static void disp_worker_stop(R600Crtc *cr)
+{
+    DispWorker *dw = cr->dw;
+
+    if (!dw) {
+        return;
+    }
+    qemu_mutex_lock(&dw->lock);
+    dw->stop = true;
+    qemu_cond_signal(&dw->cond);
+    qemu_mutex_unlock(&dw->lock);
+    qemu_thread_join(&dw->thread);
+    g_free(dw->out);
+    qemu_mutex_destroy(&dw->lock);
+    qemu_cond_destroy(&dw->cond);
+    qemu_cond_destroy(&dw->done);
+    g_free(dw);
+    cr->dw = NULL;
+}
+
+/* main thread: take the finished frame, queue the next request */
+static void disp_frame(R600State *s, R600Crtc *cr, const Scanout *so, bool changed)
+{
+    DispWorker *dw = disp_worker_get(cr);
+    bool update = false;
+
+    int64_t now = qemu_clock_get_ms(QEMU_CLOCK_REALTIME);
+    /* a rare caller (QMP screendump, VNC poll after idle) wants the current picture: wait for it */
+    bool sync = now - cr->last_update_ms > 150;
+
+    cr->last_update_ms = now;
+    r600_vram_dirty_collect(s, false);      /* needs the BQL (KVM dirty log) */
+    qemu_mutex_lock(&dw->lock);
+    if (sync) {
+        /* let a frame already in flight finish, then render one from the current state */
+        while (dw->busy || dw->has_req) {
+            qemu_cond_wait(&dw->done, &dw->lock);
+        }
+        dw->req = *so;
+        dw->has_req = true;
+        dw->force = true;
+        qemu_cond_signal(&dw->cond);
+        while (dw->has_req || dw->busy) {
+            qemu_cond_wait(&dw->done, &dw->lock);
+        }
+    }
+    if (dw->ready) {
+        if (dw->out_w == so->w && dw->out_h == so->h) {
+            for (uint32_t y = 0; y < so->h; y++) {
+                memcpy(surface_data(cr->surface) + (size_t)y * surface_stride(cr->surface),
+                       dw->out + (size_t)y * so->w * 4, so->w * 4);
+            }
+            update = true;
+        }
+        dw->ready = false;
+    }
+    if (!dw->busy && !dw->has_req) {
+        dw->req = *so;
+        dw->has_req = true;
+        dw->force = dw->force || changed;
+        qemu_cond_signal(&dw->cond);
+    } else if (changed) {
+        dw->force = true;           /* picked up by the next request */
+    }
+    qemu_mutex_unlock(&dw->lock);
+    if (update) {
+        qemu_console_update(cr->con, 0, 0, so->w, so->h);
+    }
+}
+
 static bool r600_gfx_update(void *opaque)
 {
     R600Crtc *cr = opaque;
@@ -831,38 +1051,24 @@ static bool r600_gfx_update(void *opaque)
                      so.off, so.format);
     }
 
+    if (!so.direct) {
+        disp_frame(s, cr, &so, changed);
+        cursor_update(s, cr);
+        return true;
+    }
+
     {
         uint64_t len = (uint64_t)so.stride * so.h;
         bool rendered = false;
 
-        if (so.array_mode >= R600_ARRAY_1D_TILED_THIN1) {
-            len = (uint64_t)so.stride * ((so.h + 63) & ~63u);
-        }
         r600_hdp_debug_dump(s);
         if (r600_hdp_sync_to_vram(s)) {
             rendered = true;        /* CPU-written (HDP) rows were tiled into VRAM */
         }
         /* write rendering back to VRAM; never block the BQL on the renderer */
         if (s->rv && qatomic_read(&s->flush_serial) != cr->last_draws) {
-            bool got;
-
-            if (getenv("R600_DUMP_PPM")) {
-                qemu_mutex_lock(&s->rv_lock);   /* debug: deterministic dump */
-                got = true;
-            } else {
-                got = qemu_mutex_trylock(&s->rv_lock) == 0;
-            }
-            if (got) {
+            if (qemu_mutex_trylock(&s->rv_lock) == 0) {
                 r600vk_sync(s->rv, so.gpu_addr, len);
-                if (getenv("R600_DUMP_PPM")) {
-                    r600vk_surface sf = {
-                        .gpu_addr = so.gpu_addr, .width = so.w, .height = so.h,
-                        .pitch_px = so.pitch_px, .bpp = so.bpp,
-                        .array_mode = so.array_mode,
-                    };
-
-                    r600vk_dump_ppm(s->rv, getenv("R600_DUMP_PPM"), &sf, 32);
-                }
                 qemu_mutex_unlock(&s->rv_lock);
                 cr->last_draws = qatomic_read(&s->flush_serial);
                 rendered = true;
@@ -873,45 +1079,6 @@ static bool r600_gfx_update(void *opaque)
                 changed || rendered;
     }
     if (dirty) {
-        if (!so.direct) {
-            const uint8_t *src = s->vram_ptr + so.off;
-            uint8_t *tmp = NULL;
-            Scanout lin = so;
-
-            if (so.array_mode >= R600_ARRAY_1D_TILED_THIN1) {
-                r600vk_config tc;
-                r600vk_surface sf = {
-                    .gpu_addr = so.gpu_addr, .width = so.w, .height = so.h,
-                    .pitch_px = so.pitch_px, .bpp = so.bpp,
-                    .array_mode = so.array_mode,
-                };
-
-                r600_tiling_config(s, &tc);
-                tmp = g_malloc((size_t)so.w * so.bpp * so.h);
-                r600_surface_untile(&tc, &sf, s->vram_ptr + so.base_off, tmp,
-                                    so.w * so.bpp);
-                src = tmp;
-                lin.stride = so.w * so.bpp;
-                if (s->debug & R600_DBG_DISPLAY) {
-                    uint64_t nz = 0;
-
-                    for (size_t k = 0; k < (size_t)so.w * so.bpp * so.h; k += 61) {
-                        nz += tmp[k] != 0;
-                    }
-                    qemu_log("r600: tiled scanout untile: %" PRIu64 " nonzero samples (mode %u, npipes %u banks %u)\n", nz, so.array_mode, tc.tiling_npipes, tc.tiling_nbanks);
-                }
-            }
-            if (so.bpp == 4 && so.pf == PIXMAN_x8r8g8b8) {
-                for (uint32_t y = 0; y < so.h; y++) {
-                    memcpy(surface_data(cr->surface) + (size_t)y * surface_stride(cr->surface),
-                           src + (size_t)y * lin.stride, so.w * 4);
-                }
-            } else {
-                convert_to_x8r8g8b8(&lin, src, surface_data(cr->surface),
-                                    surface_stride(cr->surface));
-            }
-            g_free(tmp);
-        }
         qemu_console_update(cr->con, 0, 0, so.w, so.h);
     }
     cursor_update(s, cr);
@@ -960,6 +1127,7 @@ void r600_display_exit(R600State *s)
 {
     for (int c = 0; c < R600_NUM_CRTC; c++) {
         timer_del(&s->crtc[c].vblank_timer);
+        disp_worker_stop(&s->crtc[c]);
         if (s->crtc[c].con) {
             qemu_graphic_console_close(s->crtc[c].con);
             s->crtc[c].con = NULL;
