@@ -142,7 +142,15 @@ static void vblank_fire(void *opaque)
         int n = 0;
 
         static bool first_stat = true;
+        char pe[300];
+        int pn = 0;
 
+        pe[0] = 0;
+        for (int i = 0; i < 256; i++) {
+            if (s->st_predexec[i]) {
+                pn += snprintf(pe + pn, sizeof(pe) - pn, " m%02x=%u", i, s->st_predexec[i]);
+            }
+        }
         bk[0] = 0;
         r600_stat_buckets(bk, sizeof(bk));
         if (first_stat) {
@@ -156,14 +164,14 @@ static void vblank_fire(void *opaque)
             }
         }
         qemu_log("r600 STAT: draws=%" PRIu64 " ih_try:%s drop=%u irq_bh=%u eop_irq_ops=%u rptr_wr=%u "
-                 "CP_INT_CNTL=0x%x CP_INT_STATUS=0x%x IH_CNTL=0x%x IH_RB_CNTL=0x%x wptr=0x%x rptr=0x%x msi=%d HDP_NS=%x,%x,%x HDPw0=%x,%x,%x,%x,%x w1=%x,%x,%x,%x,%x D1GRPH ctl=%x addr=%x pitch=%x act=%d cpu_dirty_pages/MiB:%s\n",
+                 "CP_INT_CNTL=0x%x CP_INT_STATUS=0x%x IH_CNTL=0x%x IH_RB_CNTL=0x%x wptr=0x%x rptr=0x%x msi=%d HDP_NS=%x,%x,%x HDPw0=%x,%x,%x,%x,%x w1=%x,%x,%x,%x,%x D1GRPH ctl=%x addr=%x pitch=%x act=%d PRED_EXEC masks:%s pred_draws=%u set_pred=%u cpu_dirty_pages/MiB:%s\n",
                  s->draws, buf, s->st_ih_drop, s->st_irq_bh, s->st_eop_irq_ops, s->st_rptr_wr,
                  r600_rd(s, R6_CP_INT_CNTL), r600_rd(s, R6_CP_INT_STATUS), r600_rd(s, R6_IH_CNTL),
                  r600_rd(s, R6_IH_RB_CNTL), s->ih_wptr, s->ih_rptr, msi_enabled(PCI_DEVICE(s)),
                  r600_rd(s, 0x2c04), r600_rd(s, 0x2c08), r600_rd(s, 0x2c0c),
                  r600_rd(s, 0x2c14), r600_rd(s, 0x2c18), r600_rd(s, 0x2c1c), r600_rd(s, 0x2c20), r600_rd(s, 0x2c24),
                  r600_rd(s, 0x2c2c), r600_rd(s, 0x2c30), r600_rd(s, 0x2c34), r600_rd(s, 0x2c38), r600_rd(s, 0x2c3c),
-                 r600_rd(s, 0x6104), r600_rd(s, 0x6110), r600_rd(s, 0x6120), s->hdp_active, bk);
+                 r600_rd(s, 0x6104), r600_rd(s, 0x6110), r600_rd(s, 0x6120), s->hdp_active, pe, s->st_pred_draws, s->st_predicate_set, bk);
     }
     r600_wr(s, 0x6000 + c * D2_OFFSET + CRTC_FRAME_COUNT,
             crtc_reg(s, c, CRTC_FRAME_COUNT) + 1);

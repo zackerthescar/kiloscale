@@ -1967,7 +1967,7 @@ static int draw_inner(r600vk *rv, const r600_draw *d)
     rv_barrier_all(rv);
     ret = 0;
     rv->batch_draws++;
-    if (so_en || (rv->occlusion_on && rv->occ_pool)) {
+    if (so_en || rv->nobatch || (rv->occlusion_on && rv->occ_pool)) {
         ret = rv_cmd_submit_keep(rv) ? -11 : 0;
         if (!ret && rv->occlusion_on && rv->occ_pool) {
             uint64_t n = 0;

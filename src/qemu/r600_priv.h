@@ -118,6 +118,7 @@ struct R600State {
     R600HdpSurface hdp[R600_HDP_MAX];
     QemuMutex hdp_lock;
     bool hdp_active;
+    uint32_t st_predexec[256], st_pred_draws, st_predicate_set;
     uint32_t st_ih_try[256], st_ih_drop, st_irq_bh, st_eop_irq_ops, st_rptr_wr;   /* debug=0x80 statistics */
     uint32_t hdp_cpu_mask;      /* HDP windows programmed over MMIO (the CP programs transient ones too) */
     bool shut_down;             /* threads and renderer already torn down (QEMU exiting) */

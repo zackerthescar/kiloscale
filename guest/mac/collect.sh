@@ -64,6 +64,12 @@ else
     echo "ssh never came up" >&2
     echo "ssh timeout" > "$OUT/FAILED"
 fi
+if [ -n "${STABLE_CHECK:-}" ] && [ $up = 1 ]; then
+    # an idle desktop must give a stable picture: two screenshots STABLE_GAP seconds apart must be identical
+    shot "$OUT/screen-a.png"; sleep "${STABLE_GAP:-10}"; shot "$OUT/screen-b.png"
+    if cmp -s "$OUT/screen-a.png" "$OUT/screen-b.png"; then echo "stable picture" >&2; echo stable > "$OUT/STABLE"
+    else echo "UNSTABLE picture (screens differ while idle)" >&2; echo unstable > "$OUT/UNSTABLE"; fi
+fi
 shot "$OUT/screen.png"
 if [ -z "${NOSHUTDOWN:-}" ]; then
     [ $up = 1 ] && g 'sudo -n shutdown -h now' >/dev/null 2>&1

@@ -30,6 +30,7 @@ typedef struct CpExec {
     int depth;
     bool abort;
     uint32_t skip;
+    bool pred;                  /* current packet has the PREDICATE bit */
 } CpExec;
 
 static uint32_t cp_gen(R600State *s)
@@ -358,6 +359,7 @@ static void cp_set_predication(R600State *s, const uint32_t *p, uint32_t cnt)
         return;
     }
     op = (p[1] >> 16) & 7;
+    s->st_predicate_set++;
     want_visible = (p[1] >> 8) & 1;
     if (op == 0) {
         s->cp_pred_skip = false;
@@ -506,7 +508,17 @@ static void cp_exec_pkt3(CpExec *x, uint32_t op, const uint32_t *p,
         cp_set_predication(s, p, cnt);
         break;
     case R6_PACKET3_PRED_EXEC:
-        break;      /* conditional execution of the next dwords: always executed */
+        /* {EXEC_COUNT[13:0] dwords governed, DEVICE_SELECT[31:24] GPU mask}: single GPU = bit 0;
+         * a mask without it skips the following EXEC_COUNT dwords (mask 0 = unspecified: run) */
+        if (cnt >= 1) {
+            uint32_t mask = p[0] >> 24, n = p[0] & 0x3fff;
+
+            s->st_predexec[mask]++;
+            if (mask && !(mask & 1)) {
+                x->skip = n;
+            }
+        }
+        break;
     case R6_PACKET3_STRMOUT_BUFFER_UPDATE:
         cp_strmout_update(s, p, cnt);
         break;
@@ -669,7 +681,10 @@ static void cp_exec_pkt3(CpExec *x, uint32_t op, const uint32_t *p,
     case R6_PACKET3_DRAW_INDEX_AUTO:
     case R6_PACKET3_DRAW_INDEX_IMMD:
     case R6_PACKET3_DRAW_INDEX_IMMD_BE:
-        if (!s->cp_pred_skip) {
+        if (x->pred) {
+            s->st_pred_draws++;
+        }
+        if (!(x->pred && s->cp_pred_skip)) {
             r600_draw_submit(s, op, p, cnt);
         }
         break;
@@ -733,6 +748,7 @@ static void cp_exec_dwords(CpExec *x, const uint32_t *d, uint32_t n)
             }
             R600_DPRINTF(s, R600_DBG_CP, "PKT3 op=0x%02x cnt=%u\n",
                          PKT3_OP(h), cnt);
+            x->pred = h & 1;                /* PREDICATE bit: honour SET_PREDICATION */
             cp_exec_pkt3(x, PKT3_OP(h), d + i + 1, cnt);
             i += cnt + 1;
             break;

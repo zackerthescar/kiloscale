@@ -492,6 +492,7 @@ r600vk *r600vk_create(const r600vk_host_iface *host, const r600vk_config *cfg)
     rv->alias_reload = getenv("R600VK_NO_ALIAS_RELOAD") == NULL;   /* default on: re-read textures that alias another cached surface */
     rv->stats = getenv("R600VK_STATS") != NULL;
     rv->nomerge = getenv("R600VK_NOMERGE") != NULL;
+    rv->nobatch = getenv("R600VK_NOBATCH") != NULL;
     rv->nohash = getenv("R600VK_HASH") == NULL;     /* content-hash staleness check: opt-in debug aid */
     rv->dump_dir = getenv("R600VK_DUMP_DIR");
     rv->capture_dir = getenv("R600VK_CAPTURE_DIR");
