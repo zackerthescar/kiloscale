@@ -225,6 +225,7 @@ typedef struct rv_surf_req {
 } rv_surf_req;
 rv_surf *rv_surf_acquire(r600vk *rv, const rv_surf_req *req);
 int rv_surf_writeback(r600vk *rv, rv_surf *s);
+void rv_cpu_sync(r600vk *rv, uint64_t off, uint64_t len);
 void rv_flush_range(r600vk *rv, uint64_t off, uint64_t len);
 void rv_invalidate_range(r600vk *rv, uint64_t off, uint64_t len);
 void rv_surf_free(r600vk *rv, rv_surf *s);
@@ -244,6 +245,7 @@ bool rv_depth_format(r600vk *rv, uint32_t hw_fmt, rv_fmt *out);
 
 /* upload ring */
 bool rv_read_gpu(r600vk *rv, uint64_t gpu_addr, void *dst, uint64_t len);
+bool rv_read_gpu_partial(r600vk *rv, uint64_t gpu_addr, void *dst, uint64_t len);
 uint64_t rv_up_alloc(r600vk *rv, uint64_t size, uint64_t align, void **ptr);
 
 /* draw (r600vk_draw.c) */

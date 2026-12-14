@@ -300,13 +300,22 @@ static int surf_upload(r600vk *rv, rv_surf *s, const uint8_t *src_override, bool
             if (!gbuf) {
                 return -1;
             }
-            if (!rv->host.read_gpu_mem ||
-                !rv->host.read_gpu_mem(rv->host.opaque, s->gart_addr, gbuf, s->size)) {
-                rv_log(rv, 1, "GART surface %#" PRIx64 " unreadable", s->gart_addr);
+            if (!rv->host.read_gpu_mem || !rv_read_gpu_partial(rv, s->gart_addr, gbuf, s->size)) {
+                rv_log(rv, 1, "GART surface %#" PRIx64 " unreadable (+%" PRIu64 " bytes)", s->gart_addr, s->size);
                 memset(gbuf, 0, s->size);
             }
             src = gbuf;
         }
+    }
+    if (rv->trace && src && !no_upload) {
+        uint64_t nzc = 0, n = s->size < (4u << 20) ? s->size : (4u << 20);
+
+        for (uint64_t i = 0; i < n; i += 64) {
+            nzc += src[i] != 0;
+        }
+        rv_log(rv, 2, "upload surf %s%#" PRIx64 " %ux%u pitch %u mode %u fmt %u: %u%% of sampled bytes nonzero",
+               s->gart_addr ? "gart " : "vram ", s->gart_addr ? s->gart_addr : k->off, k->w, k->h, k->pitch_px,
+               k->array_mode, k->vkfmt, (unsigned)(n ? nzc * 100 / (n / 64) : 0));
     }
     /* reserve staging first: may submit the open command buffer */
     uint64_t need = lin * 3 + 4096, soff = 0;    /* lin*3: Z24S8 planes / float2 conversion */
@@ -513,6 +522,13 @@ int rv_surf_writeback(r600vk *rv, rv_surf *s)
     return 0;
 }
 
+void rv_cpu_sync(r600vk *rv, uint64_t off, uint64_t len)
+{
+    if (rv->host.cpu_sync && len) {
+        rv->host.cpu_sync(rv->host.opaque, off, len);
+    }
+}
+
 void rv_flush_range(r600vk *rv, uint64_t off, uint64_t len)
 {
     for (int i = 0; i < RV_MAX_SURFS; i++) {
@@ -557,6 +573,9 @@ rv_surf *rv_surf_acquire(r600vk *rv, const rv_surf_req *req)
     if (!req->src_override && !req->gart_addr && req->key.off + bytes > rv->host.vram_size) {
         rv_log(rv, 0, "surface %#" PRIx64 "+%#" PRIx64 " exceeds VRAM", req->key.off, bytes);
         return NULL;
+    }
+    if (!req->src_override && !req->gart_addr) {
+        rv_cpu_sync(rv, req->key.off, bytes);      /* make CPU writes to the source bytes visible first */
     }
     for (int i = 0; i < RV_MAX_SURFS; i++) {
         rv_surf *c = &rv->surfs[i];

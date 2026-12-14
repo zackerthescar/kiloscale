@@ -84,6 +84,13 @@ bool r600_mc_xlate(R600State *s, uint64_t gpu_addr, uint64_t *addr,
             }
             pte = ldq_le_p(s->vram_ptr + pte_off);
             if (!(pte & R600_PTE_VALID)) {
+                static unsigned misses;
+
+                if (misses++ < 64) {
+                    qemu_log("r600: GART miss va=0x%" PRIx64 " page %" PRIu64 " pte@vram 0x%" PRIx64
+                             " = 0x%016" PRIx64 " (table base 0x%" PRIx64 ")\n", gpu_addr,
+                             (gpu_addr - start) >> 12, pte_off, pte, table_gpu);
+                }
                 return false;
             }
             *addr = (pte & R600_PTE_ADDR_MASK) | (gpu_addr & 0xfff);

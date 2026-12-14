@@ -129,6 +129,14 @@ typedef struct r600vk_host_iface {
      */
     void (*vram_written)(void *opaque, uint64_t vram_off, uint64_t len);
     /*
+     * Optional.  Called by the renderer right before it reads [vram_off, vram_off+len) of VRAM for a draw
+     * (texture upload, vertex/constant buffer, shader code, index buffer).  The device must make any
+     * CPU writes to that range visible first: i.e. collect the KVM dirty bits for the range and call
+     * r600vk_dirty() for the dirty pages.  Without it the renderer only sees CPU writes that were fanned
+     * out earlier (rate-limited), which shows up as stale textures.
+     */
+    void (*cpu_sync)(void *opaque, uint64_t vram_off, uint64_t len);
+    /*
      * Translate a GPU VA to an offset in `vram` (fast path).  Returns false if the address is not
      * VRAM-backed.  *contig_len = bytes contiguous from there (optional, may be NULL).
      */

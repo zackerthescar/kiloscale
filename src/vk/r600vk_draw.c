@@ -81,11 +81,38 @@ static inline float u2f(uint32_t v)
 
 /* ------------------------------------------------------------------------------------------ */
 
+/* Like rv_read_gpu but tolerant of partially mapped ranges: unreadable 4 KiB pages read as zero.
+ * Returns false only when nothing at all could be read. */
+bool rv_read_gpu_partial(r600vk *rv, uint64_t gpu_addr, void *dst, uint64_t len)
+{
+    uint64_t done = 0, good = 0;
+
+    if (rv_read_gpu(rv, gpu_addr, dst, len)) {
+        return true;
+    }
+    while (done < len) {
+        uint64_t chunk = 4096 - ((gpu_addr + done) & 4095);
+
+        chunk = chunk > len - done ? len - done : chunk;
+        if (rv_read_gpu(rv, gpu_addr + done, (uint8_t *)dst + done, chunk)) {
+            good += chunk;
+        } else {
+            memset((uint8_t *)dst + done, 0, chunk);
+        }
+        done += chunk;
+    }
+    if (rv->trace) {
+        rv_log(rv, 2, "partial read at %#" PRIx64 ": %" PRIu64 " of %" PRIu64 " bytes mapped", gpu_addr, good, len);
+    }
+    return good > 0;
+}
+
 bool rv_read_gpu(r600vk *rv, uint64_t gpu_addr, void *dst, uint64_t len)
 {
     uint64_t off, contig;
 
     if (rv_vram_off(rv, gpu_addr, &off, &contig) && contig >= len) {
+        rv_cpu_sync(rv, off, len);
         rv_flush_range(rv, off, len);
         memcpy(dst, (uint8_t *)rv->host.vram + off, len);
         return true;
@@ -732,7 +759,9 @@ static r600isa_tex_dim tex_dim_of(const uint32_t *res)
     case 3: return R600ISA_DIM_CUBE;
     case 4: return R600ISA_DIM_1D_ARRAY;
     case 5: return R600ISA_DIM_2D_ARRAY;
-    case 6: return R600ISA_DIM_2D_MSAA;
+    case 6:
+    case 7:                 /* MSAA / reserved (Apple leaves junk in unused slots): sampled as plain 2D */
+        return R600ISA_DIM_2D;
     default: return R600ISA_DIM_NONE;
     }
 }
@@ -765,6 +794,7 @@ static uint64_t resolve_buffer(r600vk *rv, uint64_t gpu_addr, uint64_t size, uin
         if (size > contig) {
             size = contig;
         }
+        rv_cpu_sync(rv, off, size);
         rv_flush_range(rv, off, size);
         if (size > (16u << 10)) {
             /* large VRAM buffers are read in place when the (batched) draw executes */
@@ -912,7 +942,45 @@ static rect reg_rect(uint32_t tl, uint32_t br, int32_t wox, int32_t woy, bool us
     return r;
 }
 
+/* 1x1 transparent-black stand-in for an invalid/unsupported/unreadable texture descriptor, so the draw
+ * still runs (Apple binds junk descriptors to slots a shader may declare but not meaningfully sample). */
+static int dummy_texture(r600vk *rv, rv_surf **out)
+{
+    static const uint32_t zero[8];
+    rv_surf_req rq;
+
+    memset(&rq, 0, sizeof(rq));
+    rq.key.off = rv->host.vram_size + (1ull << 44);
+    rq.key.w = 1;
+    rq.key.h = 1;
+    rq.key.pitch_px = 8;
+    rq.key.bpp = 4;
+    rq.key.array_mode = R600_ARRAY_LINEAR_ALIGNED;
+    rq.key.vkfmt = VK_FORMAT_R8G8B8A8_UNORM;
+    rq.key.pack = RV_PACK_RAW;
+    rq.key.swz[0] = VK_COMPONENT_SWIZZLE_R;
+    rq.key.swz[1] = VK_COMPONENT_SWIZZLE_G;
+    rq.key.swz[2] = VK_COMPONENT_SWIZZLE_B;
+    rq.key.swz[3] = VK_COMPONENT_SWIZZLE_A;
+    rq.src_override = (const uint8_t *)zero;
+    *out = rv_surf_acquire(rv, &rq);
+    return *out ? 0 : -1;
+}
+
+static int get_texture_real(r600vk *rv, const r600_draw *d, uint32_t res_id, rv_surf **out, bool *tmp);
+
 static int get_texture(r600vk *rv, const r600_draw *d, uint32_t res_id, rv_surf **out, bool *tmp)
+{
+    if (get_texture_real(rv, d, res_id, out, tmp) == 0) {
+        return 0;
+    }
+    *tmp = false;
+    rv_log(rv, 1, "texture resource %u (w0=%#x w1=%#x w2=%#x) unusable: binding a transparent dummy", res_id,
+           r600_res_c(d, res_id)[0], r600_res_c(d, res_id)[1], r600_res_c(d, res_id)[2]);
+    return dummy_texture(rv, out);
+}
+
+static int get_texture_real(r600vk *rv, const r600_draw *d, uint32_t res_id, rv_surf **out, bool *tmp)
 {
     const uint32_t *res = r600_res_c(d, res_id);
     rv_surf_req rq;
@@ -924,7 +992,7 @@ static int get_texture(r600vk *rv, const r600_draw *d, uint32_t res_id, rv_surf 
 
     *tmp = false;
     if (FLD(res[6], 30, 2) != 2 || dim > 5) {
-        return -1;                      /* MSAA etc. unsupported */
+        return -1;                      /* MSAA / reserved: caller substitutes a dummy */
     }
     if (!rv_tex_format(FLD(res[1], 26, 6), FLD(res[4], 8, 2), FLD(res[4], 0, 2) == 1,
                        FLD(res[4], 11, 1), &f)) {

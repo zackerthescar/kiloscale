@@ -54,6 +54,34 @@ static void host_vram_written(void *opaque, uint64_t vram_off, uint64_t len)
     r600_hdp_vram_written(opaque, vram_off, len);
 }
 
+/* The renderer is about to read [off, off+len) of VRAM: fold in CPU writes that the (rate-limited) dirty
+ * fan-out has not delivered yet, so textures/buffers uploaded by the CPU just before a draw are not stale. */
+static void host_cpu_sync(void *opaque, uint64_t off, uint64_t len)
+{
+    R600State *s = opaque;
+    DirtyBitmapSnapshot *snap;
+    uint64_t first, last, fb = r600_fb_start(s);
+
+    if (!len || off >= s->vram_size) {
+        return;
+    }
+    len = MIN(len, s->vram_size - off);
+    first = off >> 12;
+    last = (off + len - 1) >> 12;
+    snap = memory_region_snapshot_and_clear_dirty(&s->vram, first << 12, (last - first + 1) << 12,
+                                                  DIRTY_MEMORY_VGA);
+    qemu_mutex_lock(&s->dirty_lock);
+    for (uint64_t p = first; p <= last; p++) {
+        if (memory_region_snapshot_get_dirty(&s->vram, snap, p << 12, 4096)) {
+            set_bit(p, s->dirty_disp);
+            clear_bit(p, s->dirty_rv);
+            r600vk_dirty(s->rv, fb + (p << 12), 4096);
+        }
+    }
+    qemu_mutex_unlock(&s->dirty_lock);
+    g_free(snap);
+}
+
 static void host_log(void *opaque, int level, const char *msg)
 {
     qemu_log("r600vk: %s\n", msg);
@@ -74,6 +102,7 @@ r600vk *r600_rv_get(R600State *s)
             .write_gpu_mem = host_write,
             .gpu_to_vram = host_gpu_to_vram,
             .vram_written = host_vram_written,
+            .cpu_sync = host_cpu_sync,
             .log = host_log,
         };
         r600vk_config cfg;
