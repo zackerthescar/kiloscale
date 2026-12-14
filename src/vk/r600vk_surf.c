@@ -156,6 +156,10 @@ uint64_t rv_surf_bytes(const r600vk *rv, const rv_surf_key *k)
 {
     r600vk_surface d = key_desc(k);
 
+    if ((k->flags & RV_SURF_BCDEC) && k->src_bytes) {
+        return k->src_bytes;            /* compressed source extent, not the decoded image size */
+    }
+
     if (k->levels > 1) {
         rv_level lv[RV_MAX_LEVELS];
         int n = rv_mip_layout(rv, k, lv);

@@ -95,6 +95,11 @@ int main(int argc, char **argv)
         }
         nblobs++;
     }
+    for (int i = 0; i < nblobs; i++) {
+        if (blobs[i].addr == 0xF000000000000000ull) {
+            d->imm_indices = (const uint32_t *)blobs[i].data;
+        }
+    }
     printf("replay: %d blobs, prim %u n %u\n", nblobs, d->prim_type, d->num_indices);
     h.vram = vram;
     h.vram_size = VRAM_SIZE;

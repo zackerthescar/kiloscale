@@ -15,14 +15,14 @@
 #include "r600_drawinfo.h"
 
 #define RV_SURF_UNBOUNDED (1u << 8)     /* surface key flag: extent guessed from scissor/viewport (guest declared 'unbounded') */
-#define RV_MAX_SURFS      192
+#define RV_MAX_SURFS      1024
 #define RV_MAX_SURF_BYTES (192ull << 20)    /* one surface, as laid out in guest memory */
 #define RV_MAX_IMG_BYTES  (2048ull << 20)   /* all cached images together */
 #define RV_MAX_STAGING    (640ull << 20)
 #define RV_MAX_PIPES      256
 #define RV_MAX_SHADERS    256
 #define RV_MAX_SAMPLERS   128
-#define RV_UPLOAD_SIZE    (32u << 20)
+#define RV_UPLOAD_SIZE    (128u << 20)
 
 #define CK_VK(rv, x) ({ VkResult r__ = (x); \
         if (r__ != VK_SUCCESS) { \
@@ -54,6 +54,8 @@ typedef struct rv_surf_key {
     uint32_t layers;        /* 0/1 = single; arrays, cube (6) and 3D (depth) */
     uint32_t vtype;         /* 0 = 2D, else hardware SQ_TEX_DIM + 1 (1D=1, 3D=3, cube=4, 1D_ARRAY=5, 2D_ARRAY=6) */
     uint32_t swz[4];        /* VkComponentSwizzle for the image view */
+    uint64_t tag;           /* identity of decoded (CPU-converted) sources: content fingerprint */
+    uint64_t src_bytes;     /* decoded sources: bytes the source occupies in VRAM (dirty-range tracking) */
 } rv_surf_key;
 
 typedef struct rv_surf {

@@ -641,7 +641,9 @@ static rv_pipe *pipe_get(r600vk *rv, const rv_pipe_key *key, rv_shader *vs, rv_s
         .sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
         .depthTestEnable = key->depth_fmt && (dc & 2) ? VK_TRUE : VK_FALSE,
         .depthWriteEnable = key->depth_fmt && (dc & 4) ? VK_TRUE : VK_FALSE,
-        .depthCompareOp = (VkCompareOp)FLD(dc, 4, 3),
+        /* EQUAL (second pass after a depth pre-pass) is not bit-exact across differently compiled vertex shaders on a host GPU:
+         * accept anything not behind the pre-pass depth instead */
+        .depthCompareOp = FLD(dc, 4, 3) == 2 ? VK_COMPARE_OP_LESS_OR_EQUAL : (VkCompareOp)FLD(dc, 4, 3),
         .stencilTestEnable = has_stencil && (dc & 1) ? VK_TRUE : VK_FALSE,
         .front = sf, .back = sb, .maxDepthBounds = 1.0f,
     };
@@ -1103,53 +1105,14 @@ static void bc_alpha_block(const uint8_t *b, uint8_t out[16])
     }
 }
 
-static int get_texture_bc(r600vk *rv, const r600_draw *d, const uint32_t *res, uint32_t hw, rv_surf **out)
+static void bc_decode_level(r600vk *rv, uint32_t hw, const uint8_t *vbase, const r600vk_surface *sd, uint32_t w, uint32_t h,
+                            uint8_t *dst, uint32_t dpitch)
 {
-    uint32_t w = FLD(res[0], 19, 13) + 1, h = FLD(res[1], 0, 13) + 1;
-    uint32_t pitch = (FLD(res[0], 8, 11) + 1) * 8, mode = FLD(res[0], 3, 4);
-    uint32_t bw = (w + 3) / 4, bh = (h + 3) / 4, pb = pitch / 4 < bw ? bw : pitch / 4;
-    uint32_t bs = (hw == 49 || hw == 52) ? 8 : 16;
-    uint64_t base = (uint64_t)res[2] << 8, off, bytes;
-    rv_surf_req rq;
-    uint8_t *rgba = NULL;
-    r600vk_surface sd;
+    uint32_t bw = (w + 3) / 4, bh = (h + 3) / 4;
 
-    (void)d;
-    if (FLD(res[0], 0, 3) != 1 || mode > 4 || w * (uint64_t)h > (16u << 20) || !rv_vram_off(rv, base, &off, NULL)) {
-        return -1;
-    }
-    memset(&sd, 0, sizeof(sd));
-    sd.width = pb; sd.height = bh; sd.pitch_px = pb; sd.bpp = bs; sd.array_mode = mode;
-    bytes = r600_surface_size(&rv->cfg, &sd);
-    if (off + bytes > rv->host.vram_size) {
-        return -1;
-    }
-    memset(&rq, 0, sizeof(rq));
-    rq.key.off = off;
-    rq.key.w = w; rq.key.h = h; rq.key.pitch_px = w; rq.key.bpp = 4;
-    rq.key.vkfmt = FLD(res[4], 11, 1) ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
-    rq.key.flags = RV_SURF_BCDEC | (hw << 10);
-    for (int c = 0; c < 4; c++) {
-        static const VkComponentSwizzle ident[4] = { VK_COMPONENT_SWIZZLE_R, VK_COMPONENT_SWIZZLE_G,
-                                                     VK_COMPONENT_SWIZZLE_B, VK_COMPONENT_SWIZZLE_A };
-        rq.key.swz[c] = swz_map(FLD(res[4], 16 + 3 * c, 3), ident[c]);
-    }
-    rv_cpu_sync(rv, off, bytes);
-    rv_flush_range(rv, off, bytes);
-    if (rv_surf_cached_valid(rv, &rq.key)) {
-        static const uint8_t none[4] = { 0 };
-
-        rq.src_override = none;
-        *out = rv_surf_acquire(rv, &rq);
-        return *out ? 0 : -1;
-    }
-    rgba = malloc((uint64_t)w * h * 4);
-    if (!rgba) {
-        return -1;
-    }
     for (uint32_t by = 0; by < bh; by++) {
         for (uint32_t bx = 0; bx < bw; bx++) {
-            const uint8_t *blk = (const uint8_t *)rv->host.vram + off + r600_surface_offset(&rv->cfg, &sd, bx, by);
+            const uint8_t *blk = vbase + r600_surface_offset(&rv->cfg, sd, bx, by);
             uint8_t px[16][4];
 
             memset(px, 0, sizeof(px));
@@ -1157,7 +1120,7 @@ static int get_texture_bc(r600vk *rv, const r600_draw *d, const uint32_t *res, u
             case 49:
                 bc_color_block(blk, px, true);
                 break;
-            case 50: {                  /* explicit 4-bit alpha */
+            case 50:
                 bc_color_block(blk + 8, px, false);
                 for (int i = 0; i < 16; i++) {
                     uint8_t a4 = (blk[i >> 1] >> ((i & 1) * 4)) & 15;
@@ -1165,7 +1128,6 @@ static int get_texture_bc(r600vk *rv, const r600_draw *d, const uint32_t *res, u
                     px[i][3] = a4 << 4 | a4;
                 }
                 break;
-            }
             case 51: {
                 uint8_t al[16];
 
@@ -1176,7 +1138,7 @@ static int get_texture_bc(r600vk *rv, const r600_draw *d, const uint32_t *res, u
                 }
                 break;
             }
-            case 52: {                  /* RGTC1: red only */
+            case 52: {
                 uint8_t al[16];
 
                 bc_alpha_block(blk, al);
@@ -1185,7 +1147,7 @@ static int get_texture_bc(r600vk *rv, const r600_draw *d, const uint32_t *res, u
                 }
                 break;
             }
-            default: {                  /* 53: RGTC2: red, green */
+            default: {
                 uint8_t r_[16], g_[16];
 
                 bc_alpha_block(blk, r_);
@@ -1200,8 +1162,152 @@ static int get_texture_bc(r600vk *rv, const r600_draw *d, const uint32_t *res, u
                 uint32_t x = bx * 4 + (i & 3), y = by * 4 + (i >> 2);
 
                 if (x < w && y < h) {
-                    memcpy(rgba + ((uint64_t)y * w + x) * 4, px[i], 4);
+                    memcpy(dst + (uint64_t)y * dpitch * 4 + (uint64_t)x * 4, px[i], 4);
                 }
+            }
+        }
+    }
+}
+
+static int get_texture_bc(r600vk *rv, const r600_draw *d, const uint32_t *res, uint32_t hw, rv_surf **out)
+{
+    uint32_t w = FLD(res[0], 19, 13) + 1, h = FLD(res[1], 0, 13) + 1;
+    uint32_t pitch = (FLD(res[0], 8, 11) + 1) * 8, mode = FLD(res[0], 3, 4), dim = FLD(res[0], 0, 3);
+    uint32_t bw = (w + 3) / 4, bh = (h + 3) / 4, pb = pitch / 4 < bw ? bw : pitch / 4;
+    uint32_t bs = (hw == 49 || hw == 52) ? 8 : 16;
+    uint32_t layers = dim == 3 ? 6 : 1, opitch = (w + 63) & ~63u, nlev = 1;
+    uint64_t base = (uint64_t)res[2] << 8, off, bytes = 0;
+    rv_surf_req rq;
+    uint8_t *rgba = NULL;
+    rv_level lve[RV_MAX_LEVELS], lvr[RV_MAX_LEVELS];
+    rv_surf_key ek, rk;
+    uint64_t rgba_bytes;
+    uint32_t mip_delta_e = 0;
+
+    (void)d;
+    if ((dim != 1 && dim != 3) || mode > 4 || w * (uint64_t)h > (16u << 20) || !rv_vram_off(rv, base, &off, NULL)) {
+        return -1;
+    }
+    if (dim == 1) {
+        uint32_t base_lvl = FLD(res[4], 28, 4), last_lvl = FLD(res[5], 0, 4), maxdim = w > h ? w : h, nmax = 1;
+
+        while ((maxdim >> nmax) && nmax < 15) {
+            nmax++;
+        }
+        if (last_lvl > base_lvl && res[3] && res[3] != res[2]) {
+            nlev = last_lvl - base_lvl + 1 < nmax ? last_lvl - base_lvl + 1 : nmax;
+            mip_delta_e = (uint32_t)(((uint64_t)res[3] << 8) - base);
+        }
+    }
+    memset(&ek, 0, sizeof(ek));
+    ek.w = bw; ek.h = bh; ek.pitch_px = pb; ek.bpp = bs; ek.array_mode = mode; ek.layers = layers > 1 ? layers : 0;
+    ek.levels = nlev; ek.vtype = layers > 1 ? 4 : 0; ek.mip_delta = mip_delta_e;
+    if (rv_mip_layout(rv, &ek, lve) < (int)nlev) {
+        return -1;
+    }
+    for (uint32_t l = 0; l < nlev; l++) {
+        uint64_t e = (l == 0 ? 0 : (uint64_t)mip_delta_e + lve[l].off - lve[1].off) + lve[l].size;
+
+        bytes = e > bytes ? e : bytes;
+    }
+    if (off + bytes > rv->host.vram_size) {
+        return -1;
+    }
+    memset(&rk, 0, sizeof(rk));
+    rk.w = w; rk.h = h; rk.pitch_px = opitch; rk.bpp = 4; rk.layers = layers > 1 ? layers : 0; rk.vtype = layers > 1 ? 4 : 0;
+    rk.levels = nlev;
+    if (nlev > 1) {
+        rv_level tmp[RV_MAX_LEVELS];
+
+        if (rv_mip_layout(rv, &rk, tmp) < (int)nlev) {
+            return -1;
+        }
+        rk.mip_delta = (uint32_t)tmp[1].off;        /* level l then sits at lvr[l].off in the decoded buffer */
+    }
+    if (rv_mip_layout(rv, &rk, lvr) < (int)nlev) {
+        return -1;
+    }
+    rgba_bytes = 0;
+    for (uint32_t l = 0; l < nlev; l++) {
+        rgba_bytes = lvr[l].off + lvr[l].size > rgba_bytes ? lvr[l].off + lvr[l].size : rgba_bytes;
+    }
+    memset(&rq, 0, sizeof(rq));
+    rq.key = rk;
+    rq.key.off = off;
+    rq.key.vkfmt = FLD(res[4], 11, 1) ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
+    rq.key.flags = RV_SURF_BCDEC | (hw << 10);
+    rq.key.src_bytes = bytes;
+    for (int c = 0; c < 4; c++) {
+        static const VkComponentSwizzle ident[4] = { VK_COMPONENT_SWIZZLE_R, VK_COMPONENT_SWIZZLE_G,
+                                                     VK_COMPONENT_SWIZZLE_B, VK_COMPONENT_SWIZZLE_A };
+        rq.key.swz[c] = swz_map(FLD(res[4], 16 + 3 * c, 3), ident[c]);
+    }
+    rv_cpu_sync(rv, off, bytes);
+    rv_flush_range(rv, off, bytes);
+    {
+        /* content fingerprint (sampled): textures replaced in place without a dirty notification get a new key */
+        uint64_t hsh = 0x9e3779b97f4a7c15ull;
+        const uint8_t *vb = (const uint8_t *)rv->host.vram + off;
+        uint64_t step = bytes / 512 & ~7ull;
+
+        step = step ? step : 8;
+        for (uint64_t o = 0; o + 8 <= bytes; o += step) {
+            uint64_t v;
+
+            memcpy(&v, vb + o, 8);
+            hsh = (hsh ^ v) * 0xff51afd7ed558ccdull;
+            hsh ^= hsh >> 29;
+        }
+        rq.key.tag = hsh;
+    }
+    if (rv_surf_cached_valid(rv, &rq.key)) {
+        static const uint8_t none[4] = { 0 };
+
+        rq.src_override = none;
+        *out = rv_surf_acquire(rv, &rq);
+        return *out ? 0 : -1;
+    }
+    if (getenv("R600VK_BCLOG")) {
+        static unsigned nlog;
+
+        if (nlog++ < 3000) {
+            rv_log(rv, 0, "BCDECODE off=%#" PRIx64 " %ux%u f%u l%u layers %u tag=%#" PRIx64 " nsurf-valid=%d", off, w, h, hw, nlev, layers, rq.key.tag, 0);
+        }
+    }
+    rgba = calloc(1, rgba_bytes);
+    if (!rgba) {
+        return -1;
+    }
+    for (uint32_t f = 0; f < layers; f++) {
+        for (uint32_t l = 0; l < nlev; l++) {
+            uint32_t lw = w >> l ? w >> l : 1, lh = h >> l ? h >> l : 1;
+            uint64_t soff = (l == 0 ? 0 : (uint64_t)mip_delta_e + lve[l].off - lve[1].off) + (uint64_t)f * lve[0].slice_size;
+            r600vk_surface sd;
+
+            memset(&sd, 0, sizeof(sd));
+            sd.width = lve[l].pitch_px; sd.height = lve[l].nblk_y; sd.pitch_px = lve[l].pitch_px; sd.bpp = bs;
+            sd.array_mode = lve[l].mode;
+            bc_decode_level(rv, hw, (const uint8_t *)rv->host.vram + off + soff, &sd, lw, lh,
+                            rgba + lvr[l].off + (uint64_t)f * lvr[l].slice_size, lvr[l].pitch_px);
+        }
+    }
+    if (getenv("R600VK_DUMP_BC")) {
+        static unsigned nbc;
+
+        if (nbc < 60) {
+            char pth[512];
+            FILE *pf;
+
+            snprintf(pth, sizeof(pth), "%s/bc%02u_%ux%u_f%u_m%u_p%u_l%u.ppm", getenv("R600VK_DUMP_BC"), nbc++, w, h, hw, mode, pitch, nlev);
+            pf = fopen(pth, "wb");
+            if (pf) {
+                fprintf(pf, "P6\n%u %u\n255\n", w, h);
+                for (uint32_t y = 0; y < h; y++) {
+                    for (uint32_t x = 0; x < w; x++) {
+                        fwrite(rgba + ((uint64_t)y * lvr[0].pitch_px + x) * 4, 1, 3, pf);
+                    }
+                }
+                fclose(pf);
             }
         }
     }
@@ -1312,12 +1418,12 @@ static bool peek_dev(r600vk *rv, uint64_t a, void *out, uint32_t n)
     return false;
 }
 
-static void trace_geometry(r600vk *rv, const r600_drawinfo *di, bool indexed, VkDeviceSize idx_off, uint32_t nidx)
+static void trace_geometry(r600vk *rv, const r600_drawinfo *di, bool indexed, VkDeviceSize idx_off, uint32_t nidx, int lvl)
 {
-    static int budget = 6;
+    static int budget = 14;
     float kc[40] = { 0 }, vb[16] = { 0 };
     uint32_t ix[12] = { 0 };
-    char buf[1200];
+    char buf[4000];
     int n = 0;
 
     if (budget-- <= 0) {
@@ -1342,7 +1448,19 @@ static void trace_geometry(r600vk *rv, const r600_drawinfo *di, bool indexed, Vk
     for (int i = 0; i < 12; i++) {
         n += snprintf(buf + n, sizeof(buf) - n, "%u ", ix[i]);
     }
-    rv_log(rv, 2, "%s", buf);
+    for (int s_ = 0; s_ < 32; s_++) {
+        uint8_t raw[32];
+
+        if (!di->stage[R600_STAGE_VS].vtx[s_].addr || !peek_dev(rv, di->stage[R600_STAGE_VS].vtx[s_].addr, raw, 32)) {
+            continue;
+        }
+        n += snprintf(buf + n, sizeof(buf) - n, "\n  vtx%d: stride=%u size=%u fmt=%#x raw=", s_, di->stage[R600_STAGE_VS].vtx[s_].stride,
+                      di->stage[R600_STAGE_VS].vtx[s_].size, di->stage[R600_STAGE_VS].vtx_fmt[s_]);
+        for (int b_ = 0; b_ < 32; b_++) {
+            n += snprintf(buf + n, sizeof(buf) - n, "%02x", raw[b_]);
+        }
+    }
+    rv_log(rv, lvl, "%s", buf);
 }
 
 static void capture_draw(r600vk *rv, const r600_draw *d);
@@ -2158,7 +2276,10 @@ have_extent:;
         }
     }
 
-    if (rv->trace) {
+    if (!rv->trace && nidx >= 300 && getenv("R600VK_GEOLOG")) {
+            trace_geometry(rv, di, indexed, idx_off, nidx, 1);
+        }
+        if (rv->trace) {
         const float *c0v = di->stage[R600_STAGE_VS].kcache[0].addr ? NULL : NULL;
         float vcb[8] = { 0 }, pcb[4] = { 0 };
 
@@ -2205,7 +2326,7 @@ have_extent:;
                ps ? ps->out.uses_frag_coord : 0, vs->out.uses_vertex_id);
         rv_log(rv, 2, "  gs: mode=%#x outprim=%#x maxvert=%u es=%#x gs=%#x copy(vs)=%#x gs_in=%d gs_obj=%s", DCTX(d, R_VGT_GS_MODE), DCTX(d, R_VGT_GS_OUT_PRIM_TYPE), DCTX(d, R_VGT_GS_MAX_VERT_OUT), DCTX(d, R_SQ_PGM_START_ES) << 8, DCTX(d, R_SQ_PGM_START_GS) << 8, DCTX(d, R_SQ_PGM_START_VS) << 8, pi.gs_in, gs ? "yes" : "no");
         if (nidx >= 100) {
-            trace_geometry(rv, di, indexed, idx_off, nidx);
+            trace_geometry(rv, di, indexed, idx_off, nidx, 2);
         }
         rv_log(rv, 2, "  spi: ps_in_ctl0=%#x ctl1=%#x cntl[0..3]=%#x %#x %#x %#x vs_out_id[0..3]=%#x %#x %#x %#x shader_mask=%#x clip=%#x vte=%#x vsout=%#x",
                ps_key.spi_ps_in_control_0, ps_key.spi_ps_in_control_1, ps_key.spi_ps_input_cntl[0], ps_key.spi_ps_input_cntl[1],
@@ -2451,9 +2572,10 @@ static void capture_draw(r600vk *rv, const r600_draw *d)
         cap_blob(rv, f, d->index_gpu_addr, (uint64_t)d->num_indices * (d->index_size == 16 ? 2 : 4));
     }
     if (d->kind == R600_DRAW_IMMD && d->num_imm_indices) {
-        uint64_t hdr2[2] = { 0, 0 };
+        uint64_t hdr2[2] = { 0xF000000000000000ull, (uint64_t)d->num_imm_indices * 4 };
 
-        (void)hdr2;
+        fwrite(hdr2, sizeof(hdr2), 1, f);       /* replay.c points imm_indices at this blob */
+        fwrite(d->imm_indices, 4, d->num_imm_indices, f);
     }
     /* render targets and depth (current contents) */
     for (int i = 0; i < 8; i++) {
