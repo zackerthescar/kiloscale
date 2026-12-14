@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <vulkan/vulkan.h>
 #include "r600vk.h"
 #include "r600isa.h"
@@ -164,6 +165,11 @@ struct r600vk {
     bool has_provoking;
     bool nocache, nohash, alias_reload;
     uint64_t stale_hits, wseq;
+    bool stats, nomerge;
+    uint64_t sync_seq;
+    uint32_t nsynced;
+    uint64_t synced[16][2];
+    uint64_t st_draws, st_draw_ns, st_sync_ns, st_sync_n, st_wb_n, st_wb_ns, st_up_n, st_up_ns;
     uint64_t img_bytes;
     bool occlusion_on;
     uint64_t samples_passed;

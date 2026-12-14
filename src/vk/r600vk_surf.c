@@ -537,9 +537,16 @@ static int wb_one(r600vk *rv, rv_surf *s, bool force)
                 }
                 memcpy(tmp, s->snap, s->size);
                 r600_surface_tile_slice(&rv->cfg, &d, tmp, rb, k->pitch_px * k->bpp, k->slice);
-                for (uint64_t b = 0; b < s->size; b++) {
-                    if (tmp[b] != s->snap[b]) {
-                        gbuf[b] = tmp[b];
+                for (uint64_t blk = 0; blk < s->size; blk += 4096) {
+                    uint64_t n = s->size - blk < 4096 ? s->size - blk : 4096;
+
+                    if (!memcmp(tmp + blk, s->snap + blk, n)) {
+                        continue;
+                    }
+                    for (uint64_t b = blk; b < blk + n; b++) {
+                        if (tmp[b] != s->snap[b]) {
+                            gbuf[b] = tmp[b];
+                        }
                     }
                 }
                 free(tmp);
@@ -566,13 +573,23 @@ static int wb_one(r600vk *rv, rv_surf *s, bool force)
             }
             memcpy(tmp, s->snap, s->size);
             r600_surface_tile_slice(&rv->cfg, &d, tmp, rb, k->pitch_px * k->bpp, k->slice);
-            for (uint64_t b = 0; b < s->size; b++) {
-                if (tmp[b] != s->snap[b]) {
-                    if (force || vr[b] == s->snap[b]) {
-                        vr[b] = tmp[b];     /* GPU-written byte (a conflicting CPU store, if any, is newer: it wins) */
+            for (uint64_t blk = 0; blk < s->size; blk += 4096) {
+                uint64_t n = s->size - blk < 4096 ? s->size - blk : 4096;
+
+                if (!memcmp(tmp + blk, s->snap + blk, n)) {
+                    if (memcmp(vr + blk, tmp + blk, n)) {
+                        vram_moved = true;      /* VRAM changed under a block the GPU left alone */
                     }
-                } else if (vr[b] != tmp[b]) {
-                    vram_moved = true;          /* VRAM differs from the image in bytes the GPU left alone */
+                    continue;
+                }
+                for (uint64_t b = blk; b < blk + n; b++) {
+                    if (tmp[b] != s->snap[b]) {
+                        if (force || vr[b] == s->snap[b]) {
+                            vr[b] = tmp[b];     /* GPU-written byte (a conflicting CPU store, if any, is newer) */
+                        }
+                    } else if (vr[b] != tmp[b]) {
+                        vram_moved = true;
+                    }
                 }
             }
             memcpy(s->snap, vr, s->size);
@@ -612,11 +629,15 @@ static int wb_one(r600vk *rv, rv_surf *s, bool force)
  */
 int rv_surf_writeback(r600vk *rv, rv_surf *s)
 {
+    struct timespec ta, tb;
     rv_surf *grp[RV_MAX_SURFS];
     int n = 0, rc = 0;
 
     if (!s->gpu_dirty) {
         return 0;
+    }
+    if (rv->stats) {
+        clock_gettime(CLOCK_MONOTONIC, &ta);
     }
     grp[n++] = s;
     if (!s->gart_addr) {
@@ -646,13 +667,44 @@ int rv_surf_writeback(r600vk *rv, rv_surf *s)
             grp[a]->valid = false;          /* images hold stale parts of each other's bytes */
         }
     }
+    if (rv->stats) {
+        clock_gettime(CLOCK_MONOTONIC, &tb);
+        rv->st_wb_ns += (tb.tv_sec - ta.tv_sec) * 1000000000ull + (tb.tv_nsec - ta.tv_nsec);
+        rv->st_wb_n++;
+    }
     return rc;
 }
 
 void rv_cpu_sync(r600vk *rv, uint64_t off, uint64_t len)
 {
     if (rv->host.cpu_sync && len) {
+        struct timespec a, b;
+
+        /* once per draw is enough for any byte range: remember what this draw already synced */
+        if (rv->sync_seq != rv->draw_seq) {
+            rv->sync_seq = rv->draw_seq;
+            rv->nsynced = 0;
+        }
+        for (uint32_t i = 0; i < rv->nsynced; i++) {
+            if (off >= rv->synced[i][0] && off + len <= rv->synced[i][1]) {
+                return;
+            }
+        }
+        if (rv->nsynced < 16) {
+            rv->synced[rv->nsynced][0] = off & ~0xfffull;
+            rv->synced[rv->nsynced][1] = (off + len + 0xfff) & ~0xfffull;
+            rv->nsynced++;
+        }
+
+        if (rv->stats) {
+            clock_gettime(CLOCK_MONOTONIC, &a);
+        }
         rv->host.cpu_sync(rv->host.opaque, off, len);
+        if (rv->stats) {
+            clock_gettime(CLOCK_MONOTONIC, &b);
+            rv->st_sync_ns += (b.tv_sec - a.tv_sec) * 1000000000ull + (b.tv_nsec - a.tv_nsec);
+            rv->st_sync_n++;
+        }
     }
 }
 
@@ -813,23 +865,31 @@ rv_surf *rv_surf_acquire(r600vk *rv, const rv_surf_req *req)
         /* A previously dirty VRAM range may have been rewritten by a writeback of a smaller surface. */
     }
     if (!s->valid) {
+        struct timespec ua, ub;
+
+        clock_gettime(CLOCK_MONOTONIC, &ua);
         if (surf_upload(rv, s, req->src_override, req->no_upload)) {
             return NULL;
         }
+        clock_gettime(CLOCK_MONOTONIC, &ub);
+        rv->st_up_ns += (ub.tv_sec - ua.tv_sec) * 1000000000ull + (ub.tv_nsec - ua.tv_nsec);
+        rv->st_up_n++;
         if (s->snap && !s->gart_addr) {
             memcpy(s->snap, (const uint8_t *)rv->host.vram + s->key.off, s->size);   /* refresh the baseline */
         } else if (s->snap && s->gart_addr && rv->host.read_gpu_mem) {
             rv->host.read_gpu_mem(rv->host.opaque, s->gart_addr, s->snap, s->size);
         }
     }
-    if (req->for_write && !s->snap && s->gart_addr && !req->src_override && s->size <= (128u << 20) &&
+    if (rv->nomerge) {
+        /* debug: no baseline snapshots -> writeback overwrites the whole surface */
+    } else if (req->for_write && !s->snap && s->gart_addr && !req->src_override && s->size <= (128u << 20) &&
         rv->host.read_gpu_mem) {
         s->snap = calloc(1, s->size);   /* baseline of the guest bytes the image was loaded from (GART writeback merge) */
         if (s->snap) {
             rv->host.read_gpu_mem(rv->host.opaque, s->gart_addr, s->snap, s->size);
         }
     }
-    if (req->for_write && !s->snap && !s->gart_addr && !req->src_override && s->size <= (128u << 20)) {
+    if (!rv->nomerge && req->for_write && !s->snap && !s->gart_addr && !req->src_override && s->size <= (128u << 20)) {
         s->snap = malloc(s->size);      /* baseline for the three-way writeback merge (image == VRAM right now) */
         if (s->snap) {
             memcpy(s->snap, (const uint8_t *)rv->host.vram + s->key.off, s->size);

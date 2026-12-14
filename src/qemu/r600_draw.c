@@ -62,8 +62,12 @@ static void host_cpu_sync(void *opaque, uint64_t off, uint64_t len)
     R600State *s = opaque;
     DirtyBitmapSnapshot *snap;
     uint64_t first, last, fb = r600_fb_start(s);
+    static int nosync = -1;
 
-    if (!len || off >= s->vram_size) {
+    if (nosync < 0) {
+        nosync = getenv("R600_NO_CPU_SYNC") != NULL;
+    }
+    if (nosync || !len || off >= s->vram_size) {
         return;
     }
     len = MIN(len, s->vram_size - off);

@@ -1195,6 +1195,37 @@ static int draw_inner(r600vk *rv, const r600_draw *d)
         pitch = (FLD(size, 0, 10) + 1) * 8;
         slice = (FLD(size, 10, 20) + 1) * 64;
         h = slice / pitch;
+        if (FLD(size, 0, 10) == 0x3ff && FLD(size, 10, 20) >= 0xffff0) {
+            /* Apple declares 'unbounded' CB_COLOR_SIZE for linear render targets in system memory (small targets
+             * placed back to back).  The real extent is whatever the scissors/viewport allow. */
+            uint32_t w2 = 8192, h2 = 8192;
+            static const uint32_t br[3] = { R_PA_SC_WIN_SCISSOR_BR, R_PA_SC_GEN_SCISSOR_BR, R_PA_SC_SCREEN_BR };
+            const float *vpf = (const float *)&DCTX(d, R_PA_CL_VPORT_XSCALE);
+            uint32_t vtec = DCTX(d, R_PA_CL_VTE_CNTL);
+
+            for (int q = 0; q < 3; q++) {
+                uint32_t v = DCTX(d, br[q]);
+                uint32_t bx = v & 0x7fff, by = (v >> 16) & 0x7fff;
+
+                if (bx && bx < w2) w2 = bx;
+                if (by && by < h2) h2 = by;
+            }
+            if (w2 >= 8192 && (vtec & 3) == 3) {
+                w2 = (uint32_t)(fabsf(vpf[1]) + fabsf(vpf[0]) + 0.5f);
+            }
+            if (h2 >= 8192 && (vtec & 12) == 12) {
+                h2 = (uint32_t)(fabsf(vpf[3]) + fabsf(vpf[2]) + 0.5f);
+            }
+            if (w2 < 1 || w2 >= 8192 || h2 < 1 || h2 >= 8192) {
+                rv_log(rv, 1, "render target %d: unbounded size and no usable scissor/viewport (%ux%u)", i, w2, h2);
+                return -3;
+            }
+            pitch = (w2 + 7) & ~7u;
+            h = h2;
+            if (rv->trace) {
+                rv_log(rv, 2, "render target %d: unbounded CB_COLOR_SIZE -> %ux%u from scissor/viewport", i, pitch, h);
+            }
+        }
         memset(&rq, 0, sizeof(rq));
         rq.key = (rv_surf_key){ .off = off, .w = pitch, .h = h, .pitch_px = pitch, .bpp = rtf[i].bpp,
                                 .array_mode = FLD(info, 8, 4), .vkfmt = rtf[i].vk, .pack = RV_PACK_RAW, .perm = rtf[i].perm,
@@ -2023,7 +2054,34 @@ static void capture_draw(r600vk *rv, const r600_draw *d)
     rv_log(rv, 2, "captured draw to %s", path);
 }
 
+static uint64_t now_ns(void)
+{
+    struct timespec t;
+
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint64_t)t.tv_sec * 1000000000ull + t.tv_nsec;
+}
+
+static int r600vk_draw_inner2(r600vk *rv, const r600_draw *d);
+
 int r600vk_draw(r600vk *rv, const r600_draw *d)
+{
+    uint64_t t0 = rv->stats ? now_ns() : 0;
+    int rc = r600vk_draw_inner2(rv, d);
+
+    if (rv->stats) {
+        rv->st_draw_ns += now_ns() - t0;
+        if (++rv->st_draws % 2000 == 0) {
+            rv_log(rv, 0, "STATS %" PRIu64 " draws: %.1f us/draw total, cpu_sync %.1f us/draw (%" PRIu64 " calls), writebacks %" PRIu64
+                   " (%.1f us each), uploads %" PRIu64 " (%.1f us each)", rv->st_draws, rv->st_draw_ns / 1e3 / rv->st_draws,
+                   rv->st_sync_ns / 1e3 / rv->st_draws, rv->st_sync_n, rv->st_wb_n, rv->st_wb_n ? rv->st_wb_ns / 1e3 / rv->st_wb_n : 0.0,
+                   rv->st_up_n, rv->st_up_n ? rv->st_up_ns / 1e3 / rv->st_up_n : 0.0);
+        }
+    }
+    return rc;
+}
+
+static int r600vk_draw_inner2(r600vk *rv, const r600_draw *d)
 {
     int rc;
 
