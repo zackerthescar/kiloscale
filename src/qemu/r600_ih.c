@@ -51,7 +51,9 @@ bool r600_ih_push(R600State *s, uint32_t src_id, uint32_t src_data,
     uint64_t base;
     bool ok;
 
+    s->st_ih_try[src_id & 0xff]++;
     if (!(cntl & IH_RB_ENABLE_BIT)) {
+        s->st_ih_drop++;
         return false;
     }
 
@@ -109,6 +111,7 @@ void r600_ih_reg_write(R600State *s, uint32_t off, uint32_t val)
         break;
     case R6_IH_RB_RPTR:
         s->ih_rptr = val & (ih_ring_bytes(s) - 1) & ~3u;
+        s->st_rptr_wr++;
         r600_wr(s, off, s->ih_rptr);
         r600_update_irq(s);
         break;

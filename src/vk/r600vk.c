@@ -149,6 +149,7 @@ static int cmd_submit(r600vk *rv, bool recycle)
     }
     /* everything recorded so far has executed: staging and descriptor sets can be recycled */
     rv->st_off = 0;
+    rv_gwb_done(rv);
     vkResetDescriptorPool(rv->dev, rv->dpool, 0);
     if (recycle && !rv->in_draw) {
         rv->up_off = 0;

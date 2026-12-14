@@ -159,7 +159,7 @@ static inline void px_copy(uint8_t *dst, const uint8_t *src, uint32_t bpp)
 }
 
 static void copy_pixels(const r600vk_config *cfg, const r600vk_surface *s, uint8_t *surf,
-                        uint8_t *lin, uint32_t lpitch, bool to_surf, uint32_t slice)
+                        uint8_t *lin, uint32_t lpitch, bool to_surf, uint32_t slice, uint32_t row0, uint32_t row1)
 {
     uint32_t np, nb, gs, bpp = s->bpp, tab[64];
     bool depth = s->flags & R600VK_SURF_DEPTH;
@@ -169,7 +169,7 @@ static void copy_pixels(const r600vk_config *cfg, const r600vk_surface *s, uint8
     if (s->array_mode != R600_ARRAY_1D_TILED_THIN1 && s->array_mode != R600_ARRAY_2D_TILED_THIN1) {
         uint64_t pitch = s->pitch_px ? s->pitch_px : s->width;
 
-        for (uint32_t y = 0; y < s->height; y++) {
+        for (uint32_t y = row0; y < s->height && y < row1; y++) {
             uint8_t *a = surf + y * pitch * bpp, *b = lin + (uint64_t)y * lpitch;
 
             if (to_surf) {
@@ -188,7 +188,7 @@ static void copy_pixels(const r600vk_config *cfg, const r600vk_surface *s, uint8
         uint32_t per_row = s->pitch_px / mt_pitch;
         bool two_d = s->array_mode == R600_ARRAY_2D_TILED_THIN1;
 
-        for (uint32_t ty = 0; ty * 8 < s->height; ty++) {
+        for (uint32_t ty = row0 / 8; ty * 8 < s->height && ty * 8 < row1; ty++) {
             for (uint32_t tx = 0; tx * 8 < s->width; tx++) {
                 uint32_t x0 = tx * 8, y0 = ty * 8;
                 uint64_t total0, pi_mask = ((uint64_t)1 << pib) - 1;
@@ -200,6 +200,35 @@ static void copy_pixels(const r600vk_config *cfg, const r600vk_surface *s, uint8
                     bank = (bank_from_coord(x0, y0, np, nb) ^ ((nb / 2 - 1) * slice)) & (nb - 1);
                 } else {
                     total0 = ((uint64_t)ty * (s->pitch_px / 8) + tx) * tile_bytes;
+                }
+                if (bpp == 4 && x0 + 8 <= s->width && y0 + 8 <= s->height) {
+                    /* full 8x8 micro tile of 32-bit pixels: no per-pixel bounds checks or size switch */
+                    uint64_t base = two_d ? 0 : total0;
+                    uint8_t *tilep;
+
+                    if (two_d) {
+                        uint64_t o0 = (total0 & pi_mask) | (uint64_t)pipe << pib |
+                                      (total0 >> pib) << (pib + npb + nbb) | (uint64_t)bank << (pib + npb);
+
+                        tilep = surf + o0;     /* micro tile of 256 bytes never crosses a group boundary */
+                    } else {
+                        tilep = surf + base;
+                    }
+                    for (uint32_t py = 0; py < 8; py++) {
+                        uint8_t *brow = lin + (uint64_t)(y0 + py) * lpitch + (uint64_t)x0 * 4;
+
+                        for (uint32_t px = 0; px < 8; px++) {
+                            uint32_t *a32 = (uint32_t *)(tilep + (tab[py * 8 + px] - tab[0]));
+                            uint32_t *b32 = (uint32_t *)(brow + px * 4);
+
+                            if (to_surf) {
+                                memcpy(a32, b32, 4);
+                            } else {
+                                memcpy(b32, a32, 4);
+                            }
+                        }
+                    }
+                    continue;
                 }
                 for (uint32_t py = 0; py < 8 && y0 + py < s->height; py++) {
                     for (uint32_t px = 0; px < 8 && x0 + px < s->width; px++) {
@@ -228,28 +257,34 @@ static void copy_pixels(const r600vk_config *cfg, const r600vk_surface *s, uint8
 void r600_surface_untile(const r600vk_config *cfg, const r600vk_surface *s, const uint8_t *surf,
                          uint8_t *linear, uint32_t linear_pitch_bytes)
 {
-    copy_pixels(cfg, s, (uint8_t *)surf, linear, linear_pitch_bytes, false, 0);
+    copy_pixels(cfg, s, (uint8_t *)surf, linear, linear_pitch_bytes, false, 0, 0, UINT32_MAX);
 }
 
 void r600_surface_untile_slice(const r600vk_config *cfg, const r600vk_surface *s, const uint8_t *surf,
                                uint8_t *linear, uint32_t linear_pitch_bytes, uint32_t slice)
 {
-    copy_pixels(cfg, s, (uint8_t *)surf, linear, linear_pitch_bytes, false, slice);
+    copy_pixels(cfg, s, (uint8_t *)surf, linear, linear_pitch_bytes, false, slice, 0, UINT32_MAX);
 }
 
 void r600_surface_tile_slice(const r600vk_config *cfg, const r600vk_surface *s, uint8_t *surf,
                              const uint8_t *linear, uint32_t linear_pitch_bytes, uint32_t slice)
 {
-    copy_pixels(cfg, s, surf, (uint8_t *)linear, linear_pitch_bytes, true, slice);
+    copy_pixels(cfg, s, surf, (uint8_t *)linear, linear_pitch_bytes, true, slice, 0, UINT32_MAX);
 }
 
 void r600_surface_tile(const r600vk_config *cfg, const r600vk_surface *s, uint8_t *surf,
                        const uint8_t *linear, uint32_t linear_pitch_bytes)
 {
-    copy_pixels(cfg, s, surf, (uint8_t *)linear, linear_pitch_bytes, true, 0);
+    copy_pixels(cfg, s, surf, (uint8_t *)linear, linear_pitch_bytes, true, 0, 0, UINT32_MAX);
 }
 
 void r600_cfg_geometry(const r600vk_config *cfg, uint32_t *npipes, uint32_t *nbanks, uint32_t *group_bytes)
 {
     cfg_defaults(cfg, npipes, nbanks, group_bytes);
+}
+
+void r600_surface_tile_rows(const r600vk_config *cfg, const r600vk_surface *s, uint8_t *surf,
+                            const uint8_t *linear, uint32_t linear_pitch_bytes, uint32_t slice, uint32_t row0, uint32_t row1)
+{
+    copy_pixels(cfg, s, surf, (uint8_t *)linear, linear_pitch_bytes, true, slice, row0, row1);
 }

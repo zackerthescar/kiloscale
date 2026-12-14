@@ -746,8 +746,21 @@ static void cp_exec_dwords(CpExec *x, const uint32_t *d, uint32_t n)
 }
 
 /* Process everything between RPTR and WPTR of the GFX ring. */
+/* GUI idle interrupts: IH source 233 on context busy / empty transitions (CP_INT_CNTL 19 / 20) */
+static void cp_gui_idle_irq(R600State *s, bool busy)
+{
+    uint32_t en = busy ? R6_CNTX_BUSY_INT_ENABLE : R6_CNTX_EMPTY_INT_ENABLE;
+
+    if (r600_rd(s, R6_CP_INT_CNTL) & en) {
+        r600_wr(s, R6_CP_INT_STATUS, r600_rd(s, R6_CP_INT_STATUS) | en);
+        r600_ih_push(s, R600_IH_SRC_GUI_IDLE, 0, 0);
+    }
+}
+
 static void cp_run_ring(R600State *s)
 {
+    bool did_work = false;
+
     r600_hdp_sync_to_vram(s);       /* CPU-written HDP surface rows -> tiled VRAM */
     for (;;) {
         uint32_t gen = cp_gen(s);
@@ -764,7 +777,15 @@ static void cp_run_ring(R600State *s)
             return;
         }
         if (!avail) {
+            if (did_work) {
+                r600_draw_flush(s);         /* the 3D engine is really idle before we say so */
+                cp_gui_idle_irq(s, false);
+            }
             return;
+        }
+        if (!did_work) {
+            did_work = true;
+            cp_gui_idle_irq(s, true);
         }
         buf = g_try_malloc(avail * 4);
         if (!buf) {

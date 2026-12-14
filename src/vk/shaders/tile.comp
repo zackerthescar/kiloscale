@@ -1,0 +1,69 @@
+#version 450
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer U32 { uint v[]; };
+layout(push_constant, std430) uniform PC {
+    uint64_t vram;      /* surface base (device address) in VRAM */
+    uint64_t snap;      /* baseline copy of the surface bytes (tile-merge) */
+    uint64_t lin;       /* linear scratch: pitch*h pixels, rows relative to row 0 */
+    uint64_t slice_off; /* byte offset of the selected slice inside the surface */
+    uint pitch, w, y0, y1;
+    uint npd;           /* dwords per pixel (1,2,4) */
+    uint mode;          /* array mode: 0/1 linear, 2 = 1D tiled, 4 = 2D tiled */
+    uint np, nb, gs;
+    uint slice;
+    uint dir;           /* 0: untile VRAM -> lin, 1: tile lin -> VRAM (merge against snap) */
+    uint force;
+} pc;
+
+uint pim(uint x, uint y, uint bpp_bits) {
+    uint x0 = x & 1u, x1 = (x >> 1) & 1u, x2 = (x >> 2) & 1u;
+    uint yy0 = y & 1u, y1_ = (y >> 1) & 1u, y2 = (y >> 2) & 1u;
+    if (bpp_bits == 32u) return x0 | x1 << 1 | yy0 << 2 | x2 << 3 | y1_ << 4 | y2 << 5;
+    if (bpp_bits == 64u) return x0 | yy0 << 1 | x1 << 2 | x2 << 3 | y1_ << 4 | y2 << 5;
+    return yy0 | x0 << 1 | x1 << 2 | x2 << 3 | y1_ << 4 | y2 << 5;   /* 128 */
+}
+uint lg(uint v) { return findMSB(v); }
+
+void main() {
+    uint x = gl_GlobalInvocationID.x;
+    uint y = pc.y0 + gl_GlobalInvocationID.y;
+    if (x >= pc.w || y >= pc.y1) return;
+    uint bpp = pc.npd * 4u;
+    uint64_t off;
+    if (pc.mode == 2u) {
+        uint64_t tile = uint64_t(y / 8u) * uint64_t(pc.pitch / 8u) + uint64_t(x / 8u);
+        off = tile * uint64_t(64u * bpp) + uint64_t(pim(x, y, bpp * 8u) * bpp);
+    } else if (pc.mode == 4u) {
+        uint mt_pitch = 8u * pc.nb, mt_h = 8u * pc.np;
+        uint per_row = pc.pitch / mt_pitch;
+        uint tx = x / 8u, ty = y / 8u;
+        uint64_t total = (uint64_t(y / mt_h) * uint64_t(per_row) + uint64_t(x / mt_pitch)) * uint64_t(64u * bpp)
+                       + uint64_t(pim(x, y, bpp * 8u) * bpp);
+        uint pipe = pc.np > 1u ? ((ty ^ tx) & (pc.np - 1u)) : 0u;
+        uint bank = pc.nb > 1u ? ((tx ^ (ty / pc.np)) & (pc.nb - 1u)) : 0u;
+        bank = (bank ^ ((pc.nb / 2u - 1u) * pc.slice)) & (pc.nb - 1u);
+        uint pib = lg(pc.gs), npb = lg(pc.np), nbb = lg(pc.nb);
+        uint64_t pi_mask = (uint64_t(1u) << pib) - 1ul;
+        off = (total & pi_mask) | (uint64_t(pipe) << pib) | ((total >> pib) << (pib + npb + nbb)) | (uint64_t(bank) << (pib + npb));
+    } else {
+        off = (uint64_t(y) * uint64_t(pc.pitch) + uint64_t(x)) * uint64_t(bpp);
+    }
+    off += pc.slice_off;
+    uint64_t lo = (uint64_t(y) * uint64_t(pc.pitch) + uint64_t(x)) * uint64_t(pc.npd);
+    for (uint k = 0u; k < pc.npd; k++) {
+        U32 vp = U32(pc.vram + off + uint64_t(4u * k));
+        U32 lp = U32(pc.lin + (lo + uint64_t(k)) * 4ul);
+        if (pc.dir == 0u) {
+            lp.v[0] = vp.v[0];
+        } else {
+            U32 sp = U32(pc.snap + off + uint64_t(4u * k));
+            uint n = lp.v[0], o = sp.v[0];
+            if (n != o) {
+                uint cur = vp.v[0];
+                if (pc.force != 0u || cur == o) vp.v[0] = n;
+            }
+        }
+    }
+}

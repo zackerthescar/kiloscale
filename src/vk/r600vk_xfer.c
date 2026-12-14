@@ -208,6 +208,9 @@ int r600vk_scanout(r600vk *rv, const r600vk_surface *s, uint32_t fmt_bpp_bits, u
 
 int r600vk_sync_gart(r600vk *rv)
 {
+    if (rv->gread_pending) {
+        rv_cmd_submit(rv);      /* batched GPU uploads read guest VRAM at execution: consume it before the fence is visible */
+    }
     for (int i = 0; i < RV_MAX_SURFS; i++) {
         rv_surf *s = &rv->surfs[i];
 
@@ -264,6 +267,9 @@ int r600vk_wait_point(r600vk *rv, uint64_t p, uint64_t timeout_ns)
 
 int r600vk_sync_gart_upto(r600vk *rv, uint64_t p)
 {
+    if (rv->gread_pending) {
+        rv_cmd_submit(rv);
+    }
     (void)p;
     return r600vk_sync_gart(rv);
 }

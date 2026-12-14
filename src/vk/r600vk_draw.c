@@ -1105,6 +1105,20 @@ static void trace_geometry(r600vk *rv, const r600_drawinfo *di, bool indexed, Vk
 
 static void capture_draw(r600vk *rv, const r600_draw *d);
 
+/* remember which pixel rows a draw touched, so a writeback can move only those */
+static void rv_mark_rows(rv_surf *s, const VkRect2D *sc)
+{
+    uint32_t y0 = sc->offset.y < 0 ? 0 : sc->offset.y, y1 = y0 + sc->extent.height;
+
+    if (s->dy1 == s->dy0) {
+        s->dy0 = y0;
+        s->dy1 = y1;
+    } else {
+        s->dy0 = y0 < s->dy0 ? y0 : s->dy0;
+        s->dy1 = y1 > s->dy1 ? y1 : s->dy1;
+    }
+}
+
 static int draw_inner(r600vk *rv, const r600_draw *d)
 {
     prim_info pi;
@@ -1229,7 +1243,7 @@ static int draw_inner(r600vk *rv, const r600_draw *d)
         memset(&rq, 0, sizeof(rq));
         rq.key = (rv_surf_key){ .off = off, .w = pitch, .h = h, .pitch_px = pitch, .bpp = rtf[i].bpp,
                                 .array_mode = FLD(info, 8, 4), .vkfmt = rtf[i].vk, .pack = RV_PACK_RAW, .perm = rtf[i].perm,
-                                .slice = FLD(DCTX(d, 0x28080u + 4 * i), 0, 11),
+                                .slice = FLD(info, 8, 4) <= 1 ? 0 : FLD(DCTX(d, 0x28080u + 4 * i), 0, 11),   /* linear: no slices */
                                 .swz = { 0, 0, 0, 0 } };
         rq.for_write = true;
         rq.gart_addr = gart;
@@ -1920,6 +1934,7 @@ static int draw_inner(r600vk *rv, const r600_draw *d)
                 rt[i]->gpu_dirty = true;
                 rt[i]->valid = true;
                 rt[i]->wstamp = ++rv->wseq;
+                rv_mark_rows(rt[i], &sc);
             }
         }
         if (zs) {

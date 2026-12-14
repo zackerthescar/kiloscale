@@ -37,6 +37,7 @@ static void fence_exec(R600State *s, R600FenceOp *op)
         break;
     }
     if (op->irq) {
+        s->st_eop_irq_ops++;
         r600_wr(s, R6_CP_INT_STATUS, r600_rd(s, R6_CP_INT_STATUS) |
                 R6_TIME_STAMP_INT_STAT);
         if (r600_rd(s, R6_CP_INT_CNTL) &

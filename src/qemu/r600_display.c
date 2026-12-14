@@ -13,6 +13,7 @@
 #include "hw/pci/pci.h"
 #include "hw/i2c/i2c.h"
 #include "pixman.h"
+#include "hw/pci/msi.h"
 #include "r600_priv.h"
 
 #define D2_OFFSET             0x800
@@ -136,6 +137,21 @@ static void vblank_fire(void *opaque)
 
     cr->vblank_epoch_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
     timer_mod(&cr->vblank_timer, cr->vblank_epoch_ns + cr->frame_ns);
+    if ((s->debug & R600_DBG_STAT) && c == 0 && (crtc_reg(s, 0, CRTC_FRAME_COUNT) % 120) == 0) {
+        char buf[600];
+        int n = 0;
+
+        for (int i = 0; i < 256; i++) {
+            if (s->st_ih_try[i]) {
+                n += snprintf(buf + n, sizeof(buf) - n, " src%d=%u", i, s->st_ih_try[i]);
+            }
+        }
+        qemu_log("r600 STAT: draws=%" PRIu64 " ih_try:%s drop=%u irq_bh=%u eop_irq_ops=%u rptr_wr=%u "
+                 "CP_INT_CNTL=0x%x CP_INT_STATUS=0x%x IH_CNTL=0x%x IH_RB_CNTL=0x%x wptr=0x%x rptr=0x%x msi=%d\n",
+                 s->draws, buf, s->st_ih_drop, s->st_irq_bh, s->st_eop_irq_ops, s->st_rptr_wr,
+                 r600_rd(s, R6_CP_INT_CNTL), r600_rd(s, R6_CP_INT_STATUS), r600_rd(s, R6_IH_CNTL),
+                 r600_rd(s, R6_IH_RB_CNTL), s->ih_wptr, s->ih_rptr, msi_enabled(PCI_DEVICE(s)));
+    }
     r600_wr(s, 0x6000 + c * D2_OFFSET + CRTC_FRAME_COUNT,
             crtc_reg(s, c, CRTC_FRAME_COUNT) + 1);
 

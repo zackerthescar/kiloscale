@@ -69,7 +69,11 @@ typedef struct rv_surf {
     uint64_t stamp;
     uint64_t src_hash;      /* hash of the VRAM bytes at upload time */
     bool hashed;
+    uint32_t dy0, dy1;      /* pixel rows [dy0,dy1) the GPU drew into since the last writeback (0,0 = unknown/all) */
     uint64_t wstamp;        /* sequence number of the last GPU write (alias ordering) */
+    VkBuffer snap_buf;      /* GPU-side baseline (device-local) used by the compute tile-merge writeback */
+    VkDeviceMemory snap_mem;
+    VkDeviceAddress snap_addr;
     uint8_t *snap;          /* VRAM bytes when the image was last in sync (render targets): writeback merge baseline */
 } rv_surf;
 
@@ -166,6 +170,18 @@ struct r600vk {
     bool nocache, nohash, alias_reload;
     uint64_t stale_hits, wseq;
     bool stats, nomerge;
+    /* GPU tiling (compute): see r600vk_surf.c */
+    int tile_state;                  /* 0 = untried, 1 = ready, -1 = unavailable */
+    VkPipeline tile_pipe;
+    VkPipelineLayout tile_layout;
+    VkShaderModule tile_mod;
+    VkBuffer gscr_buf;
+    VkDeviceMemory gscr_mem;
+    VkDeviceAddress gscr_addr;
+    uint64_t gscr_size;
+    bool gread_pending;              /* the open batch reads VRAM at execution time (GPU uploads) */
+    uint32_t gwb_n;                  /* GPU writebacks recorded but not yet executed: [off,len] pairs */
+    uint64_t gwb[32][2];
     uint64_t sync_seq;
     uint32_t nsynced;
     uint64_t synced[16][2];
@@ -247,6 +263,7 @@ uint64_t rv_staging_alloc(r600vk *rv, uint64_t size);   /* offset into st_ptr, U
 void rv_trim_buffers(r600vk *rv);
 int rv_rb_reserve(r600vk *rv, uint64_t size);
 void rv_rb_invalidate(r600vk *rv);
+void rv_gwb_done(r600vk *rv);       /* a submit completed: report pending GPU writeback ranges */
 int rv_cmd_submit_keep(r600vk *rv);       /* submit + wait without recycling the per-draw arena */
 
 /* formats (r600vk_fmt.c) */

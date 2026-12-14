@@ -9,6 +9,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include "r600vk_internal.h"
+#include "r600vk_tile.h"
 
 /* in-place 8888 byte permutation; to_canonical: memory order -> RGBA, else RGBA -> memory order */
 static void apply_perm(uint8_t *p, uint64_t npx, uint32_t perm, bool to_canonical)
@@ -194,6 +195,10 @@ void rv_surf_free(r600vk *rv, rv_surf *s)
     if (s->mem) {
         vkFreeMemory(rv->dev, s->mem, NULL);
     }
+    if (s->snap_buf) {
+        vkDestroyBuffer(rv->dev, s->snap_buf, NULL);
+        vkFreeMemory(rv->dev, s->snap_mem, NULL);
+    }
     free(s->snap);
     memset(s, 0, sizeof(*s));
 }
@@ -296,6 +301,206 @@ static void image_barrier(r600vk *rv, rv_surf *s, VkImageLayout from)
 }
 
 /* Fill the image from VRAM (or a guest-memory copy).  Records into the open command buffer (batched). */
+
+/* ---- GPU tiling: compute shader de-tiles VRAM into a linear scratch buffer (upload) and tiles + merges a render
+ * target back into the imported VRAM buffer (writeback), so neither needs the CPU per-pixel loops, the read-back
+ * round trip or a blocking submit.  Eligible: plain 2D images of 4/8/16-byte pixels in VRAM (not depth). ---- */
+
+typedef struct tile_pc {
+    uint64_t vram, snap, lin, slice_off;
+    uint32_t pitch, w, y0, y1, npd, mode, np, nb, gs, slice, dir, force;
+} tile_pc;
+
+static int gbuf_make(r600vk *rv, uint64_t size, VkBuffer *b, VkDeviceMemory *m, VkDeviceAddress *a)
+{
+    VkBufferCreateInfo bi = {
+        .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = size,
+        .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
+                 VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+        .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+    };
+    VkMemoryRequirements req;
+    VkMemoryAllocateFlagsInfo fl = { .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO,
+                                     .flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT };
+    VkMemoryAllocateInfo mi = { .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .pNext = &fl };
+    VkBufferDeviceAddressInfo ai = { .sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO };
+    int mt;
+
+    *b = VK_NULL_HANDLE;
+    *m = VK_NULL_HANDLE;
+    if (vkCreateBuffer(rv->dev, &bi, NULL, b) != VK_SUCCESS) {
+        return -1;
+    }
+    vkGetBufferMemoryRequirements(rv->dev, *b, &req);
+    mt = rv_find_memtype(rv, req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    if (mt < 0) {
+        mt = rv_find_memtype(rv, req.memoryTypeBits, 0);
+    }
+    mi.allocationSize = req.size;
+    mi.memoryTypeIndex = mt < 0 ? 0 : mt;
+    if (vkAllocateMemory(rv->dev, &mi, NULL, m) != VK_SUCCESS || vkBindBufferMemory(rv->dev, *b, *m, 0) != VK_SUCCESS) {
+        if (*m) {
+            vkFreeMemory(rv->dev, *m, NULL);
+        }
+        vkDestroyBuffer(rv->dev, *b, NULL);
+        *b = VK_NULL_HANDLE;
+        *m = VK_NULL_HANDLE;
+        return -1;
+    }
+    ai.buffer = *b;
+    *a = vkGetBufferDeviceAddress(rv->dev, &ai);
+    return 0;
+}
+
+static int tile_init(r600vk *rv)
+{
+    VkPushConstantRange pr = { VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(tile_pc) };
+    VkPipelineLayoutCreateInfo li = { .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+                                      .pushConstantRangeCount = 1, .pPushConstantRanges = &pr };
+    VkShaderModuleCreateInfo mi = { .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+                                    .codeSize = sizeof(r600vk_tile_spv), .pCode = r600vk_tile_spv };
+    VkComputePipelineCreateInfo pi = { .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO };
+
+    if (rv->tile_state) {
+        return rv->tile_state > 0 ? 0 : -1;
+    }
+    rv->tile_state = -1;
+    if (!rv->vram_imported || getenv("R600VK_NO_GPU_TILE")) {
+        return -1;
+    }
+    if (vkCreateShaderModule(rv->dev, &mi, NULL, &rv->tile_mod) != VK_SUCCESS ||
+        vkCreatePipelineLayout(rv->dev, &li, NULL, &rv->tile_layout) != VK_SUCCESS) {
+        return -1;
+    }
+    pi.stage = (VkPipelineShaderStageCreateInfo){ .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+                                                  .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = rv->tile_mod,
+                                                  .pName = "main" };
+    pi.layout = rv->tile_layout;
+    if (vkCreateComputePipelines(rv->dev, VK_NULL_HANDLE, 1, &pi, NULL, &rv->tile_pipe) != VK_SUCCESS) {
+        return -1;
+    }
+    rv->tile_state = 1;
+    rv_log(rv, 1, "GPU surface tiling enabled");
+    return 0;
+}
+
+static bool gpu_tile_ok(r600vk *rv, const rv_surf_key *k, bool gart)
+{
+    if (gart || k->pack != RV_PACK_RAW || (k->flags & R600VK_SURF_DEPTH) || k->layers > 1 || k->levels > 1 ||
+        k->vtype != 0 || k->perm != 0 || k->bpp < 4 || k->bpp > 16 || (k->bpp & 3) || (k->pitch_px & 7)) {
+        return false;
+    }
+    if (k->array_mode != 0 && k->array_mode != 1 && k->array_mode != R600_ARRAY_1D_TILED_THIN1 &&
+        k->array_mode != R600_ARRAY_2D_TILED_THIN1) {
+        return false;
+    }
+    if (k->array_mode == R600_ARRAY_2D_TILED_THIN1) {
+        uint32_t np, nb, gs;
+
+        r600_cfg_geometry(&rv->cfg, &np, &nb, &gs);
+        if (k->pitch_px % (8 * nb)) {
+            return false;
+        }
+    }
+    return tile_init(rv) == 0;
+}
+
+static int gscratch_reserve(r600vk *rv, uint64_t size)
+{
+    if (size <= rv->gscr_size) {
+        return 0;
+    }
+    rv_cmd_submit(rv);
+    vkDeviceWaitIdle(rv->dev);
+    if (rv->gscr_buf) {
+        vkDestroyBuffer(rv->dev, rv->gscr_buf, NULL);
+        vkFreeMemory(rv->dev, rv->gscr_mem, NULL);
+        rv->gscr_buf = VK_NULL_HANDLE;
+        rv->gscr_size = 0;
+    }
+    size = (size + (8u << 20) - 1) & ~((uint64_t)(8u << 20) - 1);
+    if (gbuf_make(rv, size, &rv->gscr_buf, &rv->gscr_mem, &rv->gscr_addr)) {
+        return -1;
+    }
+    rv->gscr_size = size;
+    return 0;
+}
+
+static void tile_dispatch(r600vk *rv, const rv_surf *s, uint32_t dir, uint32_t y0, uint32_t y1, bool force, uint32_t width)
+{
+    const rv_surf_key *k = &s->key;
+    tile_pc pc;
+    r600vk_surface d = key_desc(k);
+
+    d.width = k->pitch_px;
+    memset(&pc, 0, sizeof(pc));
+    pc.vram = rv->vram_addr + k->off;
+    pc.snap = s->snap_addr;
+    pc.lin = rv->gscr_addr;
+    pc.slice_off = (uint64_t)k->slice * r600_surface_size(&rv->cfg, &d);
+    pc.pitch = k->pitch_px;
+    pc.w = width;
+    pc.y0 = y0;
+    pc.y1 = y1;
+    pc.npd = k->bpp / 4;
+    pc.mode = k->array_mode;
+    r600_cfg_geometry(&rv->cfg, &pc.np, &pc.nb, &pc.gs);
+    pc.slice = k->slice;
+    pc.dir = dir;
+    pc.force = force;
+    vkCmdBindPipeline(rv->cb, VK_PIPELINE_BIND_POINT_COMPUTE, rv->tile_pipe);
+    vkCmdPushConstants(rv->cb, rv->tile_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
+    vkCmdDispatch(rv->cb, (pc.w + 7) / 8, (y1 - y0 + 7) / 8, 1);
+}
+
+/* baseline copy of the surface's VRAM bytes (device to device) */
+static int gsnap_refresh(r600vk *rv, rv_surf *s, uint64_t span0, uint64_t len)
+{
+    VkBufferCopy bc = { .srcOffset = s->key.off + span0, .dstOffset = span0, .size = len };
+
+    if (rv_cmd_begin(rv)) {
+        return -1;
+    }
+    rv_barrier_all(rv);
+    vkCmdCopyBuffer(rv->cb, rv->vram_buf, s->snap_buf, 1, &bc);
+    rv_barrier_all(rv);
+    return 0;
+}
+
+static void gwb_note(r600vk *rv, uint64_t off, uint64_t len)
+{
+    if (rv->gwb_n >= 32) {
+        rv_cmd_submit(rv);                  /* also reports the pending ranges */
+    }
+    rv->gwb[rv->gwb_n][0] = off;
+    rv->gwb[rv->gwb_n][1] = len;
+    rv->gwb_n++;
+}
+
+/* every recorded GPU writeback has executed (a submit completed): tell the device the VRAM bytes changed */
+void rv_gwb_done(r600vk *rv)
+{
+    uint32_t n = rv->gwb_n;
+
+    rv->gwb_n = 0;
+    rv->gread_pending = false;
+    for (uint32_t i = 0; i < n; i++) {
+        if (rv->host.vram_written) {
+            rv->host.vram_written(rv->host.opaque, rv->gwb[i][0], rv->gwb[i][1]);
+        }
+    }
+}
+
+static bool gwb_pending_overlaps(const r600vk *rv, uint64_t off, uint64_t len)
+{
+    for (uint32_t i = 0; i < rv->gwb_n; i++) {
+        if (rv->gwb[i][0] < off + len && off < rv->gwb[i][0] + rv->gwb[i][1]) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static int surf_upload(r600vk *rv, rv_surf *s, const uint8_t *src_override, bool no_upload)
 {
     const rv_surf_key *k = &s->key;
@@ -308,6 +513,31 @@ static int surf_upload(r600vk *rv, rv_surf *s, const uint8_t *src_override, bool
     const uint8_t *src = NULL;
 
     d.width = k->pitch_px;
+    if (!no_upload && !src_override && gpu_tile_ok(rv, k, s->gart_addr != 0) && !gscratch_reserve(rv, lin) &&
+        !rv_cmd_begin(rv)) {
+        VkBufferImageCopy grg = {
+            .bufferRowLength = k->pitch_px, .imageSubresource = { s->aspect, 0, 0, 1 },
+            .imageExtent = { k->w ? k->w : k->pitch_px, k->h, 1 },
+        };
+
+        image_barrier(rv, s, from);
+        rv_barrier_all(rv);
+        tile_dispatch(rv, s, 0, 0, k->h, false, k->pitch_px);
+        rv_barrier_all(rv);
+        vkCmdCopyBufferToImage(rv->cb, rv->gscr_buf, s->image, VK_IMAGE_LAYOUT_GENERAL, 1, &grg);
+        rv_barrier_all(rv);
+        rv->gread_pending = true;       /* the VRAM bytes are read when the batch executes */
+        rv->n_uploads++;
+        s->valid = true;
+        s->gpu_dirty = false;
+        s->dy0 = s->dy1 = 0;
+        s->src_hash = 0;
+        s->hashed = false;
+        return 0;
+    }
+    if (!no_upload && !s->gart_addr && rv->gwb_n) {
+        rv_cmd_submit(rv);              /* CPU path reads VRAM: GPU writebacks recorded earlier must have landed */
+    }
     if (!no_upload) {
         src = src_override ? src_override : (const uint8_t *)rv->host.vram + k->off;
         if (s->gart_addr) {
@@ -443,9 +673,10 @@ static int surf_upload(r600vk *rv, rv_surf *s, const uint8_t *src_override, bool
     rv_barrier_all(rv);
     s->valid = true;
     s->gpu_dirty = false;
+    s->dy0 = s->dy1 = 0;
     s->src_hash = 0;
     s->hashed = false;
-    if (!no_upload && !src_override && !s->gart_addr && s->size <= (64u << 20)) {
+    if (!rv->nohash && !no_upload && !src_override && !s->gart_addr && s->size <= (64u << 20)) {
         s->src_hash = hash_bytes((const uint8_t *)rv->host.vram + k->off, s->size);
         s->hashed = true;
     }
@@ -459,10 +690,81 @@ static int wb_one(r600vk *rv, rv_surf *s, bool force)
     uint64_t lin = npx * k->bpp;
     r600vk_surface d = key_desc(k);
 
+    uint32_t ya = 0, yb = k->h, np_, nb_, gs_;
+    uint64_t span0 = 0, span1 = s->size;
+    bool partial = false;
+
     if (!s->gpu_dirty) {
         return 0;
     }
     d.width = k->pitch_px;
+    r600_cfg_geometry(&rv->cfg, &np_, &nb_, &gs_);
+    if (!s->gart_addr && k->pack == RV_PACK_RAW && !(k->flags & R600VK_SURF_DEPTH) && k->layers <= 1 &&
+        k->levels <= 1 && s->dy1 > s->dy0 && s->dy0 < k->h) {
+        /* only the pixel rows the GPU drew into (whole macro-tile rows) need to travel */
+        uint32_t mth = 1;
+        uint64_t rowbytes = (uint64_t)k->pitch_px * k->bpp;
+        bool ok = true;
+
+        if (k->array_mode == R600_ARRAY_2D_TILED_THIN1) {
+            mth = 8 * np_;
+            ok = k->pitch_px % (8 * nb_) == 0 && k->slice == 0;
+            rowbytes = (uint64_t)k->pitch_px * mth * k->bpp;
+        } else if (k->array_mode == R600_ARRAY_1D_TILED_THIN1) {
+            mth = 8;
+            rowbytes = (uint64_t)k->pitch_px * 8 * k->bpp;
+        }
+        if (ok) {
+            uint32_t y1 = s->dy1 < k->h ? s->dy1 : k->h;
+
+            ya = s->dy0 / mth * mth;
+            yb = (y1 + mth - 1) / mth * mth;
+            if (yb > k->h) {
+                yb = k->h;
+            }
+            span0 = (uint64_t)(ya / mth) * rowbytes;
+            span1 = (uint64_t)((yb + mth - 1) / mth) * rowbytes;
+            if (span1 > s->size) {
+                span1 = s->size;
+            }
+            partial = ya > 0 || yb < k->h;
+            if (!partial) {
+                span0 = 0;
+                span1 = s->size;
+            }
+        }
+    }
+    if (!rv->nomerge && s->snap_buf && gpu_tile_ok(rv, k, s->gart_addr != 0) && !gscratch_reserve(rv, lin) &&
+        !rv_cmd_begin(rv)) {
+        VkBufferImageCopy grg = {
+            .bufferOffset = (uint64_t)ya * k->pitch_px * k->bpp, .bufferRowLength = k->pitch_px,
+            .imageSubresource = { s->aspect, 0, 0, 1 }, .imageOffset = { 0, (int32_t)ya, 0 },
+            .imageExtent = { k->w ? k->w : k->pitch_px, yb - ya, 1 },
+        };
+
+        rv_barrier_all(rv);
+        vkCmdCopyImageToBuffer(rv->cb, s->image, VK_IMAGE_LAYOUT_GENERAL, rv->gscr_buf, 1, &grg);
+        rv_barrier_all(rv);
+        tile_dispatch(rv, s, 1, ya, yb, force, k->w ? k->w : k->pitch_px);
+        rv_barrier_all(rv);
+        gsnap_refresh(rv, s, span0, span1 - span0);
+        for (int i = 0; i < RV_MAX_SURFS; i++) {
+            rv_surf *o = &rv->surfs[i];
+
+            if (o != s && o->used && !o->gpu_dirty && overlaps(o, s->key.off + span0, span1 - span0)) {
+                o->valid = false;
+            }
+        }
+        s->gpu_dirty = false;
+        s->dy0 = s->dy1 = 0;
+        gwb_note(rv, k->off + span0, span1 - span0);
+        if (rv->trace) {
+            rv_log(rv, 2, "writeback(gpu) vram %#" PRIx64 " %ux%u mode %u rows %u..%u of %u span %#" PRIx64 "+%#" PRIx64,
+                   k->off, k->pitch_px, k->h, k->array_mode, ya, yb, k->h, span0, span1 - span0);
+        }
+        rv->n_writebacks++;
+        return 0;
+    }
     if (rv_rb_reserve(rv, lin * 3 + 4096) || rv_cmd_begin(rv)) {
         return -1;
     }
@@ -482,6 +784,11 @@ static int wb_one(r600vk *rv, rv_surf *s, bool force)
         VkBufferImageCopy rg = { .bufferRowLength = k->pitch_px, .imageSubresource = { s->aspect, 0, 0, 1 },
                                  .imageExtent = { k->w ? k->w : k->pitch_px, k->h, 1 } };
 
+        if (partial) {
+            rg.bufferOffset = (uint64_t)ya * k->pitch_px * k->bpp;
+            rg.imageOffset.y = ya;
+            rg.imageExtent.height = yb - ya;
+        }
         vkCmdCopyImageToBuffer(rv->cb, s->image, VK_IMAGE_LAYOUT_GENERAL, rv->rb_buf, 1, &rg);
     }
     {
@@ -511,7 +818,11 @@ static int wb_one(r600vk *rv, rv_surf *s, bool force)
                 w[i] = (dp[i] & 0xffffffu) | ((uint32_t)sp[i] << 24);
             }
         }
-        apply_perm(rb, npx, k->perm, false);
+        if (partial) {
+            apply_perm(rb + (uint64_t)ya * k->pitch_px * k->bpp, (uint64_t)(yb - ya) * k->pitch_px, k->perm, false);
+        } else {
+            apply_perm(rb, npx, k->perm, false);
+        }
         if (s->gart_addr) {
             uint8_t *gbuf = calloc(1, s->size);
 
@@ -563,36 +874,39 @@ static int wb_one(r600vk *rv, rv_surf *s, bool force)
             s->valid = false;           /* guest memory may be modified behind our back: re-read next use */
         } else if (s->snap) {
             /* Three-way merge: bytes the GPU changed (image != snapshot taken at upload) go to VRAM, bytes it did not
-             * touch keep whatever VRAM holds now (CPU stores / other surfaces written since the upload). */
-            uint8_t *tmp = malloc(s->size);
-            uint8_t *vr = (uint8_t *)rv->host.vram + k->off;
+             * touch keep whatever VRAM holds now (CPU stores / other surfaces written since the upload). Only the byte
+             * span of the rows the GPU drew into is processed. */
+            uint64_t sl = span1 - span0;
+            uint8_t *tmp = malloc(sl);
+            uint8_t *vr = (uint8_t *)rv->host.vram + k->off + span0;
+            uint8_t *sn = s->snap + span0;
             bool vram_moved = false;
 
             if (!tmp) {
                 return -1;
             }
-            memcpy(tmp, s->snap, s->size);
-            r600_surface_tile_slice(&rv->cfg, &d, tmp, rb, k->pitch_px * k->bpp, k->slice);
-            for (uint64_t blk = 0; blk < s->size; blk += 4096) {
-                uint64_t n = s->size - blk < 4096 ? s->size - blk : 4096;
+            memcpy(tmp, sn, sl);
+            r600_surface_tile_rows(&rv->cfg, &d, tmp - span0, rb, k->pitch_px * k->bpp, k->slice, ya, yb);
+            for (uint64_t blk = 0; blk < sl; blk += 4096) {
+                uint64_t n = sl - blk < 4096 ? sl - blk : 4096;
 
-                if (!memcmp(tmp + blk, s->snap + blk, n)) {
+                if (!memcmp(tmp + blk, sn + blk, n)) {
                     if (memcmp(vr + blk, tmp + blk, n)) {
                         vram_moved = true;      /* VRAM changed under a block the GPU left alone */
                     }
                     continue;
                 }
-                for (uint64_t b = blk; b < blk + n; b++) {
-                    if (tmp[b] != s->snap[b]) {
-                        if (force || vr[b] == s->snap[b]) {
-                            vr[b] = tmp[b];     /* GPU-written byte (a conflicting CPU store, if any, is newer) */
+                for (uint64_t bb = blk; bb < blk + n; bb++) {
+                    if (tmp[bb] != sn[bb]) {
+                        if (force || vr[bb] == sn[bb]) {
+                            vr[bb] = tmp[bb];   /* GPU-written byte (a conflicting CPU store, if any, is newer) */
                         }
-                    } else if (vr[b] != tmp[b]) {
+                    } else if (vr[bb] != tmp[bb]) {
                         vram_moved = true;
                     }
                 }
             }
-            memcpy(s->snap, vr, s->size);
+            memcpy(sn, vr, sl);
             free(tmp);
             if (vram_moved) {
                 s->valid = false;               /* image is stale there: re-upload at next use */
@@ -606,16 +920,30 @@ static int wb_one(r600vk *rv, rv_surf *s, bool force)
     for (int i = 0; i < RV_MAX_SURFS; i++) {
         rv_surf *o = &rv->surfs[i];
 
-        if (o != s && o->used && !o->gpu_dirty && overlaps(o, s->key.off, s->size)) {
+        if (o != s && o->used && !o->gpu_dirty && overlaps(o, s->key.off + span0, span1 - span0)) {
             o->valid = false;
         }
     }
     s->gpu_dirty = false;
+    s->dy0 = s->dy1 = 0;
     if (!s->gart_addr && s->hashed) {
         s->src_hash = hash_bytes((const uint8_t *)rv->host.vram + k->off, s->size);   /* our own writeback is not 'stale' */
     }
     if (!s->gart_addr && rv->host.vram_written) {
-        rv->host.vram_written(rv->host.opaque, k->off, r600_surface_size(&rv->cfg, &d) * (k->layers ? k->layers : (uint64_t)k->slice + 1));
+        {
+            uint64_t full = r600_surface_size(&rv->cfg, &d) * (k->layers ? k->layers : (uint64_t)k->slice + 1);
+
+            if (partial) {
+                rv->host.vram_written(rv->host.opaque, k->off + span0, span1 - span0);
+            } else {
+                rv->host.vram_written(rv->host.opaque, k->off, full);
+            }
+        }
+    }
+    if (rv->trace) {
+        rv_log(rv, 2, "writeback %s%#" PRIx64 " %ux%u mode %u rows %u..%u of %u (%s) span %#" PRIx64 "+%#" PRIx64,
+               s->gart_addr ? "gart " : "vram ", s->gart_addr ? s->gart_addr : k->off, k->pitch_px, k->h, k->array_mode,
+               ya, yb, k->h, partial ? "partial" : "full", span0, span1 - span0);
     }
     rv->n_writebacks++;
     return 0;
@@ -717,6 +1045,9 @@ void rv_flush_range(r600vk *rv, uint64_t off, uint64_t len)
             rv_surf_writeback(rv, s);
         }
     }
+    if (rv->gwb_n && gwb_pending_overlaps(rv, off, len)) {
+        rv_cmd_submit(rv);          /* the CPU is about to read VRAM that a recorded GPU writeback has yet to produce */
+    }
 }
 
 void rv_invalidate_range(r600vk *rv, uint64_t off, uint64_t len)
@@ -725,7 +1056,16 @@ void rv_invalidate_range(r600vk *rv, uint64_t off, uint64_t len)
         rv_surf *s = &rv->surfs[i];
 
         if (s->used && overlaps(s, off, len)) {
-            if (s->gpu_dirty && s->snap && !s->gart_addr) {
+            if (!s->gpu_dirty && s->valid && s->snap && !s->gart_addr) {
+                /* our own writeback notifying itself (or a rewrite with identical bytes): nothing changed */
+                uint64_t lo = off > s->key.off ? off : s->key.off;
+                uint64_t hi = off + len < s->key.off + s->size ? off + len : s->key.off + s->size;
+
+                if (hi > lo && !memcmp((const uint8_t *)rv->host.vram + lo, s->snap + (lo - s->key.off), hi - lo)) {
+                    continue;
+                }
+            }
+            if (s->gpu_dirty && (s->snap || s->snap_buf) && !s->gart_addr) {
                 /* CPU wrote VRAM under a surface holding unwritten GPU data: keep both (merge, see writeback) */
                 rv_surf_writeback(rv, s);
                 s->valid = false;
@@ -738,6 +1078,7 @@ void rv_invalidate_range(r600vk *rv, uint64_t off, uint64_t len)
             }
             s->valid = false;
             s->gpu_dirty = false;
+            s->dy0 = s->dy1 = 0;
         }
     }
 }
@@ -874,13 +1215,23 @@ rv_surf *rv_surf_acquire(r600vk *rv, const rv_surf_req *req)
         clock_gettime(CLOCK_MONOTONIC, &ub);
         rv->st_up_ns += (ub.tv_sec - ua.tv_sec) * 1000000000ull + (ub.tv_nsec - ua.tv_nsec);
         rv->st_up_n++;
-        if (s->snap && !s->gart_addr) {
+        if (s->snap_buf) {
+            gsnap_refresh(rv, s, 0, s->size);
+        } else if (s->snap && !s->gart_addr) {
             memcpy(s->snap, (const uint8_t *)rv->host.vram + s->key.off, s->size);   /* refresh the baseline */
         } else if (s->snap && s->gart_addr && rv->host.read_gpu_mem) {
             rv->host.read_gpu_mem(rv->host.opaque, s->gart_addr, s->snap, s->size);
         }
     }
-    if (rv->nomerge) {
+    if (!rv->nomerge && req->for_write && !s->snap_buf && !s->snap && !req->src_override &&
+        gpu_tile_ok(rv, &s->key, s->gart_addr != 0)) {
+        if (!gbuf_make(rv, s->size, &s->snap_buf, &s->snap_mem, &s->snap_addr)) {
+            gsnap_refresh(rv, s, 0, s->size);
+        }
+    }
+    if (rv->nomerge || s->snap_buf) {
+        /* debug: no baseline snapshots (or the GPU baseline is in use) */
+    } else if (0) {
         /* debug: no baseline snapshots -> writeback overwrites the whole surface */
     } else if (req->for_write && !s->snap && s->gart_addr && !req->src_override && s->size <= (128u << 20) &&
         rv->host.read_gpu_mem) {
@@ -889,7 +1240,8 @@ rv_surf *rv_surf_acquire(r600vk *rv, const rv_surf_req *req)
             rv->host.read_gpu_mem(rv->host.opaque, s->gart_addr, s->snap, s->size);
         }
     }
-    if (!rv->nomerge && req->for_write && !s->snap && !s->gart_addr && !req->src_override && s->size <= (128u << 20)) {
+    if (!rv->nomerge && req->for_write && !s->snap && !s->snap_buf && !s->gart_addr && !req->src_override &&
+        s->size <= (128u << 20)) {
         s->snap = malloc(s->size);      /* baseline for the three-way writeback merge (image == VRAM right now) */
         if (s->snap) {
             memcpy(s->snap, (const uint8_t *)rv->host.vram + s->key.off, s->size);

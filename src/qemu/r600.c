@@ -362,6 +362,7 @@ static void r600_irq_bh(void *opaque)
         r600_update_irq(s);
         return;
     }
+    s->st_irq_bh++;
     if (msi_enabled(pdev)) {
         R600_DPRINTF(s, R600_DBG_IRQ, "msi_notify addr=0x%x%08x data=0x%x\n",
                      pci_get_long(pdev->config + 0xa8), pci_get_long(pdev->config + 0xa4),
