@@ -426,7 +426,8 @@ static int gscratch_reserve(r600vk *rv, uint64_t size)
     return 0;
 }
 
-static void tile_dispatch(r600vk *rv, const rv_surf *s, uint32_t dir, uint32_t y0, uint32_t y1, bool force, uint32_t width)
+static void tile_dispatch_src(r600vk *rv, const rv_surf *s, uint32_t dir, uint32_t y0, uint32_t y1, bool force,
+                              uint32_t width, uint64_t src_addr)
 {
     const rv_surf_key *k = &s->key;
     tile_pc pc;
@@ -434,7 +435,7 @@ static void tile_dispatch(r600vk *rv, const rv_surf *s, uint32_t dir, uint32_t y
 
     d.width = k->pitch_px;
     memset(&pc, 0, sizeof(pc));
-    pc.vram = rv->vram_addr + k->off;
+    pc.vram = src_addr ? src_addr : rv->vram_addr + k->off;
     pc.snap = s->snap_addr;
     pc.lin = rv->gscr_addr;
     pc.slice_off = (uint64_t)k->slice * r600_surface_size(&rv->cfg, &d);
@@ -451,6 +452,11 @@ static void tile_dispatch(r600vk *rv, const rv_surf *s, uint32_t dir, uint32_t y
     vkCmdBindPipeline(rv->cb, VK_PIPELINE_BIND_POINT_COMPUTE, rv->tile_pipe);
     vkCmdPushConstants(rv->cb, rv->tile_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
     vkCmdDispatch(rv->cb, (pc.w + 7) / 8, (y1 - y0 + 7) / 8, 1);
+}
+
+static void tile_dispatch(r600vk *rv, const rv_surf *s, uint32_t dir, uint32_t y0, uint32_t y1, bool force, uint32_t width)
+{
+    tile_dispatch_src(rv, s, dir, y0, y1, force, width, 0);
 }
 
 /* baseline copy of the surface's VRAM bytes (device to device) */
@@ -536,20 +542,34 @@ static int surf_upload(r600vk *rv, rv_surf *s, const uint8_t *src_override, bool
     const uint8_t *src = NULL;
 
     d.width = k->pitch_px;
-    if (!no_upload && !src_override && gpu_tile_ok(rv, k, s->gart_addr != 0) && !gscratch_reserve(rv, lin) &&
-        !rv_cmd_begin(rv)) {
+    if (!no_upload && !src_override && gpu_tile_ok(rv, k, s->gart_addr != 0) && !gscratch_reserve(rv, lin)) {
         VkBufferImageCopy grg = {
             .bufferRowLength = k->pitch_px, .imageSubresource = { s->aspect, 0, 0, 1 },
             .imageExtent = { k->w ? k->w : k->pitch_px, k->h, 1 },
         };
 
+        /* snapshot the tiled source bytes NOW (the guest rewrites dynamic texture buffers right after the draw, the
+         * batch executes later); GPU writebacks recorded earlier that cover this range must have landed first */
+        void *sp;
+        uint64_t sa;
+
+        if (gwb_pending_overlaps(rv, k->off, s->size)) {
+            rv_cmd_submit(rv);
+        }
+        sa = rv_up_alloc(rv, s->size, 256, &sp);
+        if (!sa) {
+            goto cpu_upload;
+        }
+        memcpy(sp, (const uint8_t *)rv->host.vram + k->off, s->size);
+        if (rv_cmd_begin(rv)) {
+            return -1;
+        }
         image_barrier(rv, s, from);
         rv_barrier_all(rv);
-        tile_dispatch(rv, s, 0, 0, k->h, false, k->pitch_px);
+        tile_dispatch_src(rv, s, 0, 0, k->h, false, k->pitch_px, sa);
         rv_barrier_all(rv);
         vkCmdCopyBufferToImage(rv->cb, rv->gscr_buf, s->image, VK_IMAGE_LAYOUT_GENERAL, 1, &grg);
         rv_barrier_all(rv);
-        rv->gread_pending = true;       /* the VRAM bytes are read when the batch executes */
         rv->n_uploads++;
         s->valid = true;
         s->gpu_dirty = false;
@@ -558,6 +578,7 @@ static int surf_upload(r600vk *rv, rv_surf *s, const uint8_t *src_override, bool
         s->hashed = false;
         return 0;
     }
+cpu_upload:
     if (!no_upload && !s->gart_addr && rv->gwb_n) {
         rv_cmd_submit(rv);              /* CPU path reads VRAM: GPU writebacks recorded earlier must have landed */
     }

@@ -913,7 +913,10 @@ static void fill_stage_drawinfo(r600vk *rv, const r600_draw *d, r600_drawinfo_st
 
         {
             uint32_t stride = FLD(res[2], 8, 11);
-            uint64_t need = rv->cur_vbound && stride ? rv->cur_vbound * stride : 0;
+            /* only attribute buffers fetched by the fetch shader (indexed by vertex/instance id) are bounded by the
+             * draw's vertex range; everything else (pixel-shader / by-index fetches) can address the whole buffer */
+            uint64_t need = (stage == R600_STAGE_VS && res != r600_res_c(d, first + i) ) && rv->cur_vbound && stride ?
+                            rv->cur_vbound * stride : 0;
 
             if (need && need < size) {
                 size = need;
@@ -935,7 +938,8 @@ static void fill_stage_drawinfo(r600vk *rv, const r600_draw *d, r600_drawinfo_st
         {
             uint64_t sz2 = (uint64_t)res[1] + 1;
             uint32_t stride2 = FLD(res[2], 8, 11);
-            uint64_t need2 = rv->cur_vbound && stride2 ? rv->cur_vbound * stride2 : 0;
+            uint64_t need2 = 0;     /* texture-buffer style resources: unbounded */
+            (void)stride2;
 
             if (need2 && need2 < sz2) {
                 sz2 = need2;
