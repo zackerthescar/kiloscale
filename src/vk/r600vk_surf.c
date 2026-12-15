@@ -1385,6 +1385,11 @@ rv_surf *rv_surf_acquire(r600vk *rv, const rv_surf_req *req)
             if (o == s || !o->used || !overlaps(o, s->key.off, s->size)) {
                 continue;
             }
+            if (getenv("R600VK_ALIASLOG") && req->for_write) {
+                rv_log(rv, 0, "ALIAS draw %" PRIu64 ": RT %#" PRIx64 " %ux%u p%u bpp%u m%u fmt%u valid=%d | overlaps %#" PRIx64 " %ux%u p%u bpp%u m%u fmt%u dirty=%d valid=%d%s",
+                       rv->draw_seq, s->key.off, s->key.w, s->key.h, s->key.pitch_px, s->key.bpp, s->key.array_mode, (unsigned)s->key.vkfmt, s->valid,
+                       o->key.off, o->key.w, o->key.h, o->key.pitch_px, o->key.bpp, o->key.array_mode, (unsigned)o->key.vkfmt, o->gpu_dirty, o->valid, o->gart_addr ? " gart" : "");
+            }
             if (o->gpu_dirty) {
                 rv_surf_writeback(rv, o);
                 s->valid = false;       /* VRAM changed under us */

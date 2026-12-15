@@ -2923,7 +2923,14 @@ static int r600vk_draw_inner2(r600vk *rv, const r600_draw *d)
             float kc[8] = { 0 };
             uint64_t kb = (uint64_t)DCTX(d, 0x28980u + 4 * 15) << 8;
 
+            static uint64_t watch_base;
+
             want = kb && rv_read_gpu(rv, kb, kc, sizeof(kc)) && kc[0] == strtof(RV_ENV("R600VK_CAPTURE_KC15"), NULL) && kc[4] == 1.0f && rv->cap_match++ >= rv->cap_skip;
+            if (want) {
+                watch_base = (uint64_t)DCTX(d, R_CB_COLOR0_BASE) << 8;     /* also capture the draws that read this target */
+            } else if (watch_base && ((uint64_t)r600_res_c(d, R600_RES_PS_FIRST)[2] << 8) == watch_base) {
+                want = true;
+            }
         } else if (RV_ENV("R600VK_CAPTURE_PSMIN")) {
             /* draws whose pixel shader lives at/above this address (e.g. runtime-generated GART programs) */
             want = ((uint64_t)DCTX(d, R_SQ_PGM_START_PS) << 8) >= strtoull(RV_ENV("R600VK_CAPTURE_PSMIN"), NULL, 16) && rv->cap_match++ >= rv->cap_skip;

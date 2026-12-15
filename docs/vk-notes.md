@@ -145,3 +145,17 @@ boxes: the composite on screen shows exactly what the texture holds, so the garb
 (CPU->tiled-texture path: HDP aperture / CPU-side tiling / missed later partial writes) and not in sampling or blending.
 The A8 window-shadow atlases (55x63 FMT_8 tiled, dst_sel 000X) decode cleanly with the same tiler.  `r600vk-replay -texb=`
 dumps any bpp via the tiler, `-tex=` 4-byte textures.
+
+
+### Core Image / Quartz Composer on SL (2026-12-15) - status
+* QC compositions (Arabesque, Shell, Spectrum, RSS Visualizer, Word of the Day) render correctly offscreen (QCRenderer via PyObjC) and as
+  screen savers when the prefs use `moduleDict ... type 1` (type 0 = .saver bundle -> "can't load bundle .qtz"); not a GPU rejection.
+* CIFilter chains rendered through a CGL CIContext match the software renderer (mean abs diff 0.05-0.5, 34 filters).
+* OPEN: fullscreen NSOpenGLView + CIContext drawing (guest/work/ci/ci2.py, run_ci.sh) shows banded garbage.  Chain: one CI draw X
+  (prim19, VS = plain 4x4 matrix multiply, constants KC0=(640,400,..), KC1..4 = identity, vertices in window coords 0..1280 x 0..800,
+  PA_CL_VTE_CNTL=0x43f, VPORT 640/640/-400/400) is the only draw into a 1280x800 FBO; it covers only NDC[0,1]^2 (top-right quadrant) in our
+  renderer, the rest of the FBO keeps stale VRAM bytes (an older 16F CI intermediate, already written back), and the FBO is copied 1:1 to the screen.
+  Verified NOT the cause: PS translation (shader agent, CPU model), device state (R600_DRAWCSV/REGWATCH/GARTWATCH: no lost LOAD_CONTEXT_REG, no
+  late constant writes), tiling of the sampled 16F textures, writeback/alias ordering (R600VK_ALIASLOG), kcache CF decode (CB15 mode LOCK_1 addr 0).
+  Tools: R600VK_CAPTURE_KC15=<KC0.x> (+ follow-up draws reading that target), R600VK_CAPTURE_PSMIN, R600VK_ALIASLOG, `CAPTURE ... device_draw=N` log lines
+  (r600_draw.draw_serial, device sets it) to join with the device's R600_DRAWCSV.
