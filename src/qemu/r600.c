@@ -649,6 +649,9 @@ static void r600_realize(PCIDevice *pdev, Error **errp)
     R600State *s = R600(pdev);
     uint8_t *conf = pdev->config;
 
+    /* i2c-ddc builds its EDID at instance_init, before our xres/yres/... properties are set: rebuild it now */
+    qemu_edid_generate(s->ddc.edid_blob, sizeof(s->ddc.edid_blob), &s->ddc.edid_info);
+
     if (s->vram_mb < 16 || s->vram_mb > 2048 || !is_power_of_2(s->vram_mb)) {
         error_setg(errp, "r600: vram_mb must be a power of two in 16..2048");
         return;

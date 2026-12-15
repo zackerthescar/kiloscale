@@ -17,7 +17,7 @@ OSN=${1:-sl}; MODE=${2:-0}
 # pick a free host port unless SSH_PORT is given, so concurrent runs never collide
 PORT=${SSH_PORT:-$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')}
 TS=$(date +%Y%m%d-%H%M%S)
-OUT=$ROOT/guest/work/mac-results/$TS-$OSN-r600$MODE
+OUT=$ROOT/guest/work/mac-results/$TS-$OSN-r600$MODE-$$
 mkdir -p "$OUT"
 SSH=(ssh -i "$ROOT/guest/work/ssh/id_rsa" -p "$PORT" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null
      -o HostKeyAlgorithms=+ssh-rsa -o PubkeyAcceptedAlgorithms=+ssh-rsa

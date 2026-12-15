@@ -11,6 +11,7 @@ Everything runs inside `nix develop`. Images live in `guest/images/` (git-ignore
 | With our GPU as 2nd card | `R600=2 guest/mac/run-sl.sh` (`-vga std` stays the console, r600 @ slot 4) |
 | r600 as the only display | `R600=1 guest/mac/run-sl.sh` (combined AtomBIOS+GOP ROM `.build/r600-full.rom`) |
 | Automated run + diagnostics | `guest/mac/collect.sh sl\|lion [0\|1\|2]` -> `guest/work/mac-results/<ts>-<os>-r600<mode>/` |
+| Monitor resolution | `RES=2560x1440 R600=1 guest/mac/run-sl.sh` (tested 2560x1440 on SL + Lion) |
 | Other QEMU binary / ROM | `QEMU=path ROMFILE=path R600=1 ...` |
 | Throw-away run | `EPHEMERAL=1 ...` (adds `-snapshot`; collect.sh default) |
 | Roll back a guest | `qemu-img snapshot -a clean-install guest/images/sl.qcow2` (+ `OVMF_VARS-<os>.clean.fd`) |

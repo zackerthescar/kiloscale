@@ -83,6 +83,12 @@ if [ "${INSTALL:-0}" = 1 ]; then
 fi
 if [ "${R600:-0}" != 0 ]; then
   [ -f "${ROMFILE:-}" ] || ROMFILE=
+  # RES=WxH: monitor EDID with that preferred 60 Hz mode on the dual-link connector only (ddc_mask=2), so the
+  # guest sees exactly one display (the one we scan out)
+  if [ -n "${RES:-}" ]; then
+    RW=${RES%x*}; RH=${RES#*x}
+    R600_DEVPROPS="${R600_DEVPROPS:-},xres=$RW,yres=$RH,xmax=$RW,ymax=$RH,refresh_rate=60000,ddc_mask=2"
+  fi
   args+=(-device "r600,addr=0x4${ROMFILE:+,romfile=$ROMFILE}${R600_DEVPROPS:-}")
   [ "${R600}" = 2 ] && args+=(-vga none -device VGA,addr=0x1) || args+=(-vga none)
 else
