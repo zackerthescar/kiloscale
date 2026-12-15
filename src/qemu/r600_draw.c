@@ -475,7 +475,7 @@ static void do_draw(R600State *s, uint32_t opcode, const uint32_t *p,
             uint64_t fbs = r600_fb_start(s);
             bool hit = !getenv("R600_DRAWLOG_VTX") && cb0 >= fbs + lo && cb0 < fbs + lo + ln;
 
-            for (int r = 320; r < 328 && !hit; r++) {
+            for (int r = getenv("R600_DRAWLOG_VTX") ? 322 : 320; r < 328 && !hit; r++) {
                 uint64_t vb = r600_rd(s, R600_RESOURCE_BASE + r * 0x1c);
 
                 hit |= vb >= fbs + lo && vb < fbs + lo + ln;
@@ -490,6 +490,20 @@ static void do_draw(R600State *s, uint32_t opcode, const uint32_t *p,
                          r600_rd(s, R600_RESOURCE_BASE + 322 * 0x1c), r600_rd(s, R600_RESOURCE_BASE + 323 * 0x1c),
                          r600_rd(s, R600_RESOURCE_BASE + 324 * 0x1c), r600_rd(s, R600_RESOURCE_BASE + 325 * 0x1c));
             }
+        }
+    }
+    if (getenv("R600_WIDELOG") && (r600_rd(s, 0x28060) & 0x3ff) == 0x3ff) {
+        static unsigned wn;
+
+        if (wn++ < 40) {
+            qemu_log("r600: WIDELOG draw #%" PRIu64 " prim=%u n=%u CB0 base=0x%x size=0x%x info=0x%x view=0x%x tmask=0x%x clip_tl=0x%x br=0x%x "
+                     "res0=%08x %08x %08x %08x %08x %08x %08x samp0=%08x %08x %08x vp=%08x,%08x,%08x,%08x\n", s->draws, d->prim_type, count,
+                     r600_rd(s, 0x28040), r600_rd(s, 0x28060), r600_rd(s, 0x280a0), r600_rd(s, 0x28080), r600_rd(s, 0x28238),
+                     r600_rd(s, 0x28030), r600_rd(s, 0x28034),
+                     r600_rd(s, R600_RESOURCE_BASE), r600_rd(s, R600_RESOURCE_BASE + 4), r600_rd(s, R600_RESOURCE_BASE + 8),
+                     r600_rd(s, R600_RESOURCE_BASE + 12), r600_rd(s, R600_RESOURCE_BASE + 16), r600_rd(s, R600_RESOURCE_BASE + 20),
+                     r600_rd(s, R600_RESOURCE_BASE + 24), r600_rd(s, R600_SAMPLER_BASE), r600_rd(s, R600_SAMPLER_BASE + 4),
+                     r600_rd(s, R600_SAMPLER_BASE + 8), r600_rd(s, 0x2843c), r600_rd(s, 0x28440), r600_rd(s, 0x28444), r600_rd(s, 0x28448));
         }
     }
     rv_push_dirty(s);
