@@ -117,3 +117,22 @@ with `_AT/_LEN/_PSHASH` (capture draws found through DUMPCB), `R600VK_CAPTURE_CB
 now also prints `PROF us/draw` per draw_inner phase (cumulative averages; subtract successive lines for steady state).
 `r600vk-replay`: `-tex=addr:w:h:pitch:mode:out.ppm` dumps a texture from the captured VRAM; `-fillrt` is bounded by the RT blob.
 `R600_SHADER_DUMP=dir` writes `.r6sd`; the hash is exported per draw (`rv->cur_vs_hash/cur_ps_hash`).
+
+
+### Xonotic VBO corruption: root cause and fix (2026-12-15)
+Apple uploads buffers as a RECTLIST copy draw: pixel shader `SAMPLE t0` from a GART staging texture (declared 8192x8192 RGBA32F,
+linear, `normalized` coordinates) into a linear RGBA32F render target of pitch 8192 px whose CB_COLOR_SIZE is "unbounded"
+(0x3fffffff); the VBO is the RT (8192x116 = 15.2 MB).  `get_texture_real` bounded such gigantic linear textures to the RT's
+rows (116), which silently changes the meaning of normalized t -> every row of the copy sampled row ~0.  Fix: DrawInfo v7
+`tex_vscale_m1[stage][tex]` (declared height / created height - 1) and the translator multiplies normalized 2D t by it.
+Second bug: `vtx_bbox()` read the draw's vertex resource positions even when the draw has no fetch shader (VS takes its corners
+from constants indexed by vertex id) -> run-to-run RT height 1 vs 116; now constants are used when `SQ_PGM_START_FS == 0`.
+Debug aids used: `R600VK_COPYCHECK=<N>` (log staging source values / RT extent registers of linear copy draws), `R600VK_VBOLOG`
+(first VRAM values of big vertex streams at use), `R600VK_WBLOG`, `REPLAY_RTDUMP=file REPLAY_RTLEN=bytes` (replay: dump VRAM at the
+RT base after the draw), capture of GART textures (first 64 MiB, bpp from the format), `R600VK_CAPTURE_BLEND=<CB_BLEND0_CONTROL>`,
+`R600VK_DUMPCB_DIM=WxH`, `R600VK_DUMPCB_CROP=x,y,w,h` (only dump a window of the target, only when it changed).
+
+### Lion menu-bar status items (still open)
+The menu bar only exists while an application is frontmost (plain desktop run: no bar).  With Chess: the compose target's bar
+region is built by the last draws of a frame (ps blend 0x25010501 premultiplied layers); status items come out as white boxes with
+black glyph fragments.  `DUMPCB_CROP` shows the target flipping between black/white/grey tile fills before the final bar.

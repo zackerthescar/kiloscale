@@ -2953,6 +2953,8 @@ static int r600vk_draw_inner2(r600vk *rv, const r600_draw *d)
             want = ru && ru != 0xffff && rv->cap_match++ >= rv->cap_skip;
         } else if (rv->cap_sc_w) {
             want = false;                       /* captured from draw_inner once the scissor is known */
+        } else if (getenv("R600VK_CAPTURE_BLEND")) {
+            want = DCTX(d, R_CB_BLEND0_CONTROL) == strtoul(getenv("R600VK_CAPTURE_BLEND"), NULL, 0) && rv->cap_match++ >= rv->cap_skip;
         } else if (rv->cap_ps) {
             want = ((uint64_t)DCTX(d, R_SQ_PGM_START_PS) << 8) == rv->cap_ps;
         } else if (rv->capture_lo) {
@@ -3021,16 +3023,59 @@ static int r600vk_draw_inner2(r600vk *rv, const r600_draw *d)
         static unsigned seq, ndump;
         unsigned skip2 = getenv("R600VK_DUMPCB_SKIP") ? (unsigned)strtoul(getenv("R600VK_DUMPCB_SKIP"), NULL, 0) : 0;
 
-        if (((sz2 & 0x3ff) + 1) * 8 == 1024 && ((((sz2 >> 10) & 0xfffff) + 1) * 64 / 1024) == 640 && FLD(DCTX(d, R_CB_COLOR0_INFO), 2, 6) &&
-            DCTX(d, 0x28238u) && seq++ >= skip2 && ndump < 400) {
-            r600vk_surface su = { .gpu_addr = (uint64_t)DCTX(d, R_CB_COLOR0_BASE) << 8, .width = 1024, .height = 640, .pitch_px = 1024,
+        unsigned dw_ = 1024, dh_ = 640;
+
+        if (getenv("R600VK_DUMPCB_DIM")) {
+            sscanf(getenv("R600VK_DUMPCB_DIM"), "%ux%u", &dw_, &dh_);
+        }
+        if (((sz2 & 0x3ff) + 1) * 8 == dw_ && ((((sz2 >> 10) & 0xfffff) + 1) * 64 / dw_) == dh_ && FLD(DCTX(d, R_CB_COLOR0_INFO), 2, 6) &&
+            DCTX(d, 0x28238u) && seq++ >= skip2 && ndump < (getenv("R600VK_DUMPCB_CROP") ? 3000u : 400u)) {
+            r600vk_surface su = { .gpu_addr = (uint64_t)DCTX(d, R_CB_COLOR0_BASE) << 8, .width = dw_, .height = dh_, .pitch_px = dw_,
                                   .bpp = 4, .array_mode = FLD(DCTX(d, R_CB_COLOR0_INFO), 8, 4) };
             char pth[512];
 
             snprintf(pth, sizeof(pth), "%s/cb_%04u.ppm", getenv("R600VK_DUMPCB"), ndump);
             rv_log(rv, 0, "DUMPCB %u prim=%u n=%u kind=%u pshash=%016llx vshash=%016llx ps=%#x vs=%#x blend=%#x zctl=%#x tmask=%#x", ndump, d->prim_type, d->num_indices, d->kind,
                    (unsigned long long)rv->cur_ps_hash, (unsigned long long)rv->cur_vs_hash, DCTX(d, R_SQ_PGM_START_PS) << 8, DCTX(d, R_SQ_PGM_START_VS) << 8, DCTX(d, R_CB_BLEND0_CONTROL), DCTX(d, 0x28800u), DCTX(d, 0x28238u));
-            r600vk_dump_ppm(rv, pth, &su, 32);
+            if (getenv("R600VK_DUMPCB_CROP")) {
+                /* dump only a window of the target, and only when it changed since the previous dump */
+                static uint8_t *last;
+                static uint32_t lastn;
+                unsigned cx = 0, cy = 0, cw = 64, ch = 64;
+                uint8_t *px = malloc((uint64_t)dw_ * dh_ * 4);
+
+                sscanf(getenv("R600VK_DUMPCB_CROP"), "%u,%u,%u,%u", &cx, &cy, &cw, &ch);
+                if (px && !r600vk_scanout(rv, &su, 32, px, dw_ * 4) && cx + cw <= dw_ && cy + ch <= dh_) {
+                    uint8_t *cur = malloc((uint64_t)cw * ch * 4);
+
+                    for (unsigned y = 0; cur && y < ch; y++) {
+                        memcpy(cur + (uint64_t)y * cw * 4, px + ((uint64_t)(cy + y) * dw_ + cx) * 4, cw * 4);
+                    }
+                    if (cur && (!last || lastn != cw * ch || memcmp(last, cur, (uint64_t)cw * ch * 4))) {
+                        FILE *cf = fopen(pth, "wb");
+
+                        if (cf) {
+                            fprintf(cf, "P6\n%u %u\n255\n", cw, ch);
+                            for (uint64_t k = 0; k < (uint64_t)cw * ch; k++) {
+                                uint8_t rgb[3] = { cur[k * 4 + 2], cur[k * 4 + 1], cur[k * 4] };
+
+                                fwrite(rgb, 1, 3, cf);
+                            }
+                            fclose(cf);
+                        }
+                        rv_log(rv, 0, "DUMPCB %u CHANGED crop", ndump);
+                        free(last);
+                        last = cur;
+                        lastn = cw * ch;
+                    } else {
+                        free(cur);
+                        ndump--;            /* unchanged: reuse the slot */
+                    }
+                }
+                free(px);
+            } else {
+                r600vk_dump_ppm(rv, pth, &su, 32);
+            }
             if (rv->capture_dir && getenv("R600VK_CAPTURE_WITH_DUMP") && d->num_indices >= (unsigned)atoi(getenv("R600VK_CAPTURE_WITH_DUMP")) &&
                 (getenv("R600VK_CAPTURE_PSHASH") ? (rv->cur_ps_hash == strtoull(getenv("R600VK_CAPTURE_PSHASH"), NULL, 16)) : true) &&
                 (!getenv("R600VK_CAPTURE_AT") || (ndump >= (unsigned)atoi(getenv("R600VK_CAPTURE_AT")) && ndump < (unsigned)atoi(getenv("R600VK_CAPTURE_AT")) + (getenv("R600VK_CAPTURE_LEN") ? (unsigned)atoi(getenv("R600VK_CAPTURE_LEN")) : 8u))) && rv->capture_count < rv->capture_max) {
