@@ -304,6 +304,20 @@ def run_tests():
     got = [q.rreg(0x28040 + 4 * i) for i in range(4)]
     check("shadow: LOAD_CONTEXT_REG restores the registers", got == [0x11111111, 0x22222222, 0x33333333, 0x44444444], str([hex(v) for v in got]))
 
+    # ---- CP_DMA register-space forms (Apple fills with ONE_REG_WRITE scratch + CP_DMA SAS|SAIC) ----
+    FILL = 0x360000
+    clear_vram(FILL, 0x2000, 0x0)
+    p3(0x57, 0x851c >> 2, 0xdeadbeef)                              # ONE_REG_WRITE SCRATCH_REG7
+    p3(0x41, 0x851c, 0, FILL, 0, 0x103 | (1 << 26) | (1 << 28))      # SAS|SAIC fill, size not a dword multiple
+    check("CP_DMA fill: fence", fence(0x3200))
+    got = q.read(BAR0 + FILL, 0x108)
+    exp = struct.pack("<I", 0xdeadbeef) * 0x40 + struct.pack("<I", 0xdeadbeef)[:3] + b"\x00" * 5
+    check("CP_DMA fill (SAS|SAIC): replicated, tail bytes exact, rest untouched", got == exp, got[:16].hex() + " ... " + got[0x100:0x108].hex())
+    q.write(BAR0 + FILL + 0x400, struct.pack("<I", 0x12345678))
+    p3(0x41, FILL + 0x400, 0, 0x8510, 0, 4 | (1 << 27) | (1 << 29))   # memory -> register (DAS|DAIC)
+    check("CP_DMA mem->reg: fence", fence(0x3201))
+    check("CP_DMA mem->reg: register written", q.rreg(0x8510) == 0x12345678, hex(q.rreg(0x8510)))
+
     # ---- HDP surface aperture: CPU sees a tiled scanout surface linearly through BAR0 ----
     S0, SW, SH = 0x180000, 64, 64                 # VRAM offset / size of the HDP surface
     DST = 0x1c0000

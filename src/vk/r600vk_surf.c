@@ -828,6 +828,11 @@ static int wb_one_impl(r600vk *rv, rv_surf *s, bool force)
     if (!s->gpu_dirty) {
         return 0;
     }
+    if (getenv("R600VK_WBLOG")) {
+        rv_log(rv, 0, "WBLOG surf vram %#" PRIx64 " %ux%u pitch %u bpp %u mode %u fmt %u flags %#x size %#" PRIx64 " draw %" PRIu64 " dy %u..%u gart=%d snap=%d",
+               k->off, k->w, k->h, k->pitch_px, k->bpp, k->array_mode, k->vkfmt, k->flags, s->size, rv->draw_seq, s->dy0, s->dy1,
+               s->gart_addr != 0, s->snap != NULL || s->snap_buf != NULL);
+    }
     d.width = k->pitch_px;
     r600_cfg_geometry(&rv->cfg, &np_, &nb_, &gs_);
     if (!s->gart_addr && k->pack == RV_PACK_RAW && !(k->flags & R600VK_SURF_DEPTH) && k->layers <= 1 &&
@@ -1226,8 +1231,26 @@ void rv_invalidate_range(r600vk *rv, uint64_t off, uint64_t len)
                 }
             }
             if (s->gpu_dirty && (s->snap || s->snap_buf) && !s->gart_addr) {
-                /* CPU wrote VRAM under a surface holding unwritten GPU data: keep both (merge, see writeback) */
+                /* CPU wrote VRAM under a surface holding unwritten GPU data.  The GPU data is older than the CPU
+                 * write (the guest only reuses the memory after it is done with the render target), so write the
+                 * surface back but keep the CPU's bytes in the written range: a stale render target must not
+                 * clobber e.g. a vertex buffer that the guest has since uploaded over it. */
+                uint64_t lo = off > s->key.off ? off : s->key.off;
+                uint64_t hi = off + len < s->key.off + s->size ? off + len : s->key.off + s->size;
+                uint8_t *keep = NULL;
+
+                if (hi > lo && !getenv("R600VK_WB_CLOBBER")) {
+                    keep = malloc(hi - lo);
+                    if (keep) {
+                        memcpy(keep, (const uint8_t *)rv->host.vram + lo, hi - lo);
+                    }
+                }
                 rv_surf_writeback(rv, s);
+                if (keep) {
+                    rv_cmd_submit_keep(rv);         /* GPU writebacks execute at submit: restore afterwards */
+                    memcpy((uint8_t *)rv->host.vram + lo, keep, hi - lo);
+                    free(keep);
+                }
                 s->valid = false;
                 continue;
             }

@@ -263,6 +263,17 @@ void r600_draw_flush_full(R600State *s)
     r600_hdp_sync_from_vram(s);
 }
 
+/* GPU-rendered data of [gpu_addr, +len) must be in guest memory (before the CPU/DMA reads it) */
+void r600_draw_sync_range(R600State *s, uint64_t gpu_addr, uint64_t len)
+{
+    if (!s->rv || !len) {
+        return;
+    }
+    qemu_mutex_lock(&s->rv_lock);
+    r600vk_sync(s->rv, gpu_addr, len);
+    qemu_mutex_unlock(&s->rv_lock);
+}
+
 void r600_draw_flush(R600State *s)
 {
     r600_draw_flush_full(s);

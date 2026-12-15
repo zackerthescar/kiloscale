@@ -350,6 +350,7 @@ void r600_draw_exit(R600State *s);
 void r600_draw_submit(R600State *s, uint32_t opcode, const uint32_t *pkt,
                       uint32_t ndw);
 void r600_draw_flush(R600State *s);
+void r600_draw_sync_range(R600State *s, uint64_t gpu_addr, uint64_t len);
 void r600_draw_flush_fence(R600State *s);
 void r600_draw_flush_full(R600State *s);
 

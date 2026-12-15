@@ -247,6 +247,92 @@ static uint64_t gpu64(uint32_t lo, uint32_t hi)
 
 /* ---- PM4 ------------------------------------------------------------------ */
 
+/*
+ * CP_DMA {src_lo, src_hi[7:0] | CP_SYNC<<31, dst_lo, dst_hi[7:0], command}.
+ * command[20:0] = byte count, SAS/DAS (26/27): source/destination address is a REGISTER (byte offset)
+ * instead of memory, SAIC/DAIC (28/29): do not increment the source/destination address after each dword.
+ * Apple's blitter fills memory with `ONE_REG_WRITE value -> SCRATCH_REG7; CP_DMA(SAS|SAIC) reg -> dst`
+ * (R600BltDevice::WriteCpDmaClear), and WriteCpDmaRegs moves data between memory and registers.
+ * The transfer is performed synchronously, so CP_SYNC / RAW_WAIT need no extra work.
+ */
+static void cp_dma(R600State *s, const uint32_t *p)
+{
+    uint32_t cmd = p[4], size = cmd & 0x1fffff;
+    bool sas = cmd & R6_PACKET3_CP_DMA_CMD_SAS, das = cmd & R6_PACKET3_CP_DMA_CMD_DAS;
+    bool saic = cmd & R6_PACKET3_CP_DMA_CMD_SAIC, daic = cmd & R6_PACKET3_CP_DMA_CMD_DAIC;
+    uint64_t src = sas ? (p[0] & ~3u) : gpu64(p[0], p[1]);
+    uint64_t dst = das ? (p[2] & ~3u) : gpu64(p[2], p[3]);
+
+    if (!size) {
+        return;
+    }
+    R600_DPRINTF(s, R600_DBG_DMA, "CP_DMA %s0x%" PRIx64 " -> %s0x%" PRIx64 " %u bytes cmd 0x%08x\n", sas ? "reg " : "", src,
+                 das ? "reg " : "", dst, size, cmd);
+    r600_draw_flush(s);
+    if (!sas && !das && !saic && !daic) {           /* plain memory -> memory copy */
+        r600_draw_sync_range(s, src, size);         /* GPU-rendered VRAM must be in memory before we copy it */
+        if (!r600_gpu_copy(s, dst, src, size)) {
+            qemu_log_mask(LOG_GUEST_ERROR, "r600: CP_DMA copy 0x%" PRIx64 " -> 0x%" PRIx64 " (%u) failed\n",
+                          src, dst, size);
+        }
+        return;
+    }
+    if (sas && saic && !das) {                      /* fill: replicate one register value */
+        uint32_t v = r600_reg_read(s, (uint32_t)src);
+        uint32_t chunk[4096];
+        uint64_t d = dst;
+        uint32_t left = size;
+
+        for (uint32_t i = 0; i < 4096; i++) {
+            chunk[i] = cpu_to_le32(v);
+        }
+        while (left) {
+            uint32_t n = MIN(left, sizeof(chunk));
+
+            if (!r600_gpu_write(s, d, chunk, n)) {
+                qemu_log_mask(LOG_GUEST_ERROR, "r600: CP_DMA fill 0x%" PRIx64 " (%u) failed\n", d, n);
+                return;
+            }
+            d += n;
+            left -= n;
+        }
+        return;
+    }
+    /* general case: dword by dword (the tail < 4 bytes only moves its low bytes) */
+    if (!sas) {
+        r600_draw_sync_range(s, src, saic ? 4 : size);
+    }
+    for (uint32_t off = 0; off < size; off += 4) {
+        uint32_t n = MIN(4u, size - off), v = 0;
+
+        if (sas) {
+            v = r600_reg_read(s, (uint32_t)src);
+        } else {
+            uint32_t m = 0;
+
+            if (!r600_gpu_read(s, src, &m, n)) {
+                return;
+            }
+            v = le32_to_cpu(m);
+        }
+        if (!saic) {
+            src += 4;
+        }
+        if (das) {
+            r600_reg_write_cp(s, (uint32_t)dst, v);
+        } else {
+            uint32_t m = cpu_to_le32(v);
+
+            if (!r600_gpu_write(s, dst, &m, n)) {
+                return;
+            }
+        }
+        if (!daic) {
+            dst += 4;
+        }
+    }
+}
+
 static void cp_exec_dwords(CpExec *x, const uint32_t *d, uint32_t n);
 static bool return_all_masks;       /* R600_PREDEXEC_ALL: execute every PRED_EXEC block */
 
@@ -694,17 +780,7 @@ static void cp_exec_pkt3(CpExec *x, uint32_t op, const uint32_t *p,
         break;
     case R6_PACKET3_CP_DMA:
         if (cnt >= 5) {
-            uint32_t command = p[4];
-            uint32_t size = command & 0x1fffff;
-
-            if (!(command & (R6_PACKET3_CP_DMA_CMD_SAS | R6_PACKET3_CP_DMA_CMD_DAS)) &&
-                size) {
-                r600_draw_flush(s);
-                r600_gpu_copy(s, gpu64(p[2], p[3]), gpu64(p[0], p[1]), size);
-            } else if (size) {
-                qemu_log_mask(LOG_UNIMP, "r600: CP_DMA with register space "
-                              "src/dst (cmd 0x%x)\n", command);
-            }
+            cp_dma(s, p);
         }
         break;
     case R6_PACKET3_EVENT_WRITE:
