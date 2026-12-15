@@ -62,7 +62,7 @@ def bit(v, n): return (v >> n) & 1
 def pixel_in_micro_32(x, y):
     return bit(x,0) | bit(x,1) << 1 | bit(y,0) << 2 | bit(x,2) << 3 | bit(y,1) << 4 | bit(y,2) << 5
 def log2(v): return v.bit_length() - 1
-def tiled_off_2d(x, y, pitch_px, bpp=4, np_=4, nb=4, gs=256):
+def tiled_off_2d(x, y, pitch_px, bpp=4, np_=2, nb=4, gs=256):
     """Port of offset_in_slice() (2D_TILED_THIN1, slice 0) in src/vk/r600_tiling.c:
     macro tile = 8*nb wide x 8*np tall; pipe = (ty ^ tx) & (np-1); bank = (tx ^ (ty / np)) & (nb-1)."""
     tile_bytes = 64 * bpp
@@ -210,8 +210,8 @@ def solid_fill(base, fence_val, rect=(8, 8, 40, 40), color=(0.2, 0.4, 0.6, 1.0))
 
 def run_tests():
     cp_bringup(False)
-    # GB_TILING_CONFIG (4 pipes, 4 banks, 256B) is the device reset default
-    check("GB_TILING_CONFIG default", q.rreg(0x98f0) == 4, hex(q.rreg(0x98f0)))
+    # GB_TILING_CONFIG (real RV630: 2 pipes, 4 banks, 256B, row 1, bank swaps) is the device reset default
+    check("GB_TILING_CONFIG default", q.rreg(0x98f0) == 0x4902, hex(q.rreg(0x98f0)))
     cp_bringup()
 
     for name, tiled in (("linear", False), ("2D-tiled", True)):

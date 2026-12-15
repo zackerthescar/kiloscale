@@ -161,6 +161,14 @@ void r600_hdp_update(R600State *s)
     bool changed = false;
 
     memset(want, 0, sizeof(want));
+    if (getenv("R600_HDPDUMP")) {
+        for (int i = 0; i < HDP_SURF_COUNT; i++) {
+            uint32_t b = HDP_SURF_BASE + i * HDP_SURF_STRIDE;
+
+            qemu_log("r600: HDPDUMP slot %d lo=0x%x hi=0x%x off=0x%x info=0x%x size=0x%x cpu_mask=%d\n", i, r600_rd(s, b), r600_rd(s, b + 4),
+                     r600_rd(s, b + 8), r600_rd(s, b + 12), r600_rd(s, b + 16), !!(s->hdp_cpu_mask & (1u << i)));
+        }
+    }
     for (int i = 0; i < HDP_SURF_COUNT && n < R600_HDP_MAX; i++) {
         uint32_t b = HDP_SURF_BASE + i * HDP_SURF_STRIDE;
         uint64_t lo = (uint64_t)r600_rd(s, b) << 8;

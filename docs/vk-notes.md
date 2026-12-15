@@ -136,3 +136,12 @@ RT base after the draw), capture of GART textures (first 64 MiB, bpp from the fo
 The menu bar only exists while an application is frontmost (plain desktop run: no bar).  With Chess: the compose target's bar
 region is built by the last draws of a frame (ps blend 0x25010501 premultiplied layers); status items come out as white boxes with
 black glyph fragments.  `DUMPCB_CROP` shows the target flipping between black/white/grey tile fills before the final bar.
+
+Update (menu bar): `R600VK_CAPTURE_RECT=x0,y0,x1,y1` (+`_TEXMAXW`, `_TEXFMT`; blend filter `R600VK_CAPTURE_BLEND`) captures the
+RECTLIST draws whose VS-constant corner box touches a screen window.  The bar item draw samples a small RGBA8 texture
+(e.g. 46x22, 2D_TILED_THIN1, pitch 64, VRAM, written ONCE by the CPU through BAR0 - R600_WATCH shows a single 4-page write, no
+renderer writeback).  Decoding that VRAM blob with the GB_TILING_CONFIG tiler gives a coherent gradient+glyph image with white
+boxes: the composite on screen shows exactly what the texture holds, so the garbling is in the texture bytes the guest wrote
+(CPU->tiled-texture path: HDP aperture / CPU-side tiling / missed later partial writes) and not in sampling or blending.
+The A8 window-shadow atlases (55x63 FMT_8 tiled, dst_sel 000X) decode cleanly with the same tiler.  `r600vk-replay -texb=`
+dumps any bpp via the tiler, `-tex=` 4-byte textures.

@@ -40,7 +40,7 @@ def test_reset():
         time.sleep(0.3)
         pci_setup(q)                                    # reset clears the BARs
         vals = (q.rreg(0x8500), q.rreg(0xc100), q.rreg(0x98f0))
-        check("reset: registers back to defaults", vals == (0, 0, 4), str([hex(v) for v in vals]))
+        check("reset: registers back to defaults", vals == (0, 0, 0x4902), str([hex(v) for v in vals]))
         t.cp_bringup(shaders=False)                     # BARs are cleared by the PCI reset
         check("reset: VRAM survives", px(t.RT, 20, 20) == 0xff336699)
         t.clear_vram(t.RT, 64 * 64 * 4, 0)

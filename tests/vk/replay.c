@@ -155,15 +155,7 @@ int main(int argc, char **argv)
         } else if (!strcmp(argv[i], "-sync")) {
             dosync = 1;
         } else if (!strncmp(argv[i], "-tex=", 5)) {
-            unsigned long long a;
-            unsigned w, h, p, m;
-            char out[256];
-
-            if (sscanf(argv[i] + 5, "%llx:%u:%u:%u:%u:%255s", &a, &w, &h, &p, &m, out) == 6) {
-                r600vk_surface su = { .gpu_addr = a, .width = w, .height = h, .pitch_px = p, .bpp = 4, .array_mode = m };
-
-                r600vk_dump_ppm(rv, out, &su, 32);
-            }
+            /* handled after the draw (see below) */
         } else if (!strncmp(argv[i], "-n", 2)) {
             loops = atoi(argv[i] + 2);
         } else if (!strcmp(argv[i], "-trilist")) {
@@ -207,6 +199,33 @@ int main(int argc, char **argv)
     printf("draw rc=%d\n", rc);
     r600vk_wait_idle(rv);
     r600vk_sync(rv, 0, 1ull << 30);
+    for (int i = 3; i < argc; i++) {
+        unsigned long long a;
+        unsigned w, h, p, m, bp;
+        char out[256];
+
+        if (!strncmp(argv[i], "-texb=", 6) && sscanf(argv[i] + 6, "%llx:%u:%u:%u:%u:%u:%255s", &a, &w, &h, &p, &m, &bp, out) == 7) {
+            /* raw texel dump (any bytes per pixel) as PGM of the first byte, through the renderer's tiler */
+            r600vk_surface su = { .gpu_addr = a, .width = p, .height = h, .pitch_px = p, .bpp = bp, .array_mode = m };
+            FILE *fo = fopen(out, "wb");
+
+            if (fo) {
+                fprintf(fo, "P5\n%u %u\n255\n", w, h);
+                for (unsigned y = 0; y < h; y++) {
+                    for (unsigned x = 0; x < w; x++) {
+                        fputc(vram[a + r600_surface_offset(&cfg, &su, x, y)], fo);
+                    }
+                }
+                fclose(fo);
+            }
+        }
+
+        if (!strncmp(argv[i], "-tex=", 5) && sscanf(argv[i] + 5, "%llx:%u:%u:%u:%u:%255s", &a, &w, &h, &p, &m, out) == 6) {
+            r600vk_surface su = { .gpu_addr = a, .width = w, .height = h, .pitch_px = p, .bpp = 4, .array_mode = m };
+
+            r600vk_dump_ppm(rv, out, &su, 32);
+        }
+    }
     if (getenv("REPLAY_RTDUMP")) {
         FILE *fo = fopen(getenv("REPLAY_RTDUMP"), "wb");
         uint64_t cb = (uint64_t)d->context[(0x28040 - R600_CONTEXT_REG_BASE) / 4] << 8;

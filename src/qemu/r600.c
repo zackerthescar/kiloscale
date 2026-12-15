@@ -482,12 +482,18 @@ static void r600_reset_regs(R600State *s)
     r600_wr(s, 0x46c, 0x00000008);
     r600_wr(s, 0x538, 0x00000000);
     r600_wr(s, 0x04dc, 0x0000001b);   /* time base: low 6 bits are a divisor in the Mac LVTMA code */
-    /* RV630: 4 pipes, 3 SIMDs, 2 render backends (fused-off units reported as
-     * inactive/disabled bit masks, as on the real chip) */
-    r600_wr(s, R6_GB_TILING_CONFIG, 0x00000004);          /* 4 pipes, 4 banks, 256 B */
-    r600_wr(s, R6_CC_GC_SHADER_PIPE_CONFIG, 0x00f8f000);  /* inactive QD pipes 4-7, SIMDs 3-7 */
-    r600_wr(s, 0x8954, 0x00f8f000);                      /* GC_USER_SHADER_PIPE_CONFIG */
-    r600_wr(s, R6_CC_RB_BACKEND_DISABLE, 0x00fc0000);     /* backends 2-7 disabled */
+    /*
+     * Real RV630 (HD 2600) topology, as Linux radeon r600_gpu_init derives it for CHIP_RV630:
+     * max_pipes 2, max_tile_pipes 2, max_simds 3, max_backends 1, 128-bit GDDR3/4 (4 x 32-bit channels),
+     * 4 banks, burst length 0 (256 B group), NOOFROWS 1 (row tiling / sample split 1 = 2 KB row), bank swaps 1.
+     * Fused-off units are reported as inactive/disabled bit masks, as on the real chip.
+     */
+    r600_wr(s, R6_RAMCFG, 0x00000004);                    /* NOOFBANK 0 (4 banks), NOOFROWS 1, BURSTLENGTH 0, 32-bit chan */
+    r600_wr(s, 0x2004, 0x00002000);                       /* CHMAP: NOOFCHAN 2 -> 4 channels */
+    r600_wr(s, R6_GB_TILING_CONFIG, 0x00004902);          /* 2 pipes, 4 banks, 256 B, row 1, bank swaps 1, sample split 1 */
+    r600_wr(s, R6_CC_GC_SHADER_PIPE_CONFIG, 0x00f8fc00);  /* inactive QD pipes 2-7, SIMDs 3-7 */
+    r600_wr(s, 0x8954, 0x00f8fc00);                      /* GC_USER_SHADER_PIPE_CONFIG */
+    r600_wr(s, R6_CC_RB_BACKEND_DISABLE, 0x00fe0000);     /* backend 0 only (1 RB) */
 }
 
 static void r600_reset(DeviceState *dev)

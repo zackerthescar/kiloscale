@@ -2953,8 +2953,39 @@ static int r600vk_draw_inner2(r600vk *rv, const r600_draw *d)
             want = ru && ru != 0xffff && rv->cap_match++ >= rv->cap_skip;
         } else if (rv->cap_sc_w) {
             want = false;                       /* captured from draw_inner once the scissor is known */
+        } else if (getenv("R600VK_CAPTURE_RECT")) {
+            unsigned rx0, ry0, rx1, ry1;
+            const float *cq = (const float *)d->alu_const[1];
+            float mnx = 1e9f, mny = 1e9f, mxx = -1e9f, mxy = -1e9f;
+
+            sscanf(getenv("R600VK_CAPTURE_RECT"), "%u,%u,%u,%u", &rx0, &ry0, &rx1, &ry1);
+            for (int q = 0; q < 4; q++) {
+                mnx = cq[q * 4] < mnx ? cq[q * 4] : mnx;
+                mny = cq[q * 4 + 1] < mny ? cq[q * 4 + 1] : mny;
+                mxx = cq[q * 4] > mxx ? cq[q * 4] : mxx;
+                mxy = cq[q * 4 + 1] > mxy ? cq[q * 4 + 1] : mxy;
+            }
+            want = d->prim_type == R600_PT_RECTLIST && mnx < rx1 && mxx > rx0 && mny < ry1 && mxy > ry0 && mxx - mnx < 1000;
+            if (want && getenv("R600VK_CAPTURE_TEXMAXW")) {
+                const uint32_t *t0 = r600_res_c(d, R600_RES_PS_FIRST);
+
+                want = FLD(t0[6], 30, 2) == 2 && FLD(t0[0], 19, 13) + 1 <= strtoul(getenv("R600VK_CAPTURE_TEXMAXW"), NULL, 0);
+            }
+            if (want && getenv("R600VK_CAPTURE_TEXFMT")) {
+                want = FLD(r600_res_c(d, R600_RES_PS_FIRST)[1], 26, 6) == strtoul(getenv("R600VK_CAPTURE_TEXFMT"), NULL, 0);
+            }
+            want = want && rv->cap_match++ >= rv->cap_skip;
         } else if (getenv("R600VK_CAPTURE_BLEND")) {
-            want = DCTX(d, R_CB_BLEND0_CONTROL) == strtoul(getenv("R600VK_CAPTURE_BLEND"), NULL, 0) && rv->cap_match++ >= rv->cap_skip;
+            want = DCTX(d, R_CB_BLEND0_CONTROL) == strtoul(getenv("R600VK_CAPTURE_BLEND"), NULL, 0);
+            if (want && getenv("R600VK_CAPTURE_TEXMAXW")) {
+                const uint32_t *t0 = r600_res_c(d, R600_RES_PS_FIRST);
+
+                want = FLD(t0[6], 30, 2) == 2 && FLD(t0[0], 19, 13) + 1 <= strtoul(getenv("R600VK_CAPTURE_TEXMAXW"), NULL, 0);
+            }
+            if (want && getenv("R600VK_CAPTURE_TEXFMT")) {
+                want = FLD(r600_res_c(d, R600_RES_PS_FIRST)[1], 26, 6) == strtoul(getenv("R600VK_CAPTURE_TEXFMT"), NULL, 0);
+            }
+            want = want && rv->cap_match++ >= rv->cap_skip;
         } else if (rv->cap_ps) {
             want = ((uint64_t)DCTX(d, R_SQ_PGM_START_PS) << 8) == rv->cap_ps;
         } else if (rv->capture_lo) {
