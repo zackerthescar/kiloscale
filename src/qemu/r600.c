@@ -528,7 +528,7 @@ static int r600_pre_save(void *opaque)
     if (s->rv) {
         qemu_mutex_lock(&s->rv_lock);
         r600vk_wait_idle(s->rv);
-        r600vk_sync(s->rv, r600_fb_start(s), s->vram_size);
+        r600_rv_sync(s, r600_fb_start(s), s->vram_size);
         qemu_mutex_unlock(&s->rv_lock);
     }
     r600_hdp_sync_to_vram(s);

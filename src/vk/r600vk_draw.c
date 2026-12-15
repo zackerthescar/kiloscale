@@ -1619,8 +1619,21 @@ static bool vtx_bbox(r600vk *rv, const r600_draw *d, uint32_t *mx, uint32_t *my)
     return (*mx && *my) || vtx_bbox_consts(d, mx, my);
 }
 
+static uint64_t now_ns(void)
+{
+    struct timespec t;
+
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint64_t)t.tv_sec * 1000000000ull + t.tv_nsec;
+}
+
+#define PM(i) do { if (rv->stats) { uint64_t n_ = now_ns(); rv->prof_ns[i] += n_ - rv->prof_t; rv->prof_t = n_; } } while (0)
+
 static int draw_inner(r600vk *rv, const r600_draw *d)
 {
+    if (rv->stats) {
+        rv->prof_t = now_ns();
+    }
     prim_info pi;
     rv_surf *rt[8] = { 0 }, *zs = NULL;
     rv_fmt rtf[8];
@@ -1692,6 +1705,7 @@ static int draw_inner(r600vk *rv, const r600_draw *d)
         }
     }
 
+    PM(0);
     /* ---- render targets ---- */
     memset(&pk, 0, sizeof(pk));
     for (int i = 0; i < 8; i++) {
@@ -1804,6 +1818,7 @@ have_extent:;
     }
     pk.nrt = nrt;
 
+    PM(1);
     /* ---- depth/stencil ---- */
     {
         uint32_t dinfo = DCTX(d, R_DB_DEPTH_INFO);
@@ -1879,6 +1894,7 @@ have_extent:;
         fbw = fbh = 1;
     }
 
+    PM(2);
     /* ---- shaders ---- */
     memset(&vk_key, 0, sizeof(vk_key));
     vk_key.chip = d->chip;
@@ -1981,6 +1997,7 @@ have_extent:;
         return -4;
     }
 
+    PM(3);
     /* ---- pipeline key ---- */
     {
         bool per_mrt = ccc & (1u << 7);
@@ -2033,6 +2050,7 @@ have_extent:;
         return -5;
     }
 
+    PM(4);
     /* ---- textures ---- */
     rv_surf *tex_s[2][R600ISA_MAX_BINDINGS] = { { 0 } };
     VkSampler samp_s[2][R600ISA_MAX_BINDINGS] = { { 0 } };
@@ -2062,6 +2080,7 @@ have_extent:;
         }
     }
 
+    PM(5);
     /* ---- draw info + indices ---- */
     {
         void *p;
@@ -2165,6 +2184,7 @@ have_extent:;
         }
     }
 
+    PM(6);
     /* ---- viewport / scissor ---- */
     float guard_kx = 1.0f, guard_ky = 1.0f;
 #ifdef R600ISA_HAS_GUARD_BAND
@@ -2248,6 +2268,7 @@ have_extent:;
         }
     }
 
+    PM(7);
     /* ---- PA_SC_CLIPRECT_n / PA_SC_CLIPRECT_RULE: up to 4 rectangles; the 16-bit rule is indexed by the 4-bit
      * "inside rect n" mask of a pixel (bit set = draw).  Decompose the scissor into disjoint cells that share a mask. */
     VkRect2D cells[128];
@@ -2348,6 +2369,7 @@ have_extent:;
         }
     }
 
+    PM(8);
     /* ---- descriptors ---- */
     VkDescriptorSet dset = VK_NULL_HANDLE;
     {
@@ -2447,6 +2469,7 @@ have_extent:;
                ps_key.spi_vs_out_id[2], ps_key.spi_vs_out_id[3], ps_key.cb_shader_mask, clipc, vte, ps_key.pa_cl_vs_out_cntl);
     }
 
+    PM(9);
     /* ---- record + submit ---- */
     if (rv_cmd_begin(rv)) {
         return -10;
@@ -2707,13 +2730,6 @@ static void capture_draw(r600vk *rv, const r600_draw *d)
     rv_log(rv, 2, "captured draw to %s", path);
 }
 
-static uint64_t now_ns(void)
-{
-    struct timespec t;
-
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    return (uint64_t)t.tv_sec * 1000000000ull + t.tv_nsec;
-}
 
 static int r600vk_draw_inner2(r600vk *rv, const r600_draw *d);
 
@@ -2725,6 +2741,10 @@ int r600vk_draw(r600vk *rv, const r600_draw *d)
     if (rv->stats) {
         rv->st_draw_ns += now_ns() - t0;
         if (++rv->st_draws % 2000 == 0) {
+            rv_log(rv, 0, "PROF us/draw: setup %.1f rt %.1f ds %.1f shaders %.1f pipekey %.1f textures %.1f drawinfo+idx+vbuf %.1f vp %.1f cliprect %.1f desc %.1f (rest = record etc.)",
+                   rv->prof_ns[0] / 1e3 / rv->st_draws, rv->prof_ns[1] / 1e3 / rv->st_draws, rv->prof_ns[2] / 1e3 / rv->st_draws, rv->prof_ns[3] / 1e3 / rv->st_draws,
+                   rv->prof_ns[4] / 1e3 / rv->st_draws, rv->prof_ns[5] / 1e3 / rv->st_draws, rv->prof_ns[6] / 1e3 / rv->st_draws, rv->prof_ns[7] / 1e3 / rv->st_draws,
+                   rv->prof_ns[8] / 1e3 / rv->st_draws, rv->prof_ns[9] / 1e3 / rv->st_draws);
             rv_log(rv, 0, "STATS %" PRIu64 " draws: %.1f us/draw total, cpu_sync %.1f us/draw (%" PRIu64 " calls), writebacks %" PRIu64
                    " (%.1f us each), uploads %" PRIu64 " (%.1f us each)", rv->st_draws, rv->st_draw_ns / 1e3 / rv->st_draws,
                    rv->st_sync_ns / 1e3 / rv->st_draws, rv->st_sync_n, rv->st_wb_n, rv->st_wb_n ? rv->st_wb_ns / 1e3 / rv->st_wb_n : 0.0,

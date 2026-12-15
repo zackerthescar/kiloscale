@@ -180,6 +180,47 @@ int r600_stat_buckets(char *buf, size_t n)
     return w;
 }
 
+/* Debug: R600_HASHWATCH=<vram offset>,<len>: hash the range every vblank and log changes with the
+ * counts of CPU-dirty / renderer-writeback / GPU-side-write events that touched it since the last change. */
+static uint64_t hw_off, hw_len, hw_last_hash;
+static bool hw_init, hw_on, hw_have;
+static unsigned hw_cpu, hw_rv, hw_gpu;
+
+static void hw_parse(void)
+{
+    if (!hw_init) {
+        const char *w = getenv("R600_HASHWATCH");
+
+        hw_init = true;
+        if (w && sscanf(w, "%" SCNx64 ",%" SCNx64, &hw_off, &hw_len) == 2 && hw_len) {
+            hw_on = true;
+        }
+    }
+}
+
+void r600_hashwatch_tick(R600State *s)
+{
+    uint64_t h = 1469598103934665603ull;
+
+    hw_parse();
+    if (!hw_on || hw_off + hw_len > s->vram_size) {
+        return;
+    }
+    for (uint64_t i = 0; i < hw_len; i++) {
+        h = (h ^ s->vram_ptr[hw_off + i]) * 1099511628211ull;
+    }
+    if (!hw_have || h != hw_last_hash) {
+        qemu_log("r600: HASHWATCH [0x%" PRIx64 "+0x%" PRIx64 "] hash %016" PRIx64 " (was %016" PRIx64 ") since last: cpu_dirty=%u renderer_wb=%u gpu_write=%u"
+                 " first16=%02x%02x%02x%02x %02x%02x%02x%02x %02x%02x%02x%02x %02x%02x%02x%02x draws=%" PRIu64 "\n", hw_off, hw_len, h, hw_last_hash, hw_cpu, hw_rv, hw_gpu,
+                 s->vram_ptr[hw_off], s->vram_ptr[hw_off + 1], s->vram_ptr[hw_off + 2], s->vram_ptr[hw_off + 3], s->vram_ptr[hw_off + 4], s->vram_ptr[hw_off + 5],
+                 s->vram_ptr[hw_off + 6], s->vram_ptr[hw_off + 7], s->vram_ptr[hw_off + 8], s->vram_ptr[hw_off + 9], s->vram_ptr[hw_off + 10], s->vram_ptr[hw_off + 11],
+                 s->vram_ptr[hw_off + 12], s->vram_ptr[hw_off + 13], s->vram_ptr[hw_off + 14], s->vram_ptr[hw_off + 15], s->draws);
+        hw_last_hash = h;
+        hw_have = true;
+        hw_cpu = hw_rv = hw_gpu = 0;
+    }
+}
+
 /* debug: aggregate page-granular CPU writes into the watched range; flushed per fan-out */
 static unsigned watch_pages;
 static uint64_t watch_first, watch_last;
@@ -187,6 +228,10 @@ static uint64_t watch_first, watch_last;
 void r600_watch_cpu_page(uint64_t page_off, const char *who)
 {
     stat_cpu_page(page_off);
+    hw_parse();
+    if (hw_on && page_off < hw_off + hw_len && page_off + 4096 > hw_off) {
+        hw_cpu++;
+    }
     watch_parse();
     if (watch_on && page_off < watch_off + watch_len && page_off + 4096 > watch_off) {
         if (!watch_pages++) {
@@ -212,6 +257,11 @@ void r600_watch_vram_written(uint64_t off, uint64_t len)
 {
     static unsigned n;
 
+    hw_parse();
+    if (hw_on && off < hw_off + hw_len && off + len > hw_off) {
+        hw_rv++;
+    }
+
     watch_parse();
     if (watch_on && off < watch_off + watch_len && off + len > watch_off && n++ < 400) {
         qemu_log("r600: WATCH renderer wrote vram 0x%" PRIx64 "+0x%" PRIx64 "\n", off, len);
@@ -222,6 +272,10 @@ static void watch_log(uint64_t gpu_addr, uint64_t addr, size_t chunk, bool is_wr
 {
     static unsigned n;
 
+    hw_parse();
+    if (hw_on && is_write && addr < hw_off + hw_len && addr + chunk > hw_off) {
+        hw_gpu++;
+    }
     watch_parse();
     if (watch_on && is_write && addr < watch_off + watch_len && addr + chunk > watch_off && n++ < 400) {
         qemu_log("r600: WATCH %s va=0x%" PRIx64 " vram=0x%" PRIx64 " len=%zu op=0x%x\n",

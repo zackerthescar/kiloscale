@@ -198,6 +198,25 @@ void r600_draw_exit(R600State *s)
     g_free(s->dirty_disp);
 }
 
+/*
+ * Write GPU-rendered data back into guest memory ([gpu_addr, +len), rv_lock held).  Guest CPU writes to
+ * the range since the last draw have not been fanned out to the renderer yet (that normally happens
+ * right before the next draw): if the renderer wrote its stale render-target image back first it
+ * would clobber data the CPU stored AFTER that draw (Xonotic: VBO uploaded over a buffer that Apple
+ * had just cleared with a fill draw came out as the fill colour).  So fan the CPU-dirty pages out first.
+ */
+int r600_rv_sync(R600State *s, uint64_t gpu_addr, uint64_t len)
+{
+    uint64_t fb = r600_fb_start(s);
+
+    if (gpu_addr >= fb && gpu_addr - fb < s->vram_size) {
+        uint64_t off = gpu_addr - fb;
+
+        host_cpu_sync(s, off, MIN(len, s->vram_size - off));
+    }
+    return r600vk_sync(s->rv, gpu_addr, len);
+}
+
 /* Push CPU-side VRAM writes to the renderer's caches. */
 static void rv_push_dirty(R600State *s)
 {
@@ -270,7 +289,7 @@ void r600_draw_sync_range(R600State *s, uint64_t gpu_addr, uint64_t len)
         return;
     }
     qemu_mutex_lock(&s->rv_lock);
-    r600vk_sync(s->rv, gpu_addr, len);
+    r600_rv_sync(s, gpu_addr, len);
     qemu_mutex_unlock(&s->rv_lock);
 }
 

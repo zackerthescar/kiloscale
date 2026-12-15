@@ -108,7 +108,7 @@ void r600_hdp_sync_from_vram(R600State *s)
         hdp_tile_surface(s, h);         /* keep CPU writes made since the last sync */
         if (s->rv) {
             qemu_mutex_lock(&s->rv_lock);
-            r600vk_sync(s->rv, r600_fb_start(s) + h->vram_off, h->vram_len);
+            r600_rv_sync(s, r600_fb_start(s) + h->vram_off, h->vram_len);
             qemu_mutex_unlock(&s->rv_lock);
         }
         r600_tiling_config(s, &tc);
@@ -261,7 +261,7 @@ void r600_hdp_update(R600State *s)
         /* initial linear view = the current (tiled) VRAM contents */
         if (s->rv) {
             qemu_mutex_lock(&s->rv_lock);
-            r600vk_sync(s->rv, r600_fb_start(s) + h->vram_off, h->vram_len);
+            r600_rv_sync(s, r600_fb_start(s) + h->vram_off, h->vram_len);
             qemu_mutex_unlock(&s->rv_lock);
         }
         r600_tiling_config(s, &tc);

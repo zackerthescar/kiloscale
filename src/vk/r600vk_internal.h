@@ -175,6 +175,7 @@ struct r600vk {
     bool stats, nomerge, nobatch, no_cliprect, clip_winoff, cap_clip, cap_fail;
     const char *dump_present;       /* R600VK_DUMP_PRESENT=dir: dump the target of every cliprected full-screen draw */
     uint32_t n_present_dumps, dump_present_max;
+    uint64_t prof_ns[12], prof_t;
     uint64_t cur_vs_hash, cur_ps_hash;   /* .r6sd dump hashes of the shaders of the draw being set up (debug) */
     uint32_t cur_fbh;               /* framebuffer height of the draw being set up */
     uint64_t cur_vbound;            /* vertex-id bound (+1) of the draw being set up, 0 = unknown */

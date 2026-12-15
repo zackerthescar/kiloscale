@@ -137,6 +137,9 @@ static void vblank_fire(void *opaque)
 
     cr->vblank_epoch_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
     timer_mod(&cr->vblank_timer, cr->vblank_epoch_ns + cr->frame_ns);
+    if (c == 0) {
+        r600_hashwatch_tick(s);
+    }
     if ((s->debug & R600_DBG_STAT) && c == 0 && (crtc_reg(s, 0, CRTC_FRAME_COUNT) % 120) == 0) {
         char buf[600], bk[1100];
         int n = 0;
@@ -889,7 +892,7 @@ static bool disp_render(DispWorker *dw, const Scanout *so, bool force)
             got = qemu_mutex_trylock(&s->rv_lock) == 0;
         }
         if (got) {
-            r600vk_sync(s->rv, so->gpu_addr, len);
+            r600_rv_sync(s, so->gpu_addr, len);
             if (getenv("R600_DUMP_PPM")) {
                 r600vk_surface sf = {
                     .gpu_addr = so->gpu_addr, .width = so->w, .height = so->h,
@@ -1124,7 +1127,7 @@ static bool r600_gfx_update(void *opaque)
         /* write rendering back to VRAM; never block the BQL on the renderer */
         if (s->rv && qatomic_read(&s->flush_serial) != cr->last_draws) {
             if (qemu_mutex_trylock(&s->rv_lock) == 0) {
-                r600vk_sync(s->rv, so.gpu_addr, len);
+                r600_rv_sync(s, so.gpu_addr, len);
                 qemu_mutex_unlock(&s->rv_lock);
                 cr->last_draws = qatomic_read(&s->flush_serial);
                 rendered = true;

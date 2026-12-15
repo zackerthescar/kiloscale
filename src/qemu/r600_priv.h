@@ -253,6 +253,7 @@ void r600_raise_irq(R600State *s);
 /* r600_mc.c */
 void r600_watch_cpu_page(uint64_t page_off, const char *who);
 int r600_stat_buckets(char *buf, size_t n);
+void r600_hashwatch_tick(R600State *s);
 void r600_watch_cpu_flush(const char *who);
 void r600_watch_vram_written(uint64_t off, uint64_t len);
 extern __thread uint32_t r600_cur_op;   /* PM4 opcode / 0x1000|DMA cmd being executed (debug) */
@@ -350,6 +351,7 @@ void r600_draw_exit(R600State *s);
 void r600_draw_submit(R600State *s, uint32_t opcode, const uint32_t *pkt,
                       uint32_t ndw);
 void r600_draw_flush(R600State *s);
+int r600_rv_sync(R600State *s, uint64_t gpu_addr, uint64_t len);
 void r600_draw_sync_range(R600State *s, uint64_t gpu_addr, uint64_t len);
 void r600_draw_flush_fence(R600State *s);
 void r600_draw_flush_full(R600State *s);

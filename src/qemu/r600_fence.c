@@ -115,7 +115,7 @@ static void *fence_thread_fn(void *arg)
             qemu_mutex_lock(&s->rv_lock);
             if (s->fence_wb) {
                 /* CPU-coherent fences: also write back VRAM render targets */
-                r600vk_sync(s->rv, r600_fb_start(s), s->vram_size);
+                r600_rv_sync(s, r600_fb_start(s), s->vram_size);
             } else {
                 r600vk_sync_gart_upto(s->rv, op->point);
             }
