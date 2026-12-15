@@ -530,7 +530,7 @@ static void do_draw(R600State *s, uint32_t opcode, const uint32_t *p,
             if (p) {
                 csv = fopen(p, "w");
                 if (csv) {
-                    fprintf(csv, "draw,prim,n,vte,vpx_s,vpx_o,vpy_s,vpy_o,pgm_vs,pgm_ps,pgm_fs,kc_vs0,kc_ps0,cb0_base,cb0_size,cb0_info,res0_base,vgt_prim_reg,kc_vs15_addr,kc_vs15_dw0_4_8_12_16,\n");
+                    fprintf(csv, "draw,prim,n,vte,vpx_s,vpx_o,vpy_s,vpy_o,pgm_vs,pgm_ps,pgm_fs,kc_vs0,kc_ps0,cb0_base,cb0_size,cb0_info,res0_base,vgt_prim_reg,kc_vs15_addr,kc_vs15_dw0_4_8_12_16,cb_color_control,special_op,clear_rgba,cb_target_mask,\n");
                 }
             }
         }
@@ -581,7 +581,9 @@ static void do_draw(R600State *s, uint32_t opcode, const uint32_t *p,
                     pkc = 0;
                 }
                 fseek(csv, -1, SEEK_CUR);
-                fprintf(csv, ",0x%x,%08x:%08x:%08x:%08x:%08x\n", kc, w[0], w[1], w[2], w[3], w[4]);
+                fprintf(csv, ",0x%x,%08x:%08x:%08x:%08x:%08x,0x%x,%u,%08x:%08x:%08x:%08x,0x%x\n", kc, w[0], w[1], w[2], w[3], w[4],
+                        r600_rd(s, 0x28808), (r600_rd(s, 0x28808) >> 4) & 7, r600_rd(s, 0x28120), r600_rd(s, 0x28124), r600_rd(s, 0x28128), r600_rd(s, 0x2812c),
+                        r600_rd(s, 0x28238));
             }
             fflush(csv);
         }

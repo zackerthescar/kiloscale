@@ -1707,6 +1707,16 @@ static int draw_inner(r600vk *rv, const r600_draw *d)
     uint32_t nrt = 0, tmask = DCTX(d, R_CB_TARGET_MASK);
     uint32_t ccc = DCTX(d, R_CB_COLOR_CONTROL);
     uint32_t fbw = UINT32_MAX, fbh = UINT32_MAX;
+
+    if (FLD(ccc, 4, 3) != 0 && RV_ENV("R600VK_SPECIALLOG")) {
+        static unsigned nsp;
+
+        if (nsp++ < 400) {
+            rv_log(rv, 0, "SPECIAL_OP %u draw %" PRIu64 " (dev %" PRIu64 ") prim %u n %u cb0 %#x info %#x size %#x tmask %#x clear %#x %#x %#x %#x ps %#x", FLD(ccc, 4, 3), rv->draw_seq, d->draw_serial,
+                   d->prim_type, d->num_indices, DCTX(d, R_CB_COLOR0_BASE) << 8, DCTX(d, R_CB_COLOR0_INFO), DCTX(d, R_CB_COLOR0_SIZE), tmask,
+                   DCTX(d, 0x28120u), DCTX(d, 0x28124u), DCTX(d, 0x28128u), DCTX(d, 0x2812cu), DCTX(d, R_SQ_PGM_START_PS) << 8);
+        }
+    }
     r600isa_key vk_key, ps_key;
     rv_shader *vs, *ps, *gs = NULL;
     rv_pipe_key pk;
