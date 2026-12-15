@@ -156,7 +156,7 @@ uint64_t rv_surf_bytes(const r600vk *rv, const rv_surf_key *k)
 {
     r600vk_surface d = key_desc(k);
 
-    if ((k->flags & RV_SURF_BCDEC) && k->src_bytes) {
+    if ((k->flags & (RV_SURF_BCDEC | RV_SURF_BCNATIVE)) && k->src_bytes) {
         return k->src_bytes;            /* compressed source extent, not the decoded image size */
     }
 
@@ -534,8 +534,59 @@ static bool gart_range_mapped(r600vk *rv, uint64_t gaddr, uint64_t len)
                                     rv->host.gpu_mapped(rv->host.opaque, gaddr + len - 1));
 }
 
+
+/* Native S3TC/RGTC upload: `src` holds the level/face block data already de-tiled and tightly packed:
+ * for each level l: for each layer f: nby(l) rows of nbx(l)*bs bytes (nbx = ceil(w_l/4), bs = key.bpp). */
+static int bc_native_upload(r600vk *rv, rv_surf *s, const uint8_t *src)
+{
+    const rv_surf_key *k = &s->key;
+    uint32_t nl = k->layers ? k->layers : 1, nlev = k->levels ? k->levels : 1, bs = k->bpp;
+    VkBufferImageCopy rgs[RV_MAX_LEVELS];
+    uint64_t total = 0, soff, so = 0;
+    VkImageLayout from = s->valid ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_UNDEFINED;
+
+    for (uint32_t l = 0; l < nlev; l++) {
+        uint32_t lw = (k->w >> l) ? k->w >> l : 1, lh = (k->h >> l) ? k->h >> l : 1;
+
+        total += (uint64_t)((lw + 3) / 4) * ((lh + 3) / 4) * bs * nl;
+    }
+    soff = rv_staging_alloc(rv, total + 256);
+    if (soff == UINT64_MAX) {
+        return -1;
+    }
+    memcpy(rv->st_ptr + soff, src, total);
+    if (rv_cmd_begin(rv)) {
+        return -1;
+    }
+    image_barrier(rv, s, from);
+    for (uint32_t l = 0; l < nlev; l++) {
+        uint32_t lw = (k->w >> l) ? k->w >> l : 1, lh = (k->h >> l) ? k->h >> l : 1;
+        uint32_t nbx = (lw + 3) / 4, nby = (lh + 3) / 4;
+
+        rgs[l] = (VkBufferImageCopy){
+            .bufferOffset = soff + so, .bufferRowLength = nbx * 4, .bufferImageHeight = nby * 4,
+            .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, l, 0, nl },
+            .imageExtent = { lw, lh, 1 },
+        };
+        /* all layers of a level are consecutive in the packed buffer: the copy region steps by bufferImageHeight rows */
+        so += (uint64_t)nbx * nby * bs * nl;
+    }
+    vkCmdCopyBufferToImage(rv->cb, rv->st_buf, s->image, VK_IMAGE_LAYOUT_GENERAL, nlev, rgs);
+    rv->n_uploads++;
+    rv_barrier_all(rv);
+    s->valid = true;
+    rv_surf_set_dirty(rv, s, false);
+    s->dy0 = s->dy1 = 0;
+    s->src_hash = 0;
+    s->hashed = false;
+    return 0;
+}
+
 static int surf_upload(r600vk *rv, rv_surf *s, const uint8_t *src_override, bool no_upload)
 {
+    if ((s->key.flags & RV_SURF_BCNATIVE) && src_override && !no_upload) {
+        return bc_native_upload(rv, s, src_override);
+    }
     const rv_surf_key *k = &s->key;
     uint64_t npx = (uint64_t)k->pitch_px * k->h;
     uint64_t lin = npx * k->bpp;

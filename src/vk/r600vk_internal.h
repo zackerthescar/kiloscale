@@ -84,7 +84,7 @@ typedef struct rv_shader {
     bool used;
     uint64_t id;
     int stage;
-    uint64_t keyhash;
+    uint64_t keyhash, dump_hash;
     r600isa_key key;
     uint64_t addr, fs_addr, copy_addr;
     /* everything the translator read, to validate the entry */
@@ -175,6 +175,7 @@ struct r600vk {
     bool stats, nomerge, nobatch, no_cliprect, clip_winoff, cap_clip, cap_fail;
     const char *dump_present;       /* R600VK_DUMP_PRESENT=dir: dump the target of every cliprected full-screen draw */
     uint32_t n_present_dumps, dump_present_max;
+    uint64_t cur_vs_hash, cur_ps_hash;   /* .r6sd dump hashes of the shaders of the draw being set up (debug) */
     uint32_t cur_fbh;               /* framebuffer height of the draw being set up */
     uint64_t cur_vbound;            /* vertex-id bound (+1) of the draw being set up, 0 = unknown */
     /* GPU tiling (compute): see r600vk_surf.c */
@@ -262,6 +263,7 @@ typedef struct rv_surf_req {
 void rv_surf_set_dirty(r600vk *rv, rv_surf *s, bool dirty);
 rv_surf *rv_surf_acquire(r600vk *rv, const rv_surf_req *req);
 bool rv_surf_cached_valid(r600vk *rv, const rv_surf_key *k);
+#define RV_SURF_BCNATIVE (1u << 20)   /* key.flags: S3TC/RGTC texture uploaded as native BCn blocks (hw format in flags[15:10]) */
 #define RV_SURF_BCDEC (1u << 9)      /* key.flags: S3TC/RGTC texture decoded to RGBA8 on the CPU; hw format in flags[15:10] */
 int rv_surf_writeback(r600vk *rv, rv_surf *s);
 void rv_cpu_sync(r600vk *rv, uint64_t off, uint64_t len);

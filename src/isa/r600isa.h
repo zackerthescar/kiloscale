@@ -417,6 +417,7 @@ int r600isa_dump_parse(const uint8_t *buf, size_t size, r600isa_dump *out);
 void r600isa_dump_reader(const r600isa_dump *d, r600isa_mem_reader *rd);
 /* Capture helper for the device: measures the program extents through `rd` and writes
  * "<dir>/<ps|vs|gs>_<hash>.r6sd" unless that file already exists. Returns 0 on success/exists, <0 on error. */
+extern uint64_t r600isa_last_dump_hash;   /* hash (file name) of the most recent r600isa_dump_to_dir */
 int r600isa_dump_to_dir(const char *dir, const r600isa_key *key, const r600isa_reader *rd);
 
 /* ---------------------------------------------------------------------------------------------

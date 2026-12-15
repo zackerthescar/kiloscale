@@ -243,6 +243,7 @@ static rv_shader *shader_get(r600vk *rv, const r600isa_key *key, uint64_t main_a
 
             if (dd) {
                 r600isa_dump_to_dir(dd, key, &rd);
+                slot->dump_hash = r600isa_last_dump_hash;
             }
         }
         if (rv->trace && !ret) {
@@ -1192,6 +1193,7 @@ static int get_texture_bc(r600vk *rv, const r600_draw *d, const uint32_t *res, u
     rv_surf_key ek, rk;
     uint64_t rgba_bytes;
     uint32_t mip_delta_e = 0;
+    bool native = false;
 
     (void)d;
     if ((dim != 1 && dim != 3) || mode > 4 || w * (uint64_t)h > (16u << 20) || !rv_vram_off(rv, base, &off, NULL)) {
@@ -1246,6 +1248,22 @@ static int get_texture_bc(r600vk *rv, const r600_draw *d, const uint32_t *res, u
     rq.key.vkfmt = FLD(res[4], 11, 1) ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
     rq.key.flags = RV_SURF_BCDEC | (hw << 10);
     rq.key.src_bytes = bytes;
+    if (!getenv("R600VK_BC_CPU")) {
+        static const VkFormat bcu[5] = { VK_FORMAT_BC1_RGBA_UNORM_BLOCK, VK_FORMAT_BC2_UNORM_BLOCK, VK_FORMAT_BC3_UNORM_BLOCK,
+                                         VK_FORMAT_BC4_UNORM_BLOCK, VK_FORMAT_BC5_UNORM_BLOCK };
+        static const VkFormat bcs[5] = { VK_FORMAT_BC1_RGBA_SRGB_BLOCK, VK_FORMAT_BC2_SRGB_BLOCK, VK_FORMAT_BC3_SRGB_BLOCK,
+                                         VK_FORMAT_BC4_UNORM_BLOCK, VK_FORMAT_BC5_UNORM_BLOCK };
+        VkFormat bf = FLD(res[4], 11, 1) ? bcs[hw - 49] : bcu[hw - 49];
+        VkFormatProperties fp;
+
+        vkGetPhysicalDeviceFormatProperties(rv->phys, bf, &fp);
+        if (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) {
+            native = true;
+            rq.key.vkfmt = bf;
+            rq.key.flags = RV_SURF_BCNATIVE | (hw << 10);
+            rq.key.w = w; rq.key.h = h; rq.key.bpp = bs; rq.key.pitch_px = (w + 3) & ~3u;
+        }
+    }
     for (int c = 0; c < 4; c++) {
         static const VkComponentSwizzle ident[4] = { VK_COMPONENT_SWIZZLE_R, VK_COMPONENT_SWIZZLE_G,
                                                      VK_COMPONENT_SWIZZLE_B, VK_COMPONENT_SWIZZLE_A };
@@ -1282,6 +1300,43 @@ static int get_texture_bc(r600vk *rv, const r600_draw *d, const uint32_t *res, u
         if (nlog++ < 3000) {
             rv_log(rv, 0, "BCDECODE off=%#" PRIx64 " %ux%u f%u l%u layers %u tag=%#" PRIx64 " nsurf-valid=%d", off, w, h, hw, nlev, layers, rq.key.tag, 0);
         }
+    }
+    if (native) {
+        uint64_t tot = 0, po = 0;
+        uint8_t *pk;
+
+        for (uint32_t l = 0; l < nlev; l++) {
+            uint32_t lw = w >> l ? w >> l : 1, lh = h >> l ? h >> l : 1;
+
+            tot += (uint64_t)((lw + 3) / 4) * ((lh + 3) / 4) * bs * layers;
+        }
+        pk = malloc(tot);
+        if (!pk) {
+            return -1;
+        }
+        for (uint32_t l = 0; l < nlev; l++) {
+            uint32_t lw = w >> l ? w >> l : 1, lh = h >> l ? h >> l : 1, nbx = (lw + 3) / 4, nby = (lh + 3) / 4;
+            r600vk_surface sd;
+
+            memset(&sd, 0, sizeof(sd));
+            sd.width = lve[l].pitch_px; sd.height = lve[l].nblk_y; sd.pitch_px = lve[l].pitch_px; sd.bpp = bs;
+            sd.array_mode = lve[l].mode;
+            for (uint32_t f = 0; f < layers; f++) {
+                uint64_t soff = (l == 0 ? 0 : (uint64_t)mip_delta_e + lve[l].off - lve[1].off) + (uint64_t)f * lve[0].slice_size;
+                const uint8_t *vb = (const uint8_t *)rv->host.vram + off + soff;
+
+                for (uint32_t by = 0; by < nby; by++) {
+                    for (uint32_t bx = 0; bx < nbx; bx++) {
+                        memcpy(pk + po, vb + r600_surface_offset(&rv->cfg, &sd, bx, by), bs);
+                        po += bs;
+                    }
+                }
+            }
+        }
+        rq.src_override = pk;
+        *out = rv_surf_acquire(rv, &rq);
+        free(pk);
+        return *out ? 0 : -1;
     }
     rgba = calloc(1, rgba_bytes);
     if (!rgba) {
@@ -2018,6 +2073,8 @@ have_extent:;
             di->viewport_xform[2] = ys; di->viewport_xform[3] = yo;
             di->viewport_xform[4] = zs_; di->viewport_xform[5] = zo;
         }
+        rv->cur_vs_hash = vs->dump_hash;
+        rv->cur_ps_hash = ps ? ps->dump_hash : 0;
         rv->cur_vbound = getenv("R600VK_NO_VBOUND") ? 0 : draw_vertex_bound(rv, d);
         if (getenv("R600VK_VTXFMTLOG")) {
             static uint32_t seen[64];
@@ -2767,11 +2824,12 @@ static int r600vk_draw_inner2(r600vk *rv, const r600_draw *d)
             char pth[512];
 
             snprintf(pth, sizeof(pth), "%s/cb_%04u.ppm", getenv("R600VK_DUMPCB"), ndump);
-            rv_log(rv, 0, "DUMPCB %u prim=%u n=%u kind=%u ps=%#x vs=%#x blend=%#x zctl=%#x tmask=%#x", ndump, d->prim_type, d->num_indices, d->kind,
-                   DCTX(d, R_SQ_PGM_START_PS) << 8, DCTX(d, R_SQ_PGM_START_VS) << 8, DCTX(d, R_CB_BLEND0_CONTROL), DCTX(d, 0x28800u), DCTX(d, 0x28238u));
+            rv_log(rv, 0, "DUMPCB %u prim=%u n=%u kind=%u pshash=%016llx vshash=%016llx ps=%#x vs=%#x blend=%#x zctl=%#x tmask=%#x", ndump, d->prim_type, d->num_indices, d->kind,
+                   (unsigned long long)rv->cur_ps_hash, (unsigned long long)rv->cur_vs_hash, DCTX(d, R_SQ_PGM_START_PS) << 8, DCTX(d, R_SQ_PGM_START_VS) << 8, DCTX(d, R_CB_BLEND0_CONTROL), DCTX(d, 0x28800u), DCTX(d, 0x28238u));
             r600vk_dump_ppm(rv, pth, &su, 32);
             if (rv->capture_dir && getenv("R600VK_CAPTURE_WITH_DUMP") && d->num_indices >= (unsigned)atoi(getenv("R600VK_CAPTURE_WITH_DUMP")) &&
-                (!getenv("R600VK_CAPTURE_AT") || (ndump >= (unsigned)atoi(getenv("R600VK_CAPTURE_AT")) && ndump < (unsigned)atoi(getenv("R600VK_CAPTURE_AT")) + 8)) && rv->capture_count < rv->capture_max) {
+                (getenv("R600VK_CAPTURE_PSHASH") ? (rv->cur_ps_hash == strtoull(getenv("R600VK_CAPTURE_PSHASH"), NULL, 16)) : true) &&
+                (!getenv("R600VK_CAPTURE_AT") || (ndump >= (unsigned)atoi(getenv("R600VK_CAPTURE_AT")) && ndump < (unsigned)atoi(getenv("R600VK_CAPTURE_AT")) + (getenv("R600VK_CAPTURE_LEN") ? (unsigned)atoi(getenv("R600VK_CAPTURE_LEN")) : 8u))) && rv->capture_count < rv->capture_max) {
                 rv_log(rv, 0, "DUMPCB %u captured as cap%03u", ndump, rv->capture_count);
                 capture_draw(rv, d);
             }

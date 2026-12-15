@@ -2032,6 +2032,47 @@ static void test_scratch(void)
     run_case(&t);
     free(p); free(di);
 }
+static void test_ps_vfetch_const_fields(void)
+{
+    asm_prog *p = new_prog();
+    r600_drawinfo *di = new_di();
+    a_alu g[5];
+    tcase t;
+    float e[4];
+    float *bm;
+    uint64_t addr = vkrun_alloc(g_vk, 4096, (void **)&bm);
+    unsigned k, s, off;
+    static const unsigned d4[4] = { 0, 1, 2, 3 };
+
+    for (k = 0; k < 256; k++) bm[k] = 0.5f * k;
+    di->stage[R600_STAGE_PS].vtx[0].addr = addr;
+    di->stage[R600_STAGE_PS].vtx[0].size = 4096;
+    di->stage[R600_STAGE_PS].vtx[0].stride = 16;
+    g[0] = A1(0x19, 1, 0, SLIT(3, 0));                        /* index 3 */
+    asm_group(p, g, 1);
+    asm_cf_alu_end(p, 8, 0, p->nclause / 2);
+    s = p->ncf;
+    asm_cf(p, 0, (0x02u << 23) | (1u << 31));
+    exp_ps(p, 0, 0, 1);
+    asm_finish(p, NULL, 0);
+    off = p->ndw;
+    if (off & 3) off += 4 - (off & 3);
+    /* NO_INDEX_OFFSET, buffer 0, R1.x, USE_CONST_FIELDS: a normal vertex-buffer fetch (Apple PS upload path), not a CB fetch */
+    p->dw[off] = (2u << 5) | (0u << 8) | (1u << 16) | (15u << 26);
+    p->dw[off + 1] = vtx_w1(0, d4, 0, 0, 0) | (1u << 21);
+    p->dw[off + 2] = 0 | (1 << 19);
+    p->dw[off + 3] = 0;
+    p->ndw = off + 4;
+    p->dw[s * 2] = off / 2;
+    for (k = 0; k < 4; k++) e[k] = 0.5f * (3 * 4 + k);
+    memset(&t, 0, sizeof(t));
+    init_key(&t.key, R600ISA_STAGE_PS);
+    t.key.vtx_fmt[0] = 35 | (2 << 6) | (1 << 8);          /* 32_32_32_32 float-scaled */
+    t.name = "PS VFETCH resource 0 + USE_CONST_FIELDS is a buffer fetch (not a CB fetch)";
+    t.p = p; t.di = di; t.expect = e;
+    run_case(&t);
+    free(p); free(di);
+}
 
 static void run_all(void)
 {
@@ -2076,6 +2117,7 @@ static void run_all(void)
     test_geometry_shader();
     test_cb_fetch();
     test_buffer_texture();
+    test_ps_vfetch_const_fields();
     test_edge_semantics();
     test_scratch();
 #if R600_DRAWINFO_VERSION >= 3

@@ -442,7 +442,18 @@ static bool pick_device(r600vk *rv)
         if (p.apiVersion < VK_API_VERSION_1_3) {
             continue;
         }
-        if (rv->cfg.device_index >= 0) {
+        if (getenv("R600VK_DEVICE")) {
+            /* R600VK_DEVICE=<index> or a substring of the device name (e.g. "4090") overrides the choice */
+            const char *e = getenv("R600VK_DEVICE");
+            char *end;
+            long ix = strtol(e, &end, 0);
+
+            if (*e && !*end) {
+                score = (long)i == ix ? 100 : -1;
+            } else {
+                score = strstr(p.deviceName, e) ? 100 : -1;
+            }
+        } else if (rv->cfg.device_index >= 0) {
             score = (int)i == rv->cfg.device_index ? 100 : -1;
         } else {
             score = p.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 3 :
@@ -458,6 +469,9 @@ static bool pick_device(r600vk *rv)
         rv->phys = devs[best];
         vkGetPhysicalDeviceProperties(rv->phys, &rv->props);
         snprintf(rv->device_name, sizeof(rv->device_name), "%s", rv->props.deviceName);
+        if (getenv("R600VK_TRACE") || getenv("R600VK_DEVICE")) {
+            fprintf(stderr, "r600vk: using Vulkan device %d/%u '%s' (type %d)\n", best, n, rv->props.deviceName, (int)rv->props.deviceType);
+        }
         rv->api_version = rv->props.apiVersion;
     }
     free(devs);

@@ -272,6 +272,8 @@ void r600isa_dump_reader(const r600isa_dump *d, r600isa_mem_reader *rd)
     }
 }
 
+uint64_t r600isa_last_dump_hash;
+
 int r600isa_dump_to_dir(const char *dir, const r600isa_key *key, const r600isa_reader *rd)
 {
     uint32_t mn = r600isa_program_extent(key->chip, rd, R600ISA_PROG_MAIN), fn = 0, cn = 0;
@@ -314,6 +316,7 @@ int r600isa_dump_to_dir(const char *dir, const r600isa_key *key, const r600isa_r
     if (key->stage == R600ISA_STAGE_GS) {
         h = r600isa_cache_hash_gs(key, md, mn, cd, cn);
     }
+    r600isa_last_dump_hash = h;
     snprintf(path, sizeof(path), "%s/%s_%016llx.r6sd", dir,
              key->stage == R600ISA_STAGE_PS ? "ps" : key->stage == R600ISA_STAGE_VS ? "vs" : key->stage == R600ISA_STAGE_ES ? "es" : "gs",
              (unsigned long long)h);
