@@ -21,6 +21,17 @@
 - Linux: `TEST=tests/device/guest-gl.sh R600=1 guest/linux/run.sh`.
 - Run every VM under `systemd-run --user --scope -p MemoryMax=8G`. The guest scripts already do this.
 
+## Since 2026-12-14
+- Chess piece cutoffs are fixed (QUADSTRIP index overflow). The Lion menu-bar extras are fixed by modelling the
+  real RV630 topology (2 tile pipes, 1 RB); Apple's software tiling reads GB_TILING_CONFIG.
+- **OpenArena 0.8.8** runs at about 90 fps and **Xonotic 0.8.2** (DarkPlaces GLSL) runs on SL and Lion. Fixes along
+  the way: BC1-5 textures uploaded natively, VBO uploads done as blit draws, CP_DMA register fills, and position
+  invariance in translated shaders.
+- **Video**: UVD 1.0 is high-level emulated, with H.264 decoded through Vulkan Video on the host. Linux VA-API
+  (ffmpeg/mpv) output is bit-exact with software decode. On Mac OS X, VDA is limited to NVIDIA GPUs by Apple, so UVD
+  is never used there.
+- Perf: Xonotic draws went from about 400 µs to about 50 µs each.
+
 ## Known gaps / next
 - MSAA is emulated as 1x: resolves become copies.
 - piglit on Linux is still low. The last full run passed 11 of the 60-test sanity list; several fixes landed after
