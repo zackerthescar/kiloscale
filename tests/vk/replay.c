@@ -213,7 +213,7 @@ int main(int argc, char **argv)
                 fprintf(fo, "P5\n%u %u\n255\n", w, h);
                 for (unsigned y = 0; y < h; y++) {
                     for (unsigned x = 0; x < w; x++) {
-                        fputc(vram[a + r600_surface_offset(&cfg, &su, x, y)], fo);
+                        fputc(vram[a + r600_surface_offset(&cfg, &su, x, y) + (getenv("REPLAY_TEXB_BYTE") ? atoi(getenv("REPLAY_TEXB_BYTE")) : 0)], fo);
                     }
                 }
                 fclose(fo);

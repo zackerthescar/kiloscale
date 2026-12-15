@@ -2916,6 +2916,9 @@ static int r600vk_draw_inner2(r600vk *rv, const r600_draw *d)
                 want = FLD(r600_res_c(d, R600_RES_PS_FIRST)[1], 26, 6) == strtoul(RV_ENV("R600VK_CAPTURE_TEXFMT"), NULL, 0);
             }
             want = want && rv->cap_match++ >= rv->cap_skip;
+        } else if (RV_ENV("R600VK_CAPTURE_PSMIN")) {
+            /* draws whose pixel shader lives at/above this address (e.g. runtime-generated GART programs) */
+            want = ((uint64_t)DCTX(d, R_SQ_PGM_START_PS) << 8) >= strtoull(RV_ENV("R600VK_CAPTURE_PSMIN"), NULL, 16) && rv->cap_match++ >= rv->cap_skip;
         } else if (rv->cap_ps) {
             want = ((uint64_t)DCTX(d, R_SQ_PGM_START_PS) << 8) == rv->cap_ps;
         } else if (rv->capture_lo) {
