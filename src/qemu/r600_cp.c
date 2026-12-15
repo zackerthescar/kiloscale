@@ -689,6 +689,17 @@ static void cp_exec_pkt3(CpExec *x, uint32_t op, const uint32_t *p,
     R600State *s = x->s;
 
     r600_cur_op = op;
+    if (getenv("R600_OPLOG")) {
+        static uint64_t ocnt[256];
+
+        ocnt[op & 255]++;
+        if (op != R6_PACKET3_SET_CONTEXT_REG && op != R6_PACKET3_SET_RESOURCE && (op < 0x60 || op > 0x67) && op != R6_PACKET3_SET_ALU_CONST &&
+            op != R6_PACKET3_SET_SAMPLER && op != R6_PACKET3_SET_CONFIG_REG && op != R6_PACKET3_SET_CTL_CONST && op != R6_PACKET3_SET_LOOP_CONST &&
+            op != R6_PACKET3_SET_BOOL_CONST && op != R6_PACKET3_CONTEXT_CONTROL && op != R6_PACKET3_NOP && op != R6_PACKET3_PRED_EXEC) {
+            qemu_log("r600: OPLOG op 0x%02x cnt %u p0=%08x p1=%08x p2=%08x p3=%08x draw#%" PRIu64 " #%" PRIu64 "\n", op, cnt, cnt > 0 ? p[0] : 0, cnt > 1 ? p[1] : 0,
+                     cnt > 2 ? p[2] : 0, cnt > 3 ? p[3] : 0, s->draws, ocnt[op & 255]);
+        }
+    }
     switch (op) {
     case R6_PACKET3_CONTEXT_CONTROL:
         cp_log_pkt(s, "CONTEXT_CONTROL", op, p, cnt, NULL);
@@ -955,6 +966,8 @@ static void cp_exec_pkt3(CpExec *x, uint32_t op, const uint32_t *p,
         }
         if (!(x->pred && s->cp_pred_skip)) {
             r600_draw_submit(s, op, p, cnt);
+        } else if (getenv("R600_OPLOG")) {
+            qemu_log("r600: OPLOG DRAW SKIPPED by SET_PREDICATION op 0x%02x draw#%" PRIu64 "\n", op, s->draws);
         }
         break;
     default:

@@ -52,6 +52,11 @@ void r600_fence_post(R600State *s, const R600FenceOp *op_in)
     R600FenceOp *op;
     bool busy, qempty;
 
+    if (getenv("R600_FENCELOG")) {
+        qemu_log("r600: FENCELOG post kind=%d addr=0x%" PRIx64 " val=0x%" PRIx64 " irq=%d draws=%" PRIu64 " submitted=%" PRIu64 " synced=%" PRIu64 "\n", op_in->kind, op_in->addr, op_in->value, op_in->irq,
+                 s->draws, s->draws_submitted, s->draws_synced);
+    }
+
     qemu_mutex_lock(&s->fence_lock);
     qempty = QSIMPLEQ_EMPTY(&s->fence_q);
     qemu_mutex_unlock(&s->fence_lock);
@@ -60,6 +65,29 @@ void r600_fence_post(R600State *s, const R600FenceOp *op_in)
     if (!busy && qempty) {
         R600FenceOp tmp = *op_in;
 
+        /*
+         * Not busy: the draws were already waited for (EVENT_WRITE CACHE_FLUSH -> r600_draw_flush ->
+         * wait_idle marks draws_submitted) so no fence-thread sweep will follow.  The CPU-coherent
+         * write-back of VRAM render targets must still happen before the fence becomes visible, else a
+         * guest that polls this fence and then reads the framebuffer (glReadPixels after glClear) sees
+         * the previous frame's bytes.
+         */
+        if (s->rv && !s->fence_wb && s->draws != qatomic_read(&s->draws_wb)) {
+            qemu_mutex_lock(&s->rv_lock);
+            r600vk_sync_gart(s->rv);
+            qemu_mutex_unlock(&s->rv_lock);
+            qatomic_set(&s->draws_wb, s->draws);
+        }
+        if (s->rv && s->fence_wb && s->draws != qatomic_read(&s->draws_wb)) {
+            uint64_t d = s->draws;
+
+            qemu_mutex_lock(&s->rv_lock);
+            r600_rv_sync(s, r600_fb_start(s), s->vram_size);
+            r600vk_sync_gart(s->rv);
+            qemu_mutex_unlock(&s->rv_lock);
+            r600_hdp_sync_from_vram(s);
+            qatomic_set(&s->draws_wb, d);
+        }
         fence_exec(s, &tmp);
         qatomic_inc(&s->flush_serial);
         return;
@@ -73,6 +101,7 @@ void r600_fence_post(R600State *s, const R600FenceOp *op_in)
     op = g_new(R600FenceOp, 1);
     *op = *op_in;
     op->point = s->last_point;
+    op->draws = s->draws;
     qemu_mutex_lock(&s->fence_lock);
     QSIMPLEQ_INSERT_TAIL(&s->fence_q, op, next);
     qemu_cond_signal(&s->fence_cond);
@@ -121,6 +150,12 @@ static void *fence_thread_fn(void *arg)
             }
             qemu_mutex_unlock(&s->rv_lock);
             r600_hdp_sync_from_vram(s);     /* refresh CPU linear views of covered surfaces */
+            if (s->fence_wb) {
+                qatomic_set(&s->draws_wb, op->draws);
+            }
+        }
+        if (getenv("R600_FENCELOG")) {
+            qemu_log("r600: FENCELOG exec kind=%d addr=0x%" PRIx64 " val=0x%" PRIx64 " point=%" PRIu64 " draws=%" PRIu64 "\n", op->kind, op->addr, op->value, op->point, s->draws);
         }
         fence_exec(s, op);
         qatomic_inc(&s->flush_serial);

@@ -203,6 +203,7 @@ struct R600State {
     uint32_t cp_predicate;
     uint64_t draws;
     uint64_t draws_synced;
+    uint64_t draws_wb;          /* draw count covered by the last CPU-coherent VRAM write-back sweep (fence_wb) */
     uint64_t draws_rejected;
     uint64_t flush_serial;   /* bumped when renderer output reached VRAM */
 
@@ -327,6 +328,7 @@ typedef struct R600FenceOp {
     uint32_t nbytes;
     uint32_t reg;
     bool irq;               /* raise the CP EOP interrupt afterwards */
+    uint64_t draws;         /* draw count when the fence was posted (CPU-coherent write-back bookkeeping) */
 } R600FenceOp;
 
 void r600_fence_init(R600State *s);

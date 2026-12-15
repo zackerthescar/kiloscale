@@ -22,9 +22,31 @@ void r600vk_dirty(r600vk *rv, uint64_t gpu_addr, uint64_t len)
     }
 }
 
+static void sync_log(r600vk *rv, const char *what, uint64_t lo, uint64_t len)
+{
+    static unsigned n;
+    int nd = 0, ng = 0;
+
+    if (!getenv("R600VK_SYNCLOG") || n++ > 3000) {
+        return;
+    }
+    for (int i = 0; i < RV_MAX_SURFS; i++) {
+        const rv_surf *s = &rv->surfs[i];
+
+        if (s->used && s->gpu_dirty) {
+            nd += !s->gart_addr;
+            ng += !!s->gart_addr;
+        }
+    }
+    rv_log(rv, 0, "SYNC %s draw_seq %" PRIu64 " batch_draws %u range %#" PRIx64 "+%#" PRIx64 " dirty_vram %d dirty_gart %d gwb_pending %u gread_pending %d", what,
+           rv->draw_seq, rv->batch_draws, lo, len, nd, ng, (unsigned)rv->gwb_n, (int)rv->gread_pending);
+}
+
 int r600vk_sync(r600vk *rv, uint64_t gpu_addr, uint64_t len)
 {
     uint64_t off, contig;
+
+    sync_log(rv, "vram", gpu_addr, len);
 
     if (rv_vram_off(rv, gpu_addr, &off, &contig)) {
         rv_flush_range(rv, off, len > contig ? contig : len);
@@ -208,6 +230,7 @@ int r600vk_scanout(r600vk *rv, const r600vk_surface *s, uint32_t fmt_bpp_bits, u
 
 int r600vk_sync_gart(r600vk *rv)
 {
+    sync_log(rv, "gart", 0, 0);
     if (rv->gread_pending) {
         rv_cmd_submit(rv);      /* batched GPU uploads read guest VRAM at execution: consume it before the fence is visible */
     }

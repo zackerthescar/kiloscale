@@ -165,7 +165,7 @@ void r600_rv_reset(R600State *s)
     }
     s->rv_failed = false;
     s->occlusion_valid = false;
-    s->draws = s->draws_synced = s->draws_submitted = 0;
+    s->draws = s->draws_synced = s->draws_submitted = s->draws_wb = 0;
     s->last_point = 0;
     qemu_mutex_unlock(&s->rv_lock);
 }
@@ -176,6 +176,7 @@ void r600_draw_init(R600State *s)
 
     s->draws = 0;
     s->draws_synced = 0;
+    s->draws_wb = 0;
     s->cp_num_instances = 1;
     qemu_mutex_init(&s->rv_lock);
     qemu_mutex_init(&s->dirty_lock);
@@ -274,6 +275,7 @@ void r600_draw_flush_full(R600State *s)
     qemu_mutex_lock(&s->rv_lock);
     R600_DPRINTF(s, R600_DBG_RV, "rv wait_idle begin\n");
     r600vk_wait_idle(s->rv);
+    r600vk_sync_gart(s->rv);        /* GART render targets (readback blits, staging) must reach guest memory too */
     s->draws_synced = s->draws;
     s->draws_submitted = s->draws;
     qatomic_inc(&s->flush_serial);
@@ -298,6 +300,7 @@ void r600_draw_flush(R600State *s)
     r600_draw_flush_full(s);
 }
 
+extern uint64_t r600_dbg_draws;
 static void snapshot_state(R600State *s, r600_draw *d, uint32_t kind,
                            uint32_t count)
 {
@@ -325,6 +328,7 @@ static void snapshot_state(R600State *s, r600_draw *d, uint32_t kind,
                7 * sizeof(uint32_t));
     }
     d->draw_serial = s->draws;
+    r600_dbg_draws = s->draws;
     d->base_vtx_loc = r600_rd(s, 0x3cff0);
     d->start_instance = r600_rd(s, 0x3cff4);
     for (i = 0; i < 3; i++) {
@@ -530,7 +534,7 @@ static void do_draw(R600State *s, uint32_t opcode, const uint32_t *p,
             if (p) {
                 csv = fopen(p, "w");
                 if (csv) {
-                    fprintf(csv, "draw,prim,n,vte,vpx_s,vpx_o,vpy_s,vpy_o,pgm_vs,pgm_ps,pgm_fs,kc_vs0,kc_ps0,cb0_base,cb0_size,cb0_info,res0_base,vgt_prim_reg,kc_vs15_addr,kc_vs15_dw0_4_8_12_16,cb_color_control,special_op,clear_rgba,cb_target_mask,\n");
+                    fprintf(csv, "draw,prim,n,vte,vpx_s,vpx_o,vpy_s,vpy_o,pgm_vs,pgm_ps,pgm_fs,kc_vs0,kc_ps0,cb0_base,cb0_size,cb0_info,res0_base,vgt_prim_reg,kc_vs15_addr,kc_vs15_dw0_4_8_12_16,cb_color_control,special_op,clear_rgba,cb_target_mask,ps_c0,\n");
                 }
             }
         }
@@ -584,6 +588,8 @@ static void do_draw(R600State *s, uint32_t opcode, const uint32_t *p,
                 fprintf(csv, ",0x%x,%08x:%08x:%08x:%08x:%08x,0x%x,%u,%08x:%08x:%08x:%08x,0x%x\n", kc, w[0], w[1], w[2], w[3], w[4],
                         r600_rd(s, 0x28808), (r600_rd(s, 0x28808) >> 4) & 7, r600_rd(s, 0x28120), r600_rd(s, 0x28124), r600_rd(s, 0x28128), r600_rd(s, 0x2812c),
                         r600_rd(s, 0x28238));
+                fseek(csv, -1, SEEK_CUR);
+                fprintf(csv, ",%08x:%08x:%08x:%08x\n", r600_rd(s, 0x30000), r600_rd(s, 0x30004), r600_rd(s, 0x30008), r600_rd(s, 0x3000c));
             }
             fflush(csv);
         }

@@ -241,13 +241,15 @@ void r600_watch_cpu_page(uint64_t page_off, const char *who)
     }
 }
 
+uint64_t r600_dbg_draws;
+
 void r600_watch_cpu_flush(const char *who)
 {
     static unsigned n, seen;
 
     if (watch_pages && n++ < 500) {
-        qemu_log("r600: WATCH CPU/BAR0 wrote %u pages [0x%" PRIx64 "..0x%" PRIx64 "] seen by %s (flush #%u)\n",
-                 watch_pages, watch_first, watch_last, who, seen);
+        qemu_log("r600: WATCH CPU/BAR0 wrote %u pages [0x%" PRIx64 "..0x%" PRIx64 "] seen by %s (flush #%u) draw#%" PRIu64 "\n",
+                 watch_pages, watch_first, watch_last, who, seen, r600_dbg_draws);
     }
     seen += watch_pages != 0;
     watch_pages = 0;

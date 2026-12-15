@@ -1708,6 +1708,11 @@ static int draw_inner(r600vk *rv, const r600_draw *d)
     uint32_t ccc = DCTX(d, R_CB_COLOR_CONTROL);
     uint32_t fbw = UINT32_MAX, fbh = UINT32_MAX;
 
+    if (FLD(ccc, 4, 3) == 4 || FLD(ccc, 4, 3) == 5) {
+        /* CB EXPAND_COLORS / EXPAND_TEXTURE: materialise fast-clear (CMASK) data; we never keep compressed tiles, so nothing to do */
+        rv_log(rv, 2, "CB special op %u (expand): skipped", FLD(ccc, 4, 3));
+        return 0;
+    }
     if (FLD(ccc, 4, 3) != 0 && RV_ENV("R600VK_SPECIALLOG")) {
         static unsigned nsp;
 
