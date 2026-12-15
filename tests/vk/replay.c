@@ -154,6 +154,16 @@ int main(int argc, char **argv)
             d->context[(0x28244 - R600_CONTEXT_REG_BASE) / 4] = 0;
         } else if (!strcmp(argv[i], "-sync")) {
             dosync = 1;
+        } else if (!strncmp(argv[i], "-tex=", 5)) {
+            unsigned long long a;
+            unsigned w, h, p, m;
+            char out[256];
+
+            if (sscanf(argv[i] + 5, "%llx:%u:%u:%u:%u:%255s", &a, &w, &h, &p, &m, out) == 6) {
+                r600vk_surface su = { .gpu_addr = a, .width = w, .height = h, .pitch_px = p, .bpp = 4, .array_mode = m };
+
+                r600vk_dump_ppm(rv, out, &su, 32);
+            }
         } else if (!strncmp(argv[i], "-n", 2)) {
             loops = atoi(argv[i] + 2);
         } else if (!strcmp(argv[i], "-trilist")) {
@@ -163,10 +173,20 @@ int main(int argc, char **argv)
     if (fillrt) {
         uint64_t cb = (uint64_t)d->context[(0x28040 - R600_CONTEXT_REG_BASE) / 4] << 8;
 
-        memset(vram + cb, 0xaa, 256 * 256 * 4);
-        r600vk_dirty(rv, cb, 256 * 256 * 4);
+        uint64_t fl = 256 * 256 * 4, bl = 0;
+
+        for (int i = 0; i < nblobs; i++) {
+            if (blobs[i].addr == cb) {
+                bl = blobs[i].len;
+            }
+        }
+        if (bl && bl < fl) {
+            fl = bl;
+        }
+        memset(vram + cb, 0xaa, fl);
+        r600vk_dirty(rv, cb, fl);
         if (before) {
-            memset(before, 0xaa, 256 * 256 * 4);
+            memset(before, 0xaa, bl < fl ? bl : fl);
         }
     }
     {

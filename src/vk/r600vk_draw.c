@@ -249,6 +249,15 @@ static rv_shader *shader_get(r600vk *rv, const r600isa_key *key, uint64_t main_a
         if (rv->trace && !ret) {
             char *dis = r600isa_disasm(key->chip, &rd, R600ISA_PROG_MAIN);
 
+            if (key->stage == R600ISA_STAGE_VS && fs_addr) {
+                char *fdis = r600isa_disasm(key->chip, &rd, R600ISA_PROG_FETCH);
+
+                if (fdis) {
+                    rv_log(rv, 2, "fetch shader @%#" PRIx64 ":\n%s", fs_addr, fdis);
+                    free(fdis);
+                }
+            }
+
             if (dis) {
                 rv_log(rv, 2, "shader %s @%#" PRIx64 " (id %" PRIu64 "):\n%s", key->stage == R600ISA_STAGE_PS ? "PS" : "VS",
                        main_addr, slot->id, dis);
@@ -1057,7 +1066,7 @@ static int get_texture_real(r600vk *rv, const r600_draw *d, uint32_t res_id, rv_
 
 static int get_texture(r600vk *rv, const r600_draw *d, uint32_t res_id, rv_surf **out, bool *tmp)
 {
-    if (get_texture_real(rv, d, res_id, out, tmp) == 0) {
+    if ((!getenv("R600VK_TEXKILL") || !((strtoul(getenv("R600VK_TEXKILL"), NULL, 0) >> (res_id % 16)) & 1)) && get_texture_real(rv, d, res_id, out, tmp) == 0) {
         return 0;
     }
     *tmp = false;
