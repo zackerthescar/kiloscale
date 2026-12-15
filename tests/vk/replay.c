@@ -212,7 +212,7 @@ int main(int argc, char **argv)
         uint64_t cb = (uint64_t)d->context[(0x28040 - R600_CONTEXT_REG_BASE) / 4] << 8;
 
         if (fo) {
-            fwrite(vram + cb, 1, 1 << 20, fo);
+            fwrite(vram + cb, 1, getenv("REPLAY_RTLEN") ? strtoull(getenv("REPLAY_RTLEN"), NULL, 0) : (1 << 20), fo);
             fclose(fo);
         }
     }

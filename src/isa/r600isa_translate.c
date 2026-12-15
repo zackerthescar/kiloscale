@@ -1717,6 +1717,13 @@ static void emit_tex(tctx *c, const r600isa_tex *t, uint32_t cond)
                         }
                     }
                 }
+                if (dim == R600ISA_DIM_2D && t->coord_type[1] && kidx < 16) {
+                    /* the renderer may hold a shortened copy of a huge linear texture: rescale normalized t */
+                    uint32_t va = c_u64_add_off(c, c->di_base, offsetof(r600_drawinfo, tex_vscale_m1) + (stage_idx(c) * 16 + kidx) * 4);
+                    uint32_t fac = fop2(c, SPV_OP_FAdd, c->c_f32_1, f_of(c, load_u32_at(c, va)));
+
+                    ccomp[1] = fop2(c, SPV_OP_FMul, ccomp[1], fac);
+                }
             }
             if (dim == R600ISA_DIM_1D) {
                 coord = ccomp[0];

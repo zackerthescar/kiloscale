@@ -1010,6 +1010,24 @@ static void fill_stage_drawinfo(r600vk *rv, const r600_draw *d, r600_drawinfo_st
             } else {
                 st->vtx[i].addr = resolve_buffer_ex(rv, base, size, need ? (4u << 20) : (16u << 10), &eff);
             }
+            if (getenv("R600VK_VBOLOG") && need && size >= (512u << 10)) {
+                static uint64_t lastb[16];
+                static unsigned nlog;
+
+                if (lastb[i] != base && nlog++ < 400) {
+                    lastb[i] = base;
+                    float v3[3] = { 0 };
+                    uint64_t vo, vc;
+
+                    if (stride == 12 && rv_vram_off(rv, base, &vo, &vc)) {
+                        rv_flush_range(rv, vo, size < vc ? size : vc);
+                        memcpy(v3, (const uint8_t *)rv->host.vram + vo + rv->cur_vmin * 12, 12);
+                    }
+                    rv_log(rv, 0, "VBOLOG draw %" PRIu64 " stage %d stream %d vram base %#" PRIx64 " snapsize %#" PRIx64 " fullsize %#x stride %u vmin %" PRIu64 " vbound %" PRIu64 " v[vmin]=(%g,%g,%g |%g|)",
+                           rv->draw_seq, (int)stage, i, base, size, res[1] + 1, stride, rv->cur_vmin, rv->cur_vbound, v3[0], v3[1], v3[2],
+                           sqrtf(v3[0] * v3[0] + v3[1] * v3[1] + v3[2] * v3[2]));
+                }
+            }
         }
         st->vtx[i].size = st->vtx[i].addr ? eff : 0;
         st->vtx[i].stride = FLD(res[2], 8, 11);
@@ -1470,6 +1488,7 @@ static int get_texture_real(r600vk *rv, const r600_draw *d, uint32_t res_id, rv_
     uint32_t dim = FLD(res[0], 0, 3);
 
     *tmp = false;
+    rv->cur_tex_vscale = 1.0f;
     if (dim == 6 || dim == 7) {
         dim = 1;                        /* 2D MSAA / reserved: sampled as plain single-sample 2D (LD/resolve copies) */
     }
@@ -1492,7 +1511,10 @@ static int get_texture_real(r600vk *rv, const r600_draw *d, uint32_t res_id, rv_
     if (FLD(res[0], 3, 4) <= 1 && rv->cur_fbh && (uint64_t)rq.key.pitch_px * rq.key.h * f.bpp > (64u << 20)) {
         /* a gigantic linear 'texture' used as a data array (LD with small coordinates): only the rows the draw can
          * address matter - bound them by the render target's extent */
-        rq.key.h = rq.key.h > rv->cur_fbh ? rv->cur_fbh : rq.key.h;
+        if (rq.key.h > rv->cur_fbh) {
+            rv->cur_tex_vscale = (float)rq.key.h / (float)rv->cur_fbh;   /* normalized t must still span the declared height */
+            rq.key.h = rv->cur_fbh;
+        }
     }
     rq.key.array_mode = FLD(res[0], 3, 4);
     rq.key.vkfmt = f.vk;
@@ -1650,7 +1672,8 @@ static bool vtx_bbox(r600vk *rv, const r600_draw *d, uint32_t *mx, uint32_t *my)
     uint32_t stride = FLD(res[2], 8, 11), n, first;
     float fx = 0, fy = 0;
 
-    if (FLD(res[6], 30, 2) != 3 || stride < 8 || !bound) {
+    if (FLD(res[6], 30, 2) != 3 || stride < 8 || !bound || !DCTX(d, R_SQ_PGM_START_FS)) {
+        /* no fetch shader: the VS takes its corners from constants indexed by vertex id (any vertex resource is stale) */
         return vtx_bbox_consts(d, mx, my);
     }
     base = res[0] | ((uint64_t)FLD(res[2], 0, 8) << 32);
@@ -2110,6 +2133,11 @@ have_extent:;
     }
 
     PM(4);
+    float tex_vscale[2][16];
+
+    for (int q_ = 0; q_ < 32; q_++) {
+        tex_vscale[q_ / 16][q_ % 16] = 1.0f;
+    }
     /* ---- textures ---- */
     rv_surf *tex_s[2][R600ISA_MAX_BINDINGS] = { { 0 } };
     VkSampler samp_s[2][R600ISA_MAX_BINDINGS] = { { 0 } };
@@ -2125,9 +2153,15 @@ have_extent:;
             bool tmp;
 
             if (b->kind == R600ISA_BIND_TEXTURE) {
+                if (b->hw_slot < 16) {
+                    rv->cur_tex_vscale = 1.0f;
+                }
                 if (get_texture(rv, d, first + b->hw_slot, &tex_s[s][i], &tmp)) {
                     rv_log(rv, 1, "texture resource %u unsupported/invalid", first + b->hw_slot);
                     return -6;
+                }
+                if (b->hw_slot < 16) {
+                    tex_vscale[s][b->hw_slot] = rv->cur_tex_vscale;
                 }
             } else {
                 samp_s[s][i] = sampler_get(rv, d->sampler[stg][b->hw_slot % R600_SAMPLERS_PER_STAGE],
@@ -2140,6 +2174,61 @@ have_extent:;
     }
 
     PM(5);
+    if (getenv("R600VK_COPYCHECK") && d->prim_type == R600_PT_RECTLIST) {
+        const uint32_t *r0 = r600_res_c(d, R600_RES_PS_FIRST);
+        uint64_t sb = (uint64_t)r0[2] << 8;
+        uint64_t N = strtoull(getenv("R600VK_COPYCHECK"), NULL, 0), V = 120471;
+        static unsigned ncc;
+
+        if (FLD(r0[6], 30, 2) == 2 && sb >= 0x10000000ull && (FLD(r0[0], 8, 11) + 1) * 8 >= 4096 && ncc++ < 200) {
+            char line[2048];
+            int n = snprintf(line, sizeof(line), "COPYCHECK draw %" PRIu64 " src gart %#" PRIx64 " pitch %u rt %#" PRIx64 " fb %ux%u:", rv->draw_seq, sb, (FLD(r0[0], 8, 11) + 1) * 8,
+                             (uint64_t)DCTX(d, R_CB_COLOR0_BASE) << 8, (unsigned)fbw, (unsigned)fbh);
+            {
+                const float *vpf2 = (const float *)&DCTX(d, R_PA_CL_VPORT_XSCALE);
+
+                n += snprintf(line + n, sizeof(line) - n, " [winBR %#x genBR %#x scrBR %#x winTL %#x vp %g %g %g %g vte %#x size %#x]", DCTX(d, R_PA_SC_WIN_SCISSOR_BR), DCTX(d, R_PA_SC_GEN_SCISSOR_BR),
+                              DCTX(d, R_PA_SC_SCREEN_BR), DCTX(d, 0x28204u), vpf2[0], vpf2[1], vpf2[2], vpf2[3], DCTX(d, R_PA_CL_VTE_CNTL), DCTX(d, R_CB_COLOR0_SIZE));
+            }
+            {
+                const uint32_t *fr = r600_res_c(d, R600_RES_FS_FIRST);
+                uint64_t fb_ = fr[0] | ((uint64_t)FLD(fr[2], 0, 8) << 32);
+                uint32_t fs_ = FLD(fr[2], 8, 11);
+
+                n += snprintf(line + n, sizeof(line) - n, " [fs0 type %u base %#" PRIx64 " stride %u size %u n %u:", FLD(fr[6], 30, 2), fb_, fs_, fr[1] + 1, d->num_indices);
+                for (int q = 0; q < 4 && fs_; q++) {
+                    float xy[2] = { 0, 0 };
+
+                    if (rv_read_gpu(rv, fb_ + (uint64_t)q * fs_, xy, 8)) {
+                        n += snprintf(line + n, sizeof(line) - n, " (%g,%g)", xy[0], xy[1]);
+                    }
+                }
+                n += snprintf(line + n, sizeof(line) - n, "] C4..7=");
+                for (int q = 4; q < 8; q++) {
+                    const float *cq = (const float *)d->alu_const[1];
+
+                    n += snprintf(line + n, sizeof(line) - n, "(%g,%g)", cq[q * 4], cq[q * 4 + 1]);
+                }
+                n += snprintf(line + n, sizeof(line) - n, " C0..3=");
+                for (int q = 0; q < 4; q++) {
+                    const float *cq = (const float *)d->alu_const[1];
+
+                    n += snprintf(line + n, sizeof(line) - n, "(%g,%g)", cq[q * 4], cq[q * 4 + 1]);
+                }
+            }
+            for (int vv = 0; vv < 2; vv++) {
+                V = vv ? 96417 : 120471;
+                for (int k = 0; k < 4; k++) {
+                    float v[3] = { 0 };
+
+                    if (rv_read_gpu(rv, sb + (uint64_t)k * 12 * N + V * 12, v, 12)) {
+                        n += snprintf(line + n, sizeof(line) - n, " v%u.A%d=(%g,%g,%g |%g|)", (unsigned)V, k, v[0], v[1], v[2], sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]));
+                    }
+                }
+            }
+            rv_log(rv, 0, "%s", line);
+        }
+    }
     /* ---- draw info + indices ---- */
     {
         void *p;
@@ -2155,6 +2244,11 @@ have_extent:;
         di->base_vertex = DCTX(d, R_VGT_INDX_OFFSET);
         di->start_instance = d->start_instance;
         di->alpha_ref = u2f(DCTX(d, R_SX_ALPHA_REF));
+        for (int q_ = 0; q_ < 16; q_++) {
+            di->tex_vscale_m1[R600_STAGE_VS][q_] = tex_vscale[0][q_] - 1.0f;
+            di->tex_vscale_m1[R600_STAGE_PS][q_] = tex_vscale[1][q_] - 1.0f;
+            di->tex_vscale_m1[R600_STAGE_GS][q_] = 0.0f;
+        }
         /* viewport_xform = {xscale, xoff, yscale, yoff, zscale, zoff}; disabled axes: scale=1, off=0
          * (window-space VS output, see viewport setup below). */
         {
@@ -2758,9 +2852,15 @@ static void capture_draw(r600vk *rv, const r600_draw *d)
         if (ty == 3) {
             cap_blob(rv, f, res[0] | ((uint64_t)FLD(res[2], 0, 8) << 32), (uint64_t)res[1] + 1);
         } else if (ty == 2) {
-            uint64_t pitch = (FLD(res[0], 8, 11) + 1) * 8, h = FLD(res[1], 0, 13) + 1;
+            uint64_t pitch = (FLD(res[0], 8, 11) + 1) * 8, h = FLD(res[1], 0, 13) + 1, bytes;
+            rv_fmt tf;
+            uint32_t tbpp = rv_tex_format(FLD(res[1], 26, 6), FLD(res[4], 8, 2), FLD(res[4], 0, 2) == 1, FLD(res[4], 11, 1), &tf) ? tf.bpp : 4;
 
-            cap_blob(rv, f, (uint64_t)res[2] << 8, pitch * ((h + 31) & ~31ull) * 4);
+            bytes = pitch * ((h + 31) & ~31ull) * tbpp;
+            if (bytes > (64u << 20)) {
+                bytes = 64u << 20;          /* huge 'unbounded' linear data textures: the first 64 MiB (rows the draw can address) */
+            }
+            cap_blob(rv, f, (uint64_t)res[2] << 8, bytes);
         }
     }
     if (d->kind == R600_DRAW_INDEXED) {
