@@ -324,6 +324,7 @@ static void snapshot_state(R600State *s, r600_draw *d, uint32_t kind,
         memcpy(d->resource[i], &s->regs[(R600_RESOURCE_BASE + i * 0x1c) / 4],
                7 * sizeof(uint32_t));
     }
+    d->draw_serial = s->draws;
     d->base_vtx_loc = r600_rd(s, 0x3cff0);
     d->start_instance = r600_rd(s, 0x3cff4);
     for (i = 0; i < 3; i++) {
@@ -504,6 +505,95 @@ static void do_draw(R600State *s, uint32_t opcode, const uint32_t *p,
                      r600_rd(s, R600_RESOURCE_BASE + 12), r600_rd(s, R600_RESOURCE_BASE + 16), r600_rd(s, R600_RESOURCE_BASE + 20),
                      r600_rd(s, R600_RESOURCE_BASE + 24), r600_rd(s, R600_SAMPLER_BASE), r600_rd(s, R600_SAMPLER_BASE + 4),
                      r600_rd(s, R600_SAMPLER_BASE + 8), r600_rd(s, 0x2843c), r600_rd(s, 0x28440), r600_rd(s, 0x28444), r600_rd(s, 0x28448));
+        }
+    }
+    {
+        static int delay_us = -1;
+
+        if (delay_us < 0) {
+            const char *e = getenv("R600_DRAW_DELAY_US");
+
+            delay_us = e ? atoi(e) : 0;
+        }
+        if (delay_us) {
+            g_usleep(delay_us);         /* experiment: give a guest that is still writing constants time to finish */
+        }
+    }
+    {
+        static FILE *csv;
+        static bool csv_init;
+
+        if (!csv_init) {
+            const char *p = getenv("R600_DRAWCSV");
+
+            csv_init = true;
+            if (p) {
+                csv = fopen(p, "w");
+                if (csv) {
+                    fprintf(csv, "draw,prim,n,vte,vpx_s,vpx_o,vpy_s,vpy_o,pgm_vs,pgm_ps,pgm_fs,kc_vs0,kc_ps0,cb0_base,cb0_size,cb0_info,res0_base,vgt_prim_reg,kc_vs15_addr,kc_vs15_dw0_4_8_12_16,\n");
+                }
+            }
+        }
+        if (csv) {
+            static uint32_t pvb, pvsz, pvw[64], pvdraw;
+            uint32_t vb = r600_rd(s, R600_RESOURCE_BASE + 320 * 0x1c), vsz = r600_rd(s, R600_RESOURCE_BASE + 320 * 0x1c + 4) + 1;
+            uint32_t vw[64] = { 0 };
+
+            if (pvb) {
+                uint32_t nw[64] = { 0 };
+
+                r600_gpu_read(s, pvb, nw, MIN(pvsz, 256u));
+                if (memcmp(nw, pvw, MIN(pvsz, 256u))) {
+                    qemu_log("r600: VCHANGED draw#%u vb 0x%x changed after draw: old %08x %08x %08x %08x new %08x %08x %08x %08x (seen draw#%" PRIu64 ")\n",
+                             pvdraw, pvb, pvw[0], pvw[1], pvw[2], pvw[3], nw[0], nw[1], nw[2], nw[3], s->draws);
+                }
+            }
+            if (vb && vsz <= 256) {
+                r600_gpu_read(s, vb, vw, vsz);
+                qemu_log("r600: VBDUMP draw#%" PRIu64 " res320 base 0x%x size %u: %08x %08x %08x %08x %08x %08x %08x %08x | %08x %08x %08x %08x %08x %08x %08x %08x\n", s->draws, vb, vsz,
+                         vw[0], vw[1], vw[2], vw[3], vw[4], vw[5], vw[6], vw[7], vw[8], vw[9], vw[10], vw[11], vw[12], vw[13], vw[14], vw[15]);
+                pvb = vb; pvsz = vsz; pvdraw = s->draws; memcpy(pvw, vw, sizeof(vw));
+            } else {
+                pvb = 0;
+            }
+            fprintf(csv, "%" PRIu64 ",%u,%u,0x%x,0x%x,0x%x,0x%x,0x%x,0x%x,0x%x,0x%x,0x%x,0x%x,0x%x,0x%x,0x%x,0x%x,%u\n", s->draws, d->prim_type, count,
+                    r600_rd(s, 0x28818), r600_rd(s, 0x2843c), r600_rd(s, 0x28444), r600_rd(s, 0x28440), r600_rd(s, 0x28448),
+                    r600_rd(s, 0x28858), r600_rd(s, 0x28840), r600_rd(s, 0x28894), r600_rd(s, 0x28980), r600_rd(s, 0x28940),
+                    r600_rd(s, 0x28040), r600_rd(s, 0x28060), r600_rd(s, 0x280a0), r600_rd(s, R600_RESOURCE_BASE + 8), r600_rd(s, 0x8958));
+            {
+                static uint32_t pkc, pw[16], pdraw;
+                uint32_t kc = r600_rd(s, 0x289bc), w[5] = { 0 };
+
+                if (pkc) {
+                    uint32_t nw[16] = { 0 };
+
+                    r600_gpu_read(s, (uint64_t)pkc << 8, nw, 64);
+                    if (memcmp(nw, pw, 64)) {
+                        qemu_log("r600: KCHANGED draw#%u kc 0x%x changed after the draw: old %08x %08x %08x %08x %08x.. new %08x %08x %08x %08x %08x.. (seen at draw#%" PRIu64 ")\n",
+                                 pdraw, pkc << 8, pw[0], pw[1], pw[2], pw[3], pw[4], nw[0], nw[1], nw[2], nw[3], nw[4], s->draws);
+                    }
+                }
+
+                if (kc) {
+                    r600_gpu_read(s, (uint64_t)kc << 8, w, 20);
+                    pkc = kc; pdraw = s->draws; r600_gpu_read(s, (uint64_t)kc << 8, pw, 64);
+                } else {
+                    pkc = 0;
+                }
+                fseek(csv, -1, SEEK_CUR);
+                fprintf(csv, ",0x%x,%08x:%08x:%08x:%08x:%08x\n", kc, w[0], w[1], w[2], w[3], w[4]);
+            }
+            fflush(csv);
+        }
+    }
+    if (getenv("R600_REGWATCH")) {
+        static uint32_t last_vte = ~0u;
+        uint32_t vte = r600_rd(s, 0x28818);
+
+        if (vte != last_vte || getenv("R600_REGWATCH_ALLDRAWS") || (s->draws % 500) == 0 || (d->prim_type == 17 && (vte & 0x3c0) != 0x300 && getenv("R600_REGWATCH_ALL17"))) {
+            qemu_log("r600: REGWATCH draw #%" PRIu64 " prim=%u n=%u VTE=0x%x vp x=%08x/%08x y=%08x/%08x cb0=0x%x\n", s->draws, d->prim_type, count,
+                     vte, r600_rd(s, 0x2843c), r600_rd(s, 0x28440), r600_rd(s, 0x28444), r600_rd(s, 0x28448), r600_rd(s, 0x28040));
+            last_vte = vte;
         }
     }
     rv_push_dirty(s);

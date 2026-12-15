@@ -91,6 +91,7 @@ typedef struct r600_draw {
     /* SET_CTL_CONST: SQ_VTX_BASE_VTX_LOC (0x3cff0) / SQ_VTX_START_INST_LOC (0x3cff4) */
     uint32_t base_vtx_loc;
     uint32_t start_instance;
+    uint64_t draw_serial;               /* device draw counter (debug: matches R600_DRAWCSV rows); 0 if unset */
 } r600_draw;
 
 static inline uint32_t *r600_res(r600_draw *d, uint32_t id)

@@ -102,10 +102,30 @@ static const uint32_t cp_block_base[8] = {
     0x8000, 0x28000, 0x30000, 0x3e380, 0x3e200, 0x38000, 0x3c000, 0x3cff0,
 };
 
+static const char *cp_src = "set";      /* debug: which packet kind drives cp_set_regs (R600_REGWATCH) */
+
 static void cp_set_regs(R600State *s, uint32_t base, const uint32_t *v,
                         uint32_t n, bool via_mmio)
 {
     uint32_t i;
+    static int rw = -1;
+
+    if (rw < 0) {
+        rw = getenv("R600_REGWATCH") != NULL;
+    }
+    if (getenv("R600_PKTLOG")) {
+        qemu_log("r600: PKTLOG %s reg 0x%05x n=%u v0=%08x draw#%" PRIu64 "\n", cp_src, base, n, n ? v[0] : 0, s->draws);
+    }
+    if (rw) {
+        for (i = 0; i < n; i++) {
+            uint32_t reg = base + 4 * i;
+
+            if (reg == 0x28818 || (reg >= 0x2843c && reg <= 0x28450)) {
+                qemu_log("r600: REGWATCH %s reg 0x%05x = 0x%08x (old 0x%08x) shadow_on=%d draw#%" PRIu64 "\n", cp_src, reg, v[i],
+                         r600_rd(s, reg), s->cp_shadow_on, s->draws);
+            }
+        }
+    }
 
     /* CP state shadow: while shadowing is on, register writes are mirrored into the context
      * image that the LOAD_* packets (context switch) restore from */
@@ -272,9 +292,20 @@ static void cp_load_regs(CpExec *x, uint32_t op, const uint32_t *p, uint32_t cnt
         return;
     }
     if (!s->cp_load_on) {
+        if (getenv("R600_REGWATCH")) {
+            qemu_log("r600: REGWATCH LOADPKT op 0x%x IGNORED (load_on=0) draw#%" PRIu64 "\n", op, s->draws);
+        }
         return;
     }
     addr = gpu64(p[0] & ~3u, p[1] & 0xff);
+    if (getenv("R600_REGWATCH")) {
+        qemu_log("r600: REGWATCH LOADPKT op 0x%x addr 0x%" PRIx64 " load_on=%d shadow_on=%d ranges:", op, addr, s->cp_load_on, s->cp_shadow_on);
+        for (uint32_t k = 2; k + 1 < cnt; k += 2) {
+            qemu_log(" (0x%x,%u)", p[k], p[k + 1] & 0xfffff);
+        }
+        qemu_log(" draw#%" PRIu64 "\n", s->draws);
+    }
+    cp_src = "LOAD";
     s->cp_shadow_base[blk] = addr;
     s->cp_shadow_valid |= 1u << blk;
     for (uint32_t k = 2; k + 1 < cnt; k += 2) {
@@ -303,6 +334,7 @@ static void cp_load_regs(CpExec *x, uint32_t op, const uint32_t *p, uint32_t cnt
             done += chunk;
         }
     }
+    cp_src = "set";
 }
 
 static bool cp_poll_cmp(uint32_t func, uint32_t val, uint32_t ref)
@@ -660,6 +692,9 @@ static void cp_exec_pkt3(CpExec *x, uint32_t op, const uint32_t *p,
     switch (op) {
     case R6_PACKET3_CONTEXT_CONTROL:
         cp_log_pkt(s, "CONTEXT_CONTROL", op, p, cnt, NULL);
+        if (getenv("R600_REGWATCH")) {
+            qemu_log("r600: REGWATCH CONTEXT_CONTROL %08x %08x (cnt %u) draw#%" PRIu64 "\n", p[0], cnt > 1 ? p[1] : 0, cnt, s->draws);
+        }
         if (cnt >= 2) {
             /* {load control, shadow control}: bit 31 = enable, low bits select blocks */
             s->cp_load_on = (p[0] & 0x80000000u) && (p[0] & 0xff);
@@ -724,6 +759,36 @@ static void cp_exec_pkt3(CpExec *x, uint32_t op, const uint32_t *p,
                     }
                     qemu_log("\n");
                 }
+            }
+            if (getenv("R600_REGWATCH") && x->left) {
+                uint32_t k = 0, m = MIN(n, x->left), ndraw = 0, nvte = 0, nset = 0;
+
+                while (k < m) {
+                    uint32_t hh = x->next[k];
+
+                    if (PKT_TYPE(hh) == 3) {
+                        uint32_t o = PKT3_OP(hh);
+
+                        if (o == 0x2d || o == 0x2e || o == 0x27 || o == 0x2a || o == 0x2b) {
+                            ndraw++;
+                        }
+                        if (o == R6_PACKET3_SET_CONTEXT_REG && k + 1 < m) {
+                            uint32_t r0 = 0x28000 + (x->next[k + 1] << 2), nn = PKT_COUNT(hh);
+
+                            nset++;
+                            if (r0 <= 0x28818 && 0x28818 < r0 + 4 * nn) {
+                                nvte++;
+                            }
+                        }
+                        k += PKT_COUNT(hh) + 2;
+                    } else if (PKT_TYPE(hh) == 0) {
+                        k += PKT_COUNT(hh) + 2;
+                    } else {
+                        k++;
+                    }
+                }
+                qemu_log("r600: REGWATCH PRED_EXEC mask=%02x count=%u %s: draws=%u setctx=%u setVTE=%u draw#%" PRIu64 "\n", mask, n,
+                         (mask && !(mask & 1) && !return_all_masks) ? "SKIPPED" : "executed", ndraw, nset, nvte, s->draws);
             }
             if (mask && !(mask & 1) && !return_all_masks) {
                 x->skip = n;
@@ -815,6 +880,9 @@ static void cp_exec_pkt3(CpExec *x, uint32_t op, const uint32_t *p,
             R600FenceOp op = { .kind = R600_FENCE_MEM };
 
             op.addr = gpu64(p[0] & ~3u, p[1]);
+            if (getenv("R600_REGWATCH")) {
+                qemu_log("r600: REGWATCH MEM_WRITE addr 0x%" PRIx64 " sel18=%d data=%08x %08x draw#%" PRIu64 "\n", op.addr, !!(p[1] & (1u << 18)), p[2], p[3], s->draws);
+            }
             if (p[1] & (1u << 18)) {
                 op.nbytes = 4;
                 op.value = p[2];

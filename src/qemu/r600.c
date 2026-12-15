@@ -349,6 +349,9 @@ void r600_reg_write(R600State *s, uint32_t off, uint32_t val)
 /* Writes issued by the CP (PM4) go through the same path. */
 void r600_reg_write_cp(R600State *s, uint32_t off, uint32_t val)
 {
+    if ((off == 0x28818 || (off >= 0x2843c && off <= 0x28450)) && getenv("R600_REGWATCH")) {
+        qemu_log("r600: REGWATCH mmio/type0 reg 0x%05x = 0x%08x draw#%" PRIu64 "\n", off, val, s->draws);
+    }
     r600_reg_write(s, off, val);
 }
 

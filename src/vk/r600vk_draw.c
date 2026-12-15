@@ -2744,6 +2744,8 @@ static void capture_draw(r600vk *rv, const r600_draw *d)
     uint32_t hdr[4] = { R6CAP_MAGIC, 1, sizeof(*d), np | nb << 8 | (gsz / 256) << 16 };
 
     snprintf(path, sizeof(path), "%s/cap%03u.r6cap", rv->capture_dir, rv->capture_count++);
+    rv_log(rv, 0, "CAPTURE %s device_draw=%" PRIu64 " prim=%u n=%u vs=%#x ps=%#x fs=%#x cb0=%#x vte=%#x", path, d->draw_serial, d->prim_type, d->num_indices,
+           DCTX(d, R_SQ_PGM_START_VS) << 8, DCTX(d, R_SQ_PGM_START_PS) << 8, DCTX(d, R_SQ_PGM_START_FS) << 8, DCTX(d, R_CB_COLOR0_BASE) << 8, DCTX(d, R_PA_CL_VTE_CNTL));
     f = fopen(path, "wb");
     if (!f) {
         return;
@@ -2916,6 +2918,12 @@ static int r600vk_draw_inner2(r600vk *rv, const r600_draw *d)
                 want = FLD(r600_res_c(d, R600_RES_PS_FIRST)[1], 26, 6) == strtoul(RV_ENV("R600VK_CAPTURE_TEXFMT"), NULL, 0);
             }
             want = want && rv->cap_match++ >= rv->cap_skip;
+        } else if (RV_ENV("R600VK_CAPTURE_KC15")) {
+            /* draws whose VS constant buffer 15 starts with KC0.x == <value> (e.g. 640 = the Core Image 'identity' layout) */
+            float kc[8] = { 0 };
+            uint64_t kb = (uint64_t)DCTX(d, 0x28980u + 4 * 15) << 8;
+
+            want = kb && rv_read_gpu(rv, kb, kc, sizeof(kc)) && kc[0] == strtof(RV_ENV("R600VK_CAPTURE_KC15"), NULL) && kc[4] == 1.0f && rv->cap_match++ >= rv->cap_skip;
         } else if (RV_ENV("R600VK_CAPTURE_PSMIN")) {
             /* draws whose pixel shader lives at/above this address (e.g. runtime-generated GART programs) */
             want = ((uint64_t)DCTX(d, R_SQ_PGM_START_PS) << 8) >= strtoull(RV_ENV("R600VK_CAPTURE_PSMIN"), NULL, 16) && rv->cap_match++ >= rv->cap_skip;

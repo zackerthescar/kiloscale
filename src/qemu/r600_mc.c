@@ -287,7 +287,21 @@ static bool r600_gpu_rw(R600State *s, uint64_t gpu_addr, void *buf, size_t len,
                         bool is_write)
 {
     uint8_t *p = buf;
+    static uint64_t gw_lo, gw_len;
+    static bool gw_init;
 
+    if (!gw_init) {
+        const char *w = getenv("R600_GARTWATCH");
+
+        gw_init = true;
+        if (w && sscanf(w, "%" SCNx64 ",%" SCNx64, &gw_lo, &gw_len) != 2) {
+            gw_len = 0;
+        }
+    }
+    if (gw_len && gpu_addr < gw_lo + gw_len && gpu_addr + len > gw_lo) {
+        qemu_log("r600: GARTWATCH %s gpu 0x%" PRIx64 "+0x%zx draw#%" PRIu64 " ctx=%s first=%08x\n", is_write ? "WRITE" : "read", gpu_addr, len, s->draws,
+                 is_write ? "write" : "read", len >= 4 ? ldl_le_p(buf) : 0);
+    }
     while (len) {
         uint64_t addr;
         bool is_vram;
