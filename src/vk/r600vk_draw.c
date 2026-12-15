@@ -398,7 +398,7 @@ static uint32_t build_indices(r600vk *rv, const r600_draw *d, const prim_info *p
         return 0;
     }
     /* source indices */
-    idx = malloc((uint64_t)(n ? n : 1) * 4);
+    idx = calloc((uint64_t)(n ? n : 1), 4);
     if (!idx) {
         return 0;
     }
@@ -407,7 +407,14 @@ static uint32_t build_indices(r600vk *rv, const r600_draw *d, const prim_info *p
             idx[i] = i;
         }
     } else if (d->kind == R600_DRAW_IMMD) {
-        for (uint32_t i = 0; i < n && i < d->num_imm_indices * (d->index_size == 16 ? 2u : 1u); i++) {
+        if (!d->imm_indices || d->num_imm_indices * (d->index_size == 16 ? 2u : 1u) < n) {
+            static unsigned nshort;
+
+            if (nshort++ < 40) {
+                rv_log(rv, 0, "IMMD indices short: n=%u dwords=%u size=%u ptr=%d", n, d->num_imm_indices, d->index_size, d->imm_indices != NULL);
+            }
+        }
+        for (uint32_t i = 0; d->imm_indices && i < n && i < d->num_imm_indices * (d->index_size == 16 ? 2u : 1u); i++) {
             idx[i] = d->index_size == 16 ?
                      ((const uint16_t *)d->imm_indices)[i] : d->imm_indices[i];
         }
@@ -643,7 +650,8 @@ static rv_pipe *pipe_get(r600vk *rv, const rv_pipe_key *key, rv_shader *vs, rv_s
         .depthWriteEnable = key->depth_fmt && (dc & 4) ? VK_TRUE : VK_FALSE,
         /* EQUAL (second pass after a depth pre-pass) is not bit-exact across differently compiled vertex shaders on a host GPU:
          * accept anything not behind the pre-pass depth instead */
-        .depthCompareOp = (FLD(dc, 4, 3) == 2 && getenv("R600VK_EQUAL_AS_LEQUAL")) ? VK_COMPARE_OP_LESS_OR_EQUAL : (VkCompareOp)FLD(dc, 4, 3),
+        .depthCompareOp = (FLD(dc, 4, 3) == 2 && getenv("R600VK_EQUAL_AS_ALWAYS")) ? VK_COMPARE_OP_ALWAYS :
+                          (FLD(dc, 4, 3) == 2 && getenv("R600VK_EQUAL_AS_LEQUAL")) ? VK_COMPARE_OP_LESS_OR_EQUAL : (VkCompareOp)FLD(dc, 4, 3),
         .stencilTestEnable = has_stencil && (dc & 1) ? VK_TRUE : VK_FALSE,
         .front = sf, .back = sb, .maxDepthBounds = 1.0f,
     };
@@ -813,8 +821,9 @@ static uint64_t resolve_buffer_ex(r600vk *rv, uint64_t gpu_addr, uint64_t size, 
         *eff_size = (uint32_t)size;
         return a;
     }
-    if (size > (8u << 20)) {
-        size = 8u << 20;
+    if (size > (48u << 20)) {
+        rv_log(rv, 1, "GART buffer %#" PRIx64 " of %" PRIu64 " bytes truncated to 48 MiB", gpu_addr, size);
+        size = 48u << 20;
     }
     a = rv_up_alloc(rv, size, 256, &p);
     if (!a || !rv->host.read_gpu_mem ||
@@ -1294,17 +1303,19 @@ static int get_texture_bc(r600vk *rv, const r600_draw *d, const uint32_t *res, u
     if (getenv("R600VK_DUMP_BC")) {
         static unsigned nbc;
 
-        if (nbc < 60) {
+        if (nbc < 60 && (layers > 1 || !getenv("R600VK_DUMP_BC_CUBE"))) {
             char pth[512];
             FILE *pf;
 
             snprintf(pth, sizeof(pth), "%s/bc%02u_%ux%u_f%u_m%u_p%u_l%u.ppm", getenv("R600VK_DUMP_BC"), nbc++, w, h, hw, mode, pitch, nlev);
             pf = fopen(pth, "wb");
             if (pf) {
-                fprintf(pf, "P6\n%u %u\n255\n", w, h);
-                for (uint32_t y = 0; y < h; y++) {
-                    for (uint32_t x = 0; x < w; x++) {
-                        fwrite(rgba + ((uint64_t)y * lvr[0].pitch_px + x) * 4, 1, 3, pf);
+                fprintf(pf, "P6\n%u %u\n255\n", w, h * layers);
+                for (uint32_t fc = 0; fc < layers; fc++) {
+                    for (uint32_t y = 0; y < h; y++) {
+                        for (uint32_t x = 0; x < w; x++) {
+                            fwrite(rgba + (uint64_t)fc * lvr[0].slice_size + ((uint64_t)y * lvr[0].pitch_px + x) * 4, 1, 3, pf);
+                        }
                     }
                 }
                 fclose(pf);
@@ -2008,6 +2019,26 @@ have_extent:;
             di->viewport_xform[4] = zs_; di->viewport_xform[5] = zo;
         }
         rv->cur_vbound = getenv("R600VK_NO_VBOUND") ? 0 : draw_vertex_bound(rv, d);
+        if (getenv("R600VK_VTXFMTLOG")) {
+            static uint32_t seen[64];
+            static int nseen;
+
+            for (int s_ = 0; s_ < 16; s_++) {
+                const uint32_t *r_ = r600_res_c(d, R600_RES_FS_FIRST + s_);
+
+                if (FLD(r_[6], 30, 2) == 3) {
+                    uint32_t k_ = (FLD(r_[2], 20, 6) | FLD(r_[2], 26, 2) << 6 | FLD(r_[2], 28, 1) << 8 | FLD(r_[2], 29, 1) << 9 | FLD(r_[2], 30, 2) << 10) | FLD(r_[2], 8, 11) << 12;
+                    int q_;
+
+                    for (q_ = 0; q_ < nseen && seen[q_] != k_; q_++) {
+                    }
+                    if (q_ == nseen && nseen < 64) {
+                        seen[nseen++] = k_;
+                        rv_log(rv, 0, "VTXFMT slot %d fmt=%#x stride=%u word2=%#x", s_, k_ & 0xfff, k_ >> 12, r_[2]);
+                    }
+                }
+            }
+        }
         fill_stage_drawinfo(rv, d, &di->stage[R600_STAGE_PS], R600_STAGE_PS);
         fill_stage_drawinfo(rv, d, &di->stage[R600_STAGE_VS], R600_STAGE_VS);
         if (gs) {
@@ -2724,6 +2755,29 @@ static int r600vk_draw_inner2(r600vk *rv, const r600_draw *d)
         }
     }
     rc = draw_impl(rv, d);
+    if (getenv("R600VK_DUMPCB") && d->struct_size == sizeof(*d) && rc >= 0) {
+        uint32_t sz2 = DCTX(d, R_CB_COLOR0_SIZE);
+        static unsigned seq, ndump;
+        unsigned skip2 = getenv("R600VK_DUMPCB_SKIP") ? (unsigned)strtoul(getenv("R600VK_DUMPCB_SKIP"), NULL, 0) : 0;
+
+        if (((sz2 & 0x3ff) + 1) * 8 == 1024 && ((((sz2 >> 10) & 0xfffff) + 1) * 64 / 1024) == 640 && FLD(DCTX(d, R_CB_COLOR0_INFO), 2, 6) &&
+            DCTX(d, 0x28238u) && seq++ >= skip2 && ndump < 400) {
+            r600vk_surface su = { .gpu_addr = (uint64_t)DCTX(d, R_CB_COLOR0_BASE) << 8, .width = 1024, .height = 640, .pitch_px = 1024,
+                                  .bpp = 4, .array_mode = FLD(DCTX(d, R_CB_COLOR0_INFO), 8, 4) };
+            char pth[512];
+
+            snprintf(pth, sizeof(pth), "%s/cb_%04u.ppm", getenv("R600VK_DUMPCB"), ndump);
+            rv_log(rv, 0, "DUMPCB %u prim=%u n=%u kind=%u ps=%#x vs=%#x blend=%#x zctl=%#x tmask=%#x", ndump, d->prim_type, d->num_indices, d->kind,
+                   DCTX(d, R_SQ_PGM_START_PS) << 8, DCTX(d, R_SQ_PGM_START_VS) << 8, DCTX(d, R_CB_BLEND0_CONTROL), DCTX(d, 0x28800u), DCTX(d, 0x28238u));
+            r600vk_dump_ppm(rv, pth, &su, 32);
+            if (rv->capture_dir && getenv("R600VK_CAPTURE_WITH_DUMP") && d->num_indices >= (unsigned)atoi(getenv("R600VK_CAPTURE_WITH_DUMP")) &&
+                (!getenv("R600VK_CAPTURE_AT") || (ndump >= (unsigned)atoi(getenv("R600VK_CAPTURE_AT")) && ndump < (unsigned)atoi(getenv("R600VK_CAPTURE_AT")) + 8)) && rv->capture_count < rv->capture_max) {
+                rv_log(rv, 0, "DUMPCB %u captured as cap%03u", ndump, rv->capture_count);
+                capture_draw(rv, d);
+            }
+            ndump++;
+        }
+    }
     if (rv->dump_present && getenv("R600VK_DUMP_TEX36") && d->struct_size == sizeof(*d)) {
         const uint32_t *tq = r600_res_c(d, R600_RES_PS_FIRST);
 
