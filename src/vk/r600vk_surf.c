@@ -1286,7 +1286,13 @@ rv_surf *rv_surf_acquire(r600vk *rv, const rv_surf_req *req)
     if (!req->src_override && !req->gart_addr) {
         rv_cpu_sync(rv, req->key.off, bytes);      /* make CPU writes to the source bytes visible first */
     }
-    for (int i = 0; i < RV_MAX_SURFS; i++) {
+    unsigned hslot = (unsigned)(hash_bytes((const uint8_t *)&req->key, sizeof(req->key)) >> 20) & 4095;
+    int hint = rv->surf_hash[hslot];
+
+    if (hint > 0 && hint <= RV_MAX_SURFS && rv->surfs[hint - 1].used && key_equal(&rv->surfs[hint - 1].key, &req->key)) {
+        s = &rv->surfs[hint - 1];
+    }
+    for (int i = 0; !s && i < RV_MAX_SURFS; i++) {
         rv_surf *c = &rv->surfs[i];
 
         if (c->used && key_equal(&c->key, &req->key)) {
@@ -1342,6 +1348,7 @@ rv_surf *rv_surf_acquire(r600vk *rv, const rv_surf_req *req)
         }
     }
     s->stamp = ++rv->stamp;
+    rv->surf_hash[hslot] = (int16_t)(s - rv->surfs + 1);
     if (s->valid && s->hashed && !req->for_write && !s->gpu_dirty && !req->src_override && !rv->nohash &&
         hash_bytes((const uint8_t *)rv->host.vram + s->key.off, s->size) != s->src_hash) {
         /* the bytes changed behind the cache without a dirty notification (unseen writer): re-upload */

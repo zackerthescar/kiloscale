@@ -85,8 +85,6 @@ typedef struct rv_shader {
     uint64_t id;
     int stage;
     uint64_t keyhash, dump_hash;
-    uint64_t vstamp;                    /* rv->draw_seq at the last full validation of the program memory */
-    uint64_t rlo, rhi;                  /* bounding range of the program memory read (VRAM offset or vram_size+GART VA space) */
     r600isa_key key;
     uint64_t addr, fs_addr, copy_addr;
     /* everything the translator read, to validate the entry */
@@ -213,6 +211,7 @@ struct r600vk {
     VkDescriptorPool dpool;
     /* caches */
     rv_surf surfs[RV_MAX_SURFS];
+    int16_t surf_hash[4096];            /* key hash -> surfs[] index hint (validated with key_equal; -1/stale = scan) */
     rv_shader shaders[RV_MAX_SHADERS];
     rv_pipe pipes[RV_MAX_PIPES];
     rv_sampler samplers[RV_MAX_SAMPLERS];

@@ -7,6 +7,9 @@
 #include "r600vk_internal.h"
 #include "r600vk_rect_gs.h"
 
+/* Debug switches are read once per call site (they are constant for the process; getenv() in the draw path is a linear scan). */
+#define RV_ENV(name) ({ static const char *rv_env_v_; static bool rv_env_i_; if (!rv_env_i_) { rv_env_v_ = getenv(name); rv_env_i_ = true; } rv_env_v_; })
+
 /* ---- register addresses used here ---- */
 #define R_DB_DEPTH_SIZE       0x28000u
 #define R_DB_DEPTH_VIEW       0x28004u
@@ -369,7 +372,7 @@ static VkSampler sampler_get(r600vk *rv, const uint32_t w[3], bool compare)
     si.addressModeW = addr_mode(FLD(w[0], 6, 3));
     si.mipLodBias = bias / 64.0f;
     si.minLod = FLD(w[1], 0, 10) / 64.0f;
-    si.maxLod = (mip == 0 || getenv("R600VK_NOMIP")) ? 0.25f : FLD(w[1], 10, 10) / 64.0f;
+    si.maxLod = (mip == 0 || RV_ENV("R600VK_NOMIP")) ? 0.25f : FLD(w[1], 10, 10) / 64.0f;
     if (mip == 0) {
         si.minLod = 0;
     }
@@ -455,7 +458,7 @@ static uint32_t build_indices(r600vk *rv, const r600_draw *d, const prim_info *p
             idx[i] = i;
         }
     } else if (d->kind == R600_DRAW_IMMD) {
-        if (getenv("R600VK_IMMLOG")) {
+        if (RV_ENV("R600VK_IMMLOG")) {
             static unsigned nl_;
 
             if (nl_++ < 60) {
@@ -706,8 +709,8 @@ static rv_pipe *pipe_get(r600vk *rv, const rv_pipe_key *key, rv_shader *vs, rv_s
         .depthWriteEnable = key->depth_fmt && (dc & 4) ? VK_TRUE : VK_FALSE,
         /* EQUAL (second pass after a depth pre-pass) is not bit-exact across differently compiled vertex shaders on a host GPU:
          * accept anything not behind the pre-pass depth instead */
-        .depthCompareOp = (FLD(dc, 4, 3) == 2 && getenv("R600VK_EQUAL_AS_ALWAYS")) ? VK_COMPARE_OP_ALWAYS :
-                          (FLD(dc, 4, 3) == 2 && getenv("R600VK_EQUAL_AS_LEQUAL")) ? VK_COMPARE_OP_LESS_OR_EQUAL : (VkCompareOp)FLD(dc, 4, 3),
+        .depthCompareOp = (FLD(dc, 4, 3) == 2 && RV_ENV("R600VK_EQUAL_AS_ALWAYS")) ? VK_COMPARE_OP_ALWAYS :
+                          (FLD(dc, 4, 3) == 2 && RV_ENV("R600VK_EQUAL_AS_LEQUAL")) ? VK_COMPARE_OP_LESS_OR_EQUAL : (VkCompareOp)FLD(dc, 4, 3),
         .stencilTestEnable = has_stencil && (dc & 1) ? VK_TRUE : VK_FALSE,
         .front = sf, .back = sb, .maxDepthBounds = 1.0f,
     };
@@ -940,7 +943,7 @@ static uint64_t draw_vertex_bound(r600vk *rv, const r600_draw *d)
     if (d->num_instances > maxi + 1) {
         maxi = d->num_instances - 1;        /* per-instance streams are indexed by the instance id */
     }
-    if (d->num_instances <= 1 && mini != UINT64_MAX && !getenv("R600VK_NO_VMIN")) {
+    if (d->num_instances <= 1 && mini != UINT64_MAX && !RV_ENV("R600VK_NO_VMIN")) {
         /* only vertices [min, max] are fetched: the snapshot can skip the leading bytes (address is biased below) */
         rv->cur_vmin = (uint64_t)(base < 0 ? 0 : base) + mini;
     }
@@ -1009,24 +1012,6 @@ static void fill_stage_drawinfo(r600vk *rv, const r600_draw *d, r600_drawinfo_st
                 }
             } else {
                 st->vtx[i].addr = resolve_buffer_ex(rv, base, size, need ? (4u << 20) : (16u << 10), &eff);
-            }
-            if (getenv("R600VK_VBOLOG") && need && size >= (512u << 10)) {
-                static uint64_t lastb[16];
-                static unsigned nlog;
-
-                if (lastb[i] != base && nlog++ < 400) {
-                    lastb[i] = base;
-                    float v3[3] = { 0 };
-                    uint64_t vo, vc;
-
-                    if (stride == 12 && rv_vram_off(rv, base, &vo, &vc)) {
-                        rv_flush_range(rv, vo, size < vc ? size : vc);
-                        memcpy(v3, (const uint8_t *)rv->host.vram + vo + rv->cur_vmin * 12, 12);
-                    }
-                    rv_log(rv, 0, "VBOLOG draw %" PRIu64 " stage %d stream %d vram base %#" PRIx64 " snapsize %#" PRIx64 " fullsize %#x stride %u vmin %" PRIu64 " vbound %" PRIu64 " v[vmin]=(%g,%g,%g |%g|)",
-                           rv->draw_seq, (int)stage, i, base, size, res[1] + 1, stride, rv->cur_vmin, rv->cur_vbound, v3[0], v3[1], v3[2],
-                           sqrtf(v3[0] * v3[0] + v3[1] * v3[1] + v3[2] * v3[2]));
-                }
             }
         }
         st->vtx[i].size = st->vtx[i].addr ? eff : 0;
@@ -1143,7 +1128,7 @@ static int get_texture_real(r600vk *rv, const r600_draw *d, uint32_t res_id, rv_
 
 static int get_texture(r600vk *rv, const r600_draw *d, uint32_t res_id, rv_surf **out, bool *tmp)
 {
-    if ((!getenv("R600VK_TEXKILL") || !((strtoul(getenv("R600VK_TEXKILL"), NULL, 0) >> (res_id % 16)) & 1)) && get_texture_real(rv, d, res_id, out, tmp) == 0) {
+    if ((!RV_ENV("R600VK_TEXKILL") || !((strtoul(RV_ENV("R600VK_TEXKILL"), NULL, 0) >> (res_id % 16)) & 1)) && get_texture_real(rv, d, res_id, out, tmp) == 0) {
         return 0;
     }
     *tmp = false;
@@ -1342,7 +1327,7 @@ static int get_texture_bc(r600vk *rv, const r600_draw *d, const uint32_t *res, u
     rq.key.vkfmt = FLD(res[4], 11, 1) ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
     rq.key.flags = RV_SURF_BCDEC | (hw << 10);
     rq.key.src_bytes = bytes;
-    if (!getenv("R600VK_BC_CPU")) {
+    if (!RV_ENV("R600VK_BC_CPU")) {
         static const VkFormat bcu[5] = { VK_FORMAT_BC1_RGBA_UNORM_BLOCK, VK_FORMAT_BC2_UNORM_BLOCK, VK_FORMAT_BC3_UNORM_BLOCK,
                                          VK_FORMAT_BC4_UNORM_BLOCK, VK_FORMAT_BC5_UNORM_BLOCK };
         static const VkFormat bcs[5] = { VK_FORMAT_BC1_RGBA_SRGB_BLOCK, VK_FORMAT_BC2_SRGB_BLOCK, VK_FORMAT_BC3_SRGB_BLOCK,
@@ -1388,7 +1373,7 @@ static int get_texture_bc(r600vk *rv, const r600_draw *d, const uint32_t *res, u
         *out = rv_surf_acquire(rv, &rq);
         return *out ? 0 : -1;
     }
-    if (getenv("R600VK_BCLOG")) {
+    if (RV_ENV("R600VK_BCLOG")) {
         static unsigned nlog;
 
         if (nlog++ < 3000) {
@@ -1449,14 +1434,14 @@ static int get_texture_bc(r600vk *rv, const r600_draw *d, const uint32_t *res, u
                             rgba + lvr[l].off + (uint64_t)f * lvr[l].slice_size, lvr[l].pitch_px);
         }
     }
-    if (getenv("R600VK_DUMP_BC")) {
+    if (RV_ENV("R600VK_DUMP_BC")) {
         static unsigned nbc;
 
-        if (nbc < 60 && (layers > 1 || !getenv("R600VK_DUMP_BC_CUBE"))) {
+        if (nbc < 60 && (layers > 1 || !RV_ENV("R600VK_DUMP_BC_CUBE"))) {
             char pth[512];
             FILE *pf;
 
-            snprintf(pth, sizeof(pth), "%s/bc%02u_%ux%u_f%u_m%u_p%u_l%u.ppm", getenv("R600VK_DUMP_BC"), nbc++, w, h, hw, mode, pitch, nlev);
+            snprintf(pth, sizeof(pth), "%s/bc%02u_%ux%u_f%u_m%u_p%u_l%u.ppm", RV_ENV("R600VK_DUMP_BC"), nbc++, w, h, hw, mode, pitch, nlev);
             pf = fopen(pth, "wb");
             if (pf) {
                 fprintf(pf, "P6\n%u %u\n255\n", w, h * layers);
@@ -2117,7 +2102,7 @@ have_extent:;
             static int dbg = -1;
 
             if (dbg < 0) {
-                dbg = getenv("R600VK_DBG") ? (int)strtol(getenv("R600VK_DBG"), NULL, 0) : 0;
+                dbg = RV_ENV("R600VK_DBG") ? (int)strtol(RV_ENV("R600VK_DBG"), NULL, 0) : 0;
             }
             if (dbg & 1) pk.cull = 0;               /* experiments: 1 no cull, 2 no depth test, 4 no depth bias, 8 flip front */
             if (dbg & 2) pk.depth_ctl &= ~2u;
@@ -2174,61 +2159,6 @@ have_extent:;
     }
 
     PM(5);
-    if (getenv("R600VK_COPYCHECK") && d->prim_type == R600_PT_RECTLIST) {
-        const uint32_t *r0 = r600_res_c(d, R600_RES_PS_FIRST);
-        uint64_t sb = (uint64_t)r0[2] << 8;
-        uint64_t N = strtoull(getenv("R600VK_COPYCHECK"), NULL, 0), V = 120471;
-        static unsigned ncc;
-
-        if (FLD(r0[6], 30, 2) == 2 && sb >= 0x10000000ull && (FLD(r0[0], 8, 11) + 1) * 8 >= 4096 && ncc++ < 200) {
-            char line[2048];
-            int n = snprintf(line, sizeof(line), "COPYCHECK draw %" PRIu64 " src gart %#" PRIx64 " pitch %u rt %#" PRIx64 " fb %ux%u:", rv->draw_seq, sb, (FLD(r0[0], 8, 11) + 1) * 8,
-                             (uint64_t)DCTX(d, R_CB_COLOR0_BASE) << 8, (unsigned)fbw, (unsigned)fbh);
-            {
-                const float *vpf2 = (const float *)&DCTX(d, R_PA_CL_VPORT_XSCALE);
-
-                n += snprintf(line + n, sizeof(line) - n, " [winBR %#x genBR %#x scrBR %#x winTL %#x vp %g %g %g %g vte %#x size %#x]", DCTX(d, R_PA_SC_WIN_SCISSOR_BR), DCTX(d, R_PA_SC_GEN_SCISSOR_BR),
-                              DCTX(d, R_PA_SC_SCREEN_BR), DCTX(d, 0x28204u), vpf2[0], vpf2[1], vpf2[2], vpf2[3], DCTX(d, R_PA_CL_VTE_CNTL), DCTX(d, R_CB_COLOR0_SIZE));
-            }
-            {
-                const uint32_t *fr = r600_res_c(d, R600_RES_FS_FIRST);
-                uint64_t fb_ = fr[0] | ((uint64_t)FLD(fr[2], 0, 8) << 32);
-                uint32_t fs_ = FLD(fr[2], 8, 11);
-
-                n += snprintf(line + n, sizeof(line) - n, " [fs0 type %u base %#" PRIx64 " stride %u size %u n %u:", FLD(fr[6], 30, 2), fb_, fs_, fr[1] + 1, d->num_indices);
-                for (int q = 0; q < 4 && fs_; q++) {
-                    float xy[2] = { 0, 0 };
-
-                    if (rv_read_gpu(rv, fb_ + (uint64_t)q * fs_, xy, 8)) {
-                        n += snprintf(line + n, sizeof(line) - n, " (%g,%g)", xy[0], xy[1]);
-                    }
-                }
-                n += snprintf(line + n, sizeof(line) - n, "] C4..7=");
-                for (int q = 4; q < 8; q++) {
-                    const float *cq = (const float *)d->alu_const[1];
-
-                    n += snprintf(line + n, sizeof(line) - n, "(%g,%g)", cq[q * 4], cq[q * 4 + 1]);
-                }
-                n += snprintf(line + n, sizeof(line) - n, " C0..3=");
-                for (int q = 0; q < 4; q++) {
-                    const float *cq = (const float *)d->alu_const[1];
-
-                    n += snprintf(line + n, sizeof(line) - n, "(%g,%g)", cq[q * 4], cq[q * 4 + 1]);
-                }
-            }
-            for (int vv = 0; vv < 2; vv++) {
-                V = vv ? 96417 : 120471;
-                for (int k = 0; k < 4; k++) {
-                    float v[3] = { 0 };
-
-                    if (rv_read_gpu(rv, sb + (uint64_t)k * 12 * N + V * 12, v, 12)) {
-                        n += snprintf(line + n, sizeof(line) - n, " v%u.A%d=(%g,%g,%g |%g|)", (unsigned)V, k, v[0], v[1], v[2], sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]));
-                    }
-                }
-            }
-            rv_log(rv, 0, "%s", line);
-        }
-    }
     /* ---- draw info + indices ---- */
     {
         void *p;
@@ -2264,8 +2194,8 @@ have_extent:;
         }
         rv->cur_vs_hash = vs->dump_hash;
         rv->cur_ps_hash = ps ? ps->dump_hash : 0;
-        rv->cur_vbound = getenv("R600VK_NO_VBOUND") ? 0 : draw_vertex_bound(rv, d);
-        if (getenv("R600VK_VTXFMTLOG")) {
+        rv->cur_vbound = RV_ENV("R600VK_NO_VBOUND") ? 0 : draw_vertex_bound(rv, d);
+        if (RV_ENV("R600VK_VTXFMTLOG")) {
             static uint32_t seen[64];
             static int nseen;
 
@@ -2316,7 +2246,7 @@ have_extent:;
             di->so_buf[i].stride = DCTX(d, rb + 4) * 4;
             so_gpu[i] = base;
             so_len[i] = di->so_buf[i].size;
-            if (getenv("R600VK_SOLOG")) {
+            if (RV_ENV("R600VK_SOLOG")) {
                 static unsigned nso;
 
                 if (nso++ < 200) {
@@ -2498,11 +2428,11 @@ have_extent:;
         }
     }
 
-    if (rv->capture_dir && getenv("R600VK_CAPTURE_REGION") && rv->capture_count < rv->capture_max && d->struct_size == sizeof(*d)) {
+    if (rv->capture_dir && RV_ENV("R600VK_CAPTURE_REGION") && rv->capture_count < rv->capture_max && d->struct_size == sizeof(*d)) {
         static int rg[4] = { -1 };
 
         if (rg[0] == -1) {
-            sscanf(getenv("R600VK_CAPTURE_REGION"), "%d,%d,%d,%d", &rg[0], &rg[1], &rg[2], &rg[3]);
+            sscanf(RV_ENV("R600VK_CAPTURE_REGION"), "%d,%d,%d,%d", &rg[0], &rg[1], &rg[2], &rg[3]);
         }
         if (fbw == 1280 && fbh == 800) {
             bool hit = false;
@@ -2564,7 +2494,7 @@ have_extent:;
         }
     }
 
-    if (!rv->trace && nidx >= 300 && getenv("R600VK_GEOLOG")) {
+    if (!rv->trace && nidx >= 300 && RV_ENV("R600VK_GEOLOG")) {
             trace_geometry(rv, di, indexed, idx_off, nidx, 1);
         }
         if (rv->trace) {
@@ -2922,12 +2852,12 @@ static int r600vk_draw_inner2(r600vk *rv, const r600_draw *d)
     if (rv->capture_dir && rv->capture_count < rv->capture_max && d->struct_size == sizeof(*d)) {
         bool want;
 
-        if (getenv("R600VK_CAPTURE_TEXADDR")) {
+        if (RV_ENV("R600VK_CAPTURE_TEXADDR")) {
             static uint64_t ta;
             uint32_t k_;
 
             if (!ta) {
-                ta = strtoull(getenv("R600VK_CAPTURE_TEXADDR"), NULL, 0);
+                ta = strtoull(RV_ENV("R600VK_CAPTURE_TEXADDR"), NULL, 0);
             }
             want = false;
             for (k_ = 0; k_ < 2 && !want; k_++) {
@@ -2943,7 +2873,7 @@ static int r600vk_draw_inner2(r600vk *rv, const r600_draw *d)
             uint32_t sz = DCTX(d, R_CB_COLOR0_SIZE), cp = (FLD(sz, 0, 10) + 1) * 8, ch = (FLD(sz, 10, 20) + 1) * 64 / cp;
 
             want = cp == rv->cap_cb_w && (rv->cap_cb_h == 0 || ch == rv->cap_cb_h) && FLD(DCTX(d, R_CB_COLOR0_INFO), 2, 6) != 0 &&
-                   (!getenv("R600VK_CAPTURE_MINIDX") || d->num_indices >= strtoul(getenv("R600VK_CAPTURE_MINIDX"), NULL, 0)) &&
+                   (!RV_ENV("R600VK_CAPTURE_MINIDX") || d->num_indices >= strtoul(RV_ENV("R600VK_CAPTURE_MINIDX"), NULL, 0)) &&
                    rv->cap_match++ >= rv->cap_skip;
         } else if (rv->cap_fail) {
             want = false;                       /* only failing draws, captured after the attempt */
@@ -2953,12 +2883,12 @@ static int r600vk_draw_inner2(r600vk *rv, const r600_draw *d)
             want = ru && ru != 0xffff && rv->cap_match++ >= rv->cap_skip;
         } else if (rv->cap_sc_w) {
             want = false;                       /* captured from draw_inner once the scissor is known */
-        } else if (getenv("R600VK_CAPTURE_RECT")) {
+        } else if (RV_ENV("R600VK_CAPTURE_RECT")) {
             unsigned rx0, ry0, rx1, ry1;
             const float *cq = (const float *)d->alu_const[1];
             float mnx = 1e9f, mny = 1e9f, mxx = -1e9f, mxy = -1e9f;
 
-            sscanf(getenv("R600VK_CAPTURE_RECT"), "%u,%u,%u,%u", &rx0, &ry0, &rx1, &ry1);
+            sscanf(RV_ENV("R600VK_CAPTURE_RECT"), "%u,%u,%u,%u", &rx0, &ry0, &rx1, &ry1);
             for (int q = 0; q < 4; q++) {
                 mnx = cq[q * 4] < mnx ? cq[q * 4] : mnx;
                 mny = cq[q * 4 + 1] < mny ? cq[q * 4 + 1] : mny;
@@ -2966,24 +2896,24 @@ static int r600vk_draw_inner2(r600vk *rv, const r600_draw *d)
                 mxy = cq[q * 4 + 1] > mxy ? cq[q * 4 + 1] : mxy;
             }
             want = d->prim_type == R600_PT_RECTLIST && mnx < rx1 && mxx > rx0 && mny < ry1 && mxy > ry0 && mxx - mnx < 1000;
-            if (want && getenv("R600VK_CAPTURE_TEXMAXW")) {
+            if (want && RV_ENV("R600VK_CAPTURE_TEXMAXW")) {
                 const uint32_t *t0 = r600_res_c(d, R600_RES_PS_FIRST);
 
-                want = FLD(t0[6], 30, 2) == 2 && FLD(t0[0], 19, 13) + 1 <= strtoul(getenv("R600VK_CAPTURE_TEXMAXW"), NULL, 0);
+                want = FLD(t0[6], 30, 2) == 2 && FLD(t0[0], 19, 13) + 1 <= strtoul(RV_ENV("R600VK_CAPTURE_TEXMAXW"), NULL, 0);
             }
-            if (want && getenv("R600VK_CAPTURE_TEXFMT")) {
-                want = FLD(r600_res_c(d, R600_RES_PS_FIRST)[1], 26, 6) == strtoul(getenv("R600VK_CAPTURE_TEXFMT"), NULL, 0);
+            if (want && RV_ENV("R600VK_CAPTURE_TEXFMT")) {
+                want = FLD(r600_res_c(d, R600_RES_PS_FIRST)[1], 26, 6) == strtoul(RV_ENV("R600VK_CAPTURE_TEXFMT"), NULL, 0);
             }
             want = want && rv->cap_match++ >= rv->cap_skip;
-        } else if (getenv("R600VK_CAPTURE_BLEND")) {
-            want = DCTX(d, R_CB_BLEND0_CONTROL) == strtoul(getenv("R600VK_CAPTURE_BLEND"), NULL, 0);
-            if (want && getenv("R600VK_CAPTURE_TEXMAXW")) {
+        } else if (RV_ENV("R600VK_CAPTURE_BLEND")) {
+            want = DCTX(d, R_CB_BLEND0_CONTROL) == strtoul(RV_ENV("R600VK_CAPTURE_BLEND"), NULL, 0);
+            if (want && RV_ENV("R600VK_CAPTURE_TEXMAXW")) {
                 const uint32_t *t0 = r600_res_c(d, R600_RES_PS_FIRST);
 
-                want = FLD(t0[6], 30, 2) == 2 && FLD(t0[0], 19, 13) + 1 <= strtoul(getenv("R600VK_CAPTURE_TEXMAXW"), NULL, 0);
+                want = FLD(t0[6], 30, 2) == 2 && FLD(t0[0], 19, 13) + 1 <= strtoul(RV_ENV("R600VK_CAPTURE_TEXMAXW"), NULL, 0);
             }
-            if (want && getenv("R600VK_CAPTURE_TEXFMT")) {
-                want = FLD(r600_res_c(d, R600_RES_PS_FIRST)[1], 26, 6) == strtoul(getenv("R600VK_CAPTURE_TEXFMT"), NULL, 0);
+            if (want && RV_ENV("R600VK_CAPTURE_TEXFMT")) {
+                want = FLD(r600_res_c(d, R600_RES_PS_FIRST)[1], 26, 6) == strtoul(RV_ENV("R600VK_CAPTURE_TEXFMT"), NULL, 0);
             }
             want = want && rv->cap_match++ >= rv->cap_skip;
         } else if (rv->cap_ps) {
@@ -2991,14 +2921,14 @@ static int r600vk_draw_inner2(r600vk *rv, const r600_draw *d)
         } else if (rv->capture_lo) {
             want = rv->draw_seq >= rv->capture_lo && rv->draw_seq <= rv->capture_hi;
         } else {
-            want = getenv("R600VK_CAPTURE_MINIDX") ? (d->num_indices >= strtoul(getenv("R600VK_CAPTURE_MINIDX"), NULL, 0) && rv->cap_match++ >= rv->cap_skip) :
+            want = RV_ENV("R600VK_CAPTURE_MINIDX") ? (d->num_indices >= strtoul(RV_ENV("R600VK_CAPTURE_MINIDX"), NULL, 0) && rv->cap_match++ >= rv->cap_skip) :
                    (d->num_indices >= 100 || rv->capture_count < 2);
         }
         if (want) {
             capture_draw(rv, d);
         }
     }
-    if (d->struct_size == sizeof(*d) && getenv("R600VK_BIGLOG")) {
+    if (d->struct_size == sizeof(*d) && RV_ENV("R600VK_BIGLOG")) {
         static unsigned nbig, ncnt, hist[32][8];
         uint32_t sz_ = DCTX(d, R_CB_COLOR0_SIZE);
         {
@@ -3043,39 +2973,39 @@ static int r600vk_draw_inner2(r600vk *rv, const r600_draw *d)
 
         if ((cc_ & 0x3f) && nucp++ < 12) {
             rv_log(rv, 1, "UCP in use: clip_cntl=%#x planes: %g %g %g %g | %g %g %g %g (prim %u n %u)", cc_,
-                   *(float *)&DCTX(d, 0x28e20u), *(float *)&DCTX(d, 0x28e24u), *(float *)&DCTX(d, 0x28e28u), *(float *)&DCTX(d, 0x28e2cu),
-                   *(float *)&DCTX(d, 0x28e30u), *(float *)&DCTX(d, 0x28e34u), *(float *)&DCTX(d, 0x28e38u), *(float *)&DCTX(d, 0x28e3cu),
+                   u2f(DCTX(d, 0x28e20u)), u2f(DCTX(d, 0x28e24u)), u2f(DCTX(d, 0x28e28u)), u2f(DCTX(d, 0x28e2cu)),
+                   u2f(DCTX(d, 0x28e30u)), u2f(DCTX(d, 0x28e34u)), u2f(DCTX(d, 0x28e38u)), u2f(DCTX(d, 0x28e3cu)),
                    d->prim_type, d->num_indices);
         }
     }
     rc = draw_impl(rv, d);
-    if (getenv("R600VK_DUMPCB") && d->struct_size == sizeof(*d) && rc >= 0) {
+    if (RV_ENV("R600VK_DUMPCB") && d->struct_size == sizeof(*d) && rc >= 0) {
         uint32_t sz2 = DCTX(d, R_CB_COLOR0_SIZE);
         static unsigned seq, ndump;
-        unsigned skip2 = getenv("R600VK_DUMPCB_SKIP") ? (unsigned)strtoul(getenv("R600VK_DUMPCB_SKIP"), NULL, 0) : 0;
+        unsigned skip2 = RV_ENV("R600VK_DUMPCB_SKIP") ? (unsigned)strtoul(RV_ENV("R600VK_DUMPCB_SKIP"), NULL, 0) : 0;
 
         unsigned dw_ = 1024, dh_ = 640;
 
-        if (getenv("R600VK_DUMPCB_DIM")) {
-            sscanf(getenv("R600VK_DUMPCB_DIM"), "%ux%u", &dw_, &dh_);
+        if (RV_ENV("R600VK_DUMPCB_DIM")) {
+            sscanf(RV_ENV("R600VK_DUMPCB_DIM"), "%ux%u", &dw_, &dh_);
         }
         if (((sz2 & 0x3ff) + 1) * 8 == dw_ && ((((sz2 >> 10) & 0xfffff) + 1) * 64 / dw_) == dh_ && FLD(DCTX(d, R_CB_COLOR0_INFO), 2, 6) &&
-            DCTX(d, 0x28238u) && seq++ >= skip2 && ndump < (getenv("R600VK_DUMPCB_CROP") ? 3000u : 400u)) {
+            DCTX(d, 0x28238u) && seq++ >= skip2 && ndump < (RV_ENV("R600VK_DUMPCB_CROP") ? 3000u : 400u)) {
             r600vk_surface su = { .gpu_addr = (uint64_t)DCTX(d, R_CB_COLOR0_BASE) << 8, .width = dw_, .height = dh_, .pitch_px = dw_,
                                   .bpp = 4, .array_mode = FLD(DCTX(d, R_CB_COLOR0_INFO), 8, 4) };
             char pth[512];
 
-            snprintf(pth, sizeof(pth), "%s/cb_%04u.ppm", getenv("R600VK_DUMPCB"), ndump);
+            snprintf(pth, sizeof(pth), "%s/cb_%04u.ppm", RV_ENV("R600VK_DUMPCB"), ndump);
             rv_log(rv, 0, "DUMPCB %u prim=%u n=%u kind=%u pshash=%016llx vshash=%016llx ps=%#x vs=%#x blend=%#x zctl=%#x tmask=%#x", ndump, d->prim_type, d->num_indices, d->kind,
                    (unsigned long long)rv->cur_ps_hash, (unsigned long long)rv->cur_vs_hash, DCTX(d, R_SQ_PGM_START_PS) << 8, DCTX(d, R_SQ_PGM_START_VS) << 8, DCTX(d, R_CB_BLEND0_CONTROL), DCTX(d, 0x28800u), DCTX(d, 0x28238u));
-            if (getenv("R600VK_DUMPCB_CROP")) {
+            if (RV_ENV("R600VK_DUMPCB_CROP")) {
                 /* dump only a window of the target, and only when it changed since the previous dump */
                 static uint8_t *last;
                 static uint32_t lastn;
                 unsigned cx = 0, cy = 0, cw = 64, ch = 64;
                 uint8_t *px = malloc((uint64_t)dw_ * dh_ * 4);
 
-                sscanf(getenv("R600VK_DUMPCB_CROP"), "%u,%u,%u,%u", &cx, &cy, &cw, &ch);
+                sscanf(RV_ENV("R600VK_DUMPCB_CROP"), "%u,%u,%u,%u", &cx, &cy, &cw, &ch);
                 if (px && !r600vk_scanout(rv, &su, 32, px, dw_ * 4) && cx + cw <= dw_ && cy + ch <= dh_) {
                     uint8_t *cur = malloc((uint64_t)cw * ch * 4);
 
@@ -3107,16 +3037,16 @@ static int r600vk_draw_inner2(r600vk *rv, const r600_draw *d)
             } else {
                 r600vk_dump_ppm(rv, pth, &su, 32);
             }
-            if (rv->capture_dir && getenv("R600VK_CAPTURE_WITH_DUMP") && d->num_indices >= (unsigned)atoi(getenv("R600VK_CAPTURE_WITH_DUMP")) &&
-                (getenv("R600VK_CAPTURE_PSHASH") ? (rv->cur_ps_hash == strtoull(getenv("R600VK_CAPTURE_PSHASH"), NULL, 16)) : true) &&
-                (!getenv("R600VK_CAPTURE_AT") || (ndump >= (unsigned)atoi(getenv("R600VK_CAPTURE_AT")) && ndump < (unsigned)atoi(getenv("R600VK_CAPTURE_AT")) + (getenv("R600VK_CAPTURE_LEN") ? (unsigned)atoi(getenv("R600VK_CAPTURE_LEN")) : 8u))) && rv->capture_count < rv->capture_max) {
+            if (rv->capture_dir && RV_ENV("R600VK_CAPTURE_WITH_DUMP") && d->num_indices >= (unsigned)atoi(RV_ENV("R600VK_CAPTURE_WITH_DUMP")) &&
+                (RV_ENV("R600VK_CAPTURE_PSHASH") ? (rv->cur_ps_hash == strtoull(RV_ENV("R600VK_CAPTURE_PSHASH"), NULL, 16)) : true) &&
+                (!RV_ENV("R600VK_CAPTURE_AT") || (ndump >= (unsigned)atoi(RV_ENV("R600VK_CAPTURE_AT")) && ndump < (unsigned)atoi(RV_ENV("R600VK_CAPTURE_AT")) + (RV_ENV("R600VK_CAPTURE_LEN") ? (unsigned)atoi(RV_ENV("R600VK_CAPTURE_LEN")) : 8u))) && rv->capture_count < rv->capture_max) {
                 rv_log(rv, 0, "DUMPCB %u captured as cap%03u", ndump, rv->capture_count);
                 capture_draw(rv, d);
             }
             ndump++;
         }
     }
-    if (rv->dump_present && getenv("R600VK_DUMP_TEX36") && d->struct_size == sizeof(*d)) {
+    if (rv->dump_present && RV_ENV("R600VK_DUMP_TEX36") && d->struct_size == sizeof(*d)) {
         const uint32_t *tq = r600_res_c(d, R600_RES_PS_FIRST);
 
         if (FLD(tq[6], 30, 2) == 2 && FLD(tq[0], 19, 13) + 1 == 256 && FLD(tq[1], 0, 13) + 1 == 36) {
@@ -3130,7 +3060,7 @@ static int r600vk_draw_inner2(r600vk *rv, const r600_draw *d)
         }
     }
     if (rv->dump_present && d->struct_size == sizeof(*d) && rv->n_present_dumps < 100000) {
-        uint32_t ru_ = DCTX(d, 0x2820cu) & 0xffff, sz_ = DCTX(d, R_CB_COLOR0_SIZE);
+        uint32_t sz_ = DCTX(d, R_CB_COLOR0_SIZE);
 
         static uint32_t seen_;
 
@@ -3138,7 +3068,7 @@ static int r600vk_draw_inner2(r600vk *rv, const r600_draw *d)
 
         if (FLD(tt_[6], 30, 2) == 2 && FLD(tt_[0], 19, 13) + 1 == 1280 && FLD(tt_[1], 0, 13) + 1 == 800 &&
             ((sz_ & 0x3ff) + 1) * 8 == 1280 && ((((sz_ >> 10) & 0xfffff) + 1) * 64 / 1280) == 800 &&
-            seen_++ >= (getenv("R600VK_DUMP_SKIP") ? (uint32_t)strtoul(getenv("R600VK_DUMP_SKIP"), NULL, 0) : 0)) {
+            seen_++ >= (RV_ENV("R600VK_DUMP_SKIP") ? (uint32_t)strtoul(RV_ENV("R600VK_DUMP_SKIP"), NULL, 0) : 0)) {
             r600vk_surface su = { .gpu_addr = (uint64_t)DCTX(d, R_CB_COLOR0_BASE) << 8, .width = 1280, .height = 800, .pitch_px = 1280,
                                   .bpp = 4, .array_mode = FLD(DCTX(d, R_CB_COLOR0_INFO), 8, 4) };
             char pth[512];
@@ -3189,7 +3119,7 @@ static int r600vk_draw_inner2(r600vk *rv, const r600_draw *d)
         };
         char path[512];
 
-        const char *fa = getenv("R600VK_DUMP_ADDR"), *fe = getenv("R600VK_DUMP_EVERY");
+        const char *fa = RV_ENV("R600VK_DUMP_ADDR"), *fe = RV_ENV("R600VK_DUMP_EVERY");
         uint64_t want = fa ? strtoull(fa, NULL, 16) : 0;
         uint32_t every = fe ? (uint32_t)atoi(fe) : 1;
 
