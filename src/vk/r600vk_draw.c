@@ -322,7 +322,7 @@ static VkSampler sampler_get(r600vk *rv, const uint32_t w[3], bool compare)
     si.addressModeW = addr_mode(FLD(w[0], 6, 3));
     si.mipLodBias = bias / 64.0f;
     si.minLod = FLD(w[1], 0, 10) / 64.0f;
-    si.maxLod = mip == 0 ? 0.25f : FLD(w[1], 10, 10) / 64.0f;
+    si.maxLod = (mip == 0 || getenv("R600VK_NOMIP")) ? 0.25f : FLD(w[1], 10, 10) / 64.0f;
     if (mip == 0) {
         si.minLod = 0;
     }
@@ -408,6 +408,14 @@ static uint32_t build_indices(r600vk *rv, const r600_draw *d, const prim_info *p
             idx[i] = i;
         }
     } else if (d->kind == R600_DRAW_IMMD) {
+        if (getenv("R600VK_IMMLOG")) {
+            static unsigned nl_;
+
+            if (nl_++ < 60) {
+                rv_log(rv, 0, "IMMD n=%u dwords=%u index_size=%u swap=%u first=%08x %08x %08x", n, d->num_imm_indices, d->index_size, d->index_swap,
+                       d->imm_indices ? d->imm_indices[0] : 0, d->imm_indices ? d->imm_indices[1] : 0, d->imm_indices ? d->imm_indices[2] : 0);
+            }
+        }
         if (!d->imm_indices || d->num_imm_indices * (d->index_size == 16 ? 2u : 1u) < n) {
             static unsigned nshort;
 
