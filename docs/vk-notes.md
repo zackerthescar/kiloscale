@@ -82,3 +82,38 @@ MacOS/* mode 755; build script: see git history of this section - a 20-line pyth
 FPS = the `cg_drawfps` counter in the top-right of `screen.png` (final screenshot, ~70 s after launch; bots keep playing, no
 timedemo). Draw/writeback statistics: `R600VK_STATS=1` -> `STATS ...` lines in qemu.log. `R600_DEVPROPS=,fence_wb=off` appends
 device properties to `-device r600` (guest/mac/run.sh). Lion: same with `collect.sh lion 1`.
+
+
+## Xonotic (DarkPlaces GLSL) on SL: findings, tools, perf (2026-12-15)
+
+Recipe: `guest/mac/collect.sh sl 1` with `PUSH_TAR=guest/work/apps/xon.tar.gz` and
+`EXTRA_CMDS='open ~/Xonotic/Xonotic.app --args -basedir /Users/kiloscale/Xonotic +vid_fullscreen 0 +vid_width 1024 +vid_height 640 +vid_desktopfullscreen 0 +snd_initialize 0 +cl_showfps 1 +cl_allow_uidtracking 0 +cl_allow_uid2name 0 +skill 3 +bot_number 3 +map afterslime; sleep 100'`.
+
+### What was fixed in the renderer
+* S3TC/RGTC (hw fmt 49..53) textures: native `VK_FORMAT_BC1..BC5` upload (blocks de-tiled per level/face into a packed
+  buffer, `bc_native_upload`, key flag `RV_SURF_BCNATIVE`); CPU RGBA8 decode kept as fallback (`R600VK_BC_CPU=1`).
+  The key carries a sampled content fingerprint (`tag`) and the compressed extent (`src_bytes`).
+* `RV_MAX_SURFS` 1024 (hundreds of live textures), upload arena 128 MiB.
+* Position invariance: `gl_Position` Invariant + NoContraction on VS/GS FMul/FAdd/FSub (translator `fop2`);
+  depth EQUAL is no longer approximated (`R600VK_EQUAL_AS_LEQUAL` / `_AS_ALWAYS` are experiments only).
+* Vertex snapshots only cover `[min,max]` of the vertex ids the draw uses (the stream address is biased by `min*stride`);
+  `R600VK_NO_VMIN=1` disables.  Shader cache validation reads each program once (merged chunks).
+* Perf (steady state in game): 400 us/draw -> ~55 us/draw (vertex snapshot of whole streams was ~215 us/draw).
+
+### The remaining Xonotic artefact (noise slabs / thin slivers / black shapes) is NOT a renderer bug
+* Deterministic per camera view; same on Lion.  Offline repro: `guest/work/xon-noise-cap/cap133.r6cap`
+  (`r600vk-replay cap133.r6cap out.ppm -pipes=4`).
+* The VS/PS pair is fine (shader agent evaluated them on a CPU model); the VBO the draw reads (6 streams, 80 B/vertex x
+  190280 vertices at VRAM 0x2f68000..0x3dec000) contains foreign data in arrays 1..5.  R600_WATCH shows one CPU/BAR0 write
+  of the region at startup, no CP_DMA/DMA-ring/stream-out writers, HDP windows elsewhere; investigation continues in the device.
+* Ruled out by A/B: batching, surface cache, mips, BC native vs CPU decode, aniso, depth EQUAL, index decoding, arena exhaustion.
+
+### Debug switches added
+`R600VK_DEVICE=<idx|name>` (device pick, printed), `R600VK_TEXKILL=<mask>` (replace sampled textures by a transparent dummy),
+`R600VK_NOMIP`, `R600VK_IMMLOG`, `R600VK_SOLOG`, `R600VK_WBLOG` (every surface writeback with key/draw), `R600VK_GEOLOG`
+(first vertex/index data of draws with >= 300 indices), `R600VK_VTXFMTLOG`, `R600VK_DUMP_BC=dir` (+`_CUBE`), `R600VK_BCLOG`,
+`R600VK_DUMPCB=dir` (+`_SKIP`; window RT after each draw, log lines carry pshash/vshash), `R600VK_CAPTURE_WITH_DUMP=<min idx>`
+with `_AT/_LEN/_PSHASH` (capture draws found through DUMPCB), `R600VK_CAPTURE_CB=WxH` (H=0: any height), `R600VK_STATS`
+now also prints `PROF us/draw` per draw_inner phase (cumulative averages; subtract successive lines for steady state).
+`r600vk-replay`: `-tex=addr:w:h:pitch:mode:out.ppm` dumps a texture from the captured VRAM; `-fillrt` is bounded by the RT blob.
+`R600_SHADER_DUMP=dir` writes `.r6sd`; the hash is exported per draw (`rv->cur_vs_hash/cur_ps_hash`).

@@ -85,6 +85,8 @@ typedef struct rv_shader {
     uint64_t id;
     int stage;
     uint64_t keyhash, dump_hash;
+    uint64_t vstamp;                    /* rv->draw_seq at the last full validation of the program memory */
+    uint64_t rlo, rhi;                  /* bounding range of the program memory read (VRAM offset or vram_size+GART VA space) */
     r600isa_key key;
     uint64_t addr, fs_addr, copy_addr;
     /* everything the translator read, to validate the entry */
@@ -175,7 +177,7 @@ struct r600vk {
     bool stats, nomerge, nobatch, no_cliprect, clip_winoff, cap_clip, cap_fail;
     const char *dump_present;       /* R600VK_DUMP_PRESENT=dir: dump the target of every cliprected full-screen draw */
     uint32_t n_present_dumps, dump_present_max;
-    uint64_t prof_ns[12], prof_t;
+    uint64_t prof_ns[12], prof_t, cur_vmin;
     uint64_t cur_vs_hash, cur_ps_hash;   /* .r6sd dump hashes of the shaders of the draw being set up (debug) */
     uint32_t cur_fbh;               /* framebuffer height of the draw being set up */
     uint64_t cur_vbound;            /* vertex-id bound (+1) of the draw being set up, 0 = unknown */

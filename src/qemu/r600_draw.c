@@ -465,6 +465,33 @@ static void do_draw(R600State *s, uint32_t opcode, const uint32_t *p,
     d->num_imm_indices = nimm;
     d->imm_indices = imm;
 
+    {
+        static unsigned dbgn;
+        const char *w = getenv("R600_DRAWLOG");      /* debug: R600_DRAWLOG=<hex vram off>,<hex len>: log CB/vertex bases of draws touching it */
+        uint64_t lo, ln;
+
+        if (w && sscanf(w, "%" SCNx64 ",%" SCNx64, &lo, &ln) == 2 && dbgn < 200) {
+            uint64_t cb0 = (uint64_t)r600_rd(s, 0x28040) << 8;
+            uint64_t fbs = r600_fb_start(s);
+            bool hit = !getenv("R600_DRAWLOG_VTX") && cb0 >= fbs + lo && cb0 < fbs + lo + ln;
+
+            for (int r = 320; r < 328 && !hit; r++) {
+                uint64_t vb = r600_rd(s, R600_RESOURCE_BASE + r * 0x1c);
+
+                hit |= vb >= fbs + lo && vb < fbs + lo + ln;
+            }
+            if (hit) {
+                dbgn++;
+                qemu_log("r600: DRAWLOG #%" PRIu64 " prim=%u n=%u CB0 base=0x%x size=0x%x view=0x%x info=0x%x tile=0x%x frag=0x%x cmask=0x%x "
+                         "TARGET_MASK=0x%x scissor_tl=0x%x br=0x%x fb_start=0x%" PRIx64 " vtx[320..325]=%x,%x,%x,%x,%x,%x\n", s->draws, d->prim_type, count,
+                         r600_rd(s, 0x28040), r600_rd(s, 0x28060), r600_rd(s, 0x28080), r600_rd(s, 0x280a0), r600_rd(s, 0x280c0), r600_rd(s, 0x280e0),
+                         r600_rd(s, 0x28100), r600_rd(s, 0x28238), r600_rd(s, 0x28030), r600_rd(s, 0x28034), fbs,
+                         r600_rd(s, R600_RESOURCE_BASE + 320 * 0x1c), r600_rd(s, R600_RESOURCE_BASE + 321 * 0x1c),
+                         r600_rd(s, R600_RESOURCE_BASE + 322 * 0x1c), r600_rd(s, R600_RESOURCE_BASE + 323 * 0x1c),
+                         r600_rd(s, R600_RESOURCE_BASE + 324 * 0x1c), r600_rd(s, R600_RESOURCE_BASE + 325 * 0x1c));
+            }
+        }
+    }
     rv_push_dirty(s);
     qemu_mutex_lock(&s->rv_lock);
     R600_DPRINTF(s, R600_DBG_RV, "rv draw begin prim=%u n=%u\n", d->prim_type, count);

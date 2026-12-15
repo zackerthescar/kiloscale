@@ -175,21 +175,59 @@ static void shader_free(r600vk *rv, rv_shader *s)
 
 static bool shader_valid(r600vk *rv, const rv_shader *s, const uint64_t base[3])
 {
-    for (uint32_t i = 0; i < s->nreads; i++) {
-        const struct rv_read *r = &s->reads[i];
-        uint32_t tmp[64];
-        uint32_t *p = r->ndw <= 64 ? tmp : malloc(r->ndw * 4);
-        bool same;
+    /* one read per program covering all chunks the translator looked at (they are few and close together) */
+    for (int prog = 0; prog < 3; prog++) {
+        uint32_t lo = UINT32_MAX, hi = 0;
+        uint8_t tmp[2048];
+        uint8_t *p;
+        bool ok;
 
+        for (uint32_t i = 0; i < s->nreads; i++) {
+            const struct rv_read *r = &s->reads[i];
+
+            if ((int)r->prog != prog) {
+                continue;
+            }
+            lo = r->off < lo ? r->off : lo;
+            hi = r->off + r->ndw > hi ? r->off + r->ndw : hi;
+        }
+        if (lo == UINT32_MAX) {
+            continue;
+        }
+        if ((hi - lo) * 4ull > (64u << 10)) {
+            for (uint32_t i = 0; i < s->nreads; i++) {          /* sparse: per-chunk reads */
+                const struct rv_read *r = &s->reads[i];
+                uint32_t *q = malloc(r->ndw * 4);
+                bool same;
+
+                if (!q || (int)r->prog != prog) {
+                    free(q);
+                    continue;
+                }
+                same = rv_read_gpu(rv, base[prog] + (uint64_t)r->off * 4, q, r->ndw * 4) && !memcmp(q, r->data, r->ndw * 4);
+                free(q);
+                if (!same) {
+                    return false;
+                }
+            }
+            continue;
+        }
+        p = (hi - lo) * 4 <= sizeof(tmp) ? tmp : malloc((hi - lo) * 4);
         if (!p) {
             return false;
         }
-        same = rv_read_gpu(rv, base[r->prog] + (uint64_t)r->off * 4, p, r->ndw * 4) &&
-               !memcmp(p, r->data, r->ndw * 4);
+        ok = rv_read_gpu(rv, base[prog] + (uint64_t)lo * 4, p, (hi - lo) * 4);
+        for (uint32_t i = 0; ok && i < s->nreads; i++) {
+            const struct rv_read *r = &s->reads[i];
+
+            if ((int)r->prog == prog && memcmp(p + (uint64_t)(r->off - lo) * 4, r->data, r->ndw * 4)) {
+                ok = false;
+            }
+        }
         if (p != tmp) {
             free(p);
         }
-        if (!same) {
+        if (!ok) {
             return false;
         }
     }
@@ -862,20 +900,26 @@ static uint64_t resolve_buffer(r600vk *rv, uint64_t gpu_addr, uint64_t size, uin
  * for just the bytes the draw uses: the guest rewrites such buffers right after the draw, but ours executes batched. */
 static uint64_t draw_vertex_bound(r600vk *rv, const r600_draw *d)
 {
-    uint64_t maxi = 0;
+    uint64_t maxi = 0, mini = UINT64_MAX;
     int64_t base = (int32_t)DCTX(d, R_VGT_INDX_OFFSET);
     uint32_t n = d->num_indices;
 
+    rv->cur_vmin = 0;
     if (n > (1u << 22)) {
         return 0;
     }
     if (d->kind == R600_DRAW_AUTO) {
         maxi = n ? n - 1 : 0;
+        mini = 0;
     } else if (d->kind == R600_DRAW_IMMD) {
+        if (!d->imm_indices) {
+            return 0;
+        }
         for (uint32_t i = 0; i < n && i < d->num_imm_indices * (d->index_size == 16 ? 2u : 1u); i++) {
             uint64_t v = d->index_size == 16 ? ((const uint16_t *)d->imm_indices)[i] : d->imm_indices[i];
 
             maxi = v > maxi ? v : maxi;
+            mini = v < mini ? v : mini;
         }
     } else {
         uint32_t isz = d->index_size == 16 ? 2 : 4;
@@ -889,11 +933,16 @@ static uint64_t draw_vertex_bound(r600vk *rv, const r600_draw *d)
             uint64_t v = isz == 2 ? ((uint16_t *)raw)[i] : ((uint32_t *)raw)[i];
 
             maxi = v > maxi ? v : maxi;
+            mini = v < mini ? v : mini;
         }
         free(raw);
     }
     if (d->num_instances > maxi + 1) {
         maxi = d->num_instances - 1;        /* per-instance streams are indexed by the instance id */
+    }
+    if (d->num_instances <= 1 && mini != UINT64_MAX && !getenv("R600VK_NO_VMIN")) {
+        /* only vertices [min, max] are fetched: the snapshot can skip the leading bytes (address is biased below) */
+        rv->cur_vmin = (uint64_t)(base < 0 ? 0 : base) + mini;
     }
     return (uint64_t)(base < 0 ? 0 : base) + maxi + 1;
 }
@@ -946,11 +995,21 @@ static void fill_stage_drawinfo(r600vk *rv, const r600_draw *d, r600_drawinfo_st
              * draw's vertex range; everything else (pixel-shader / by-index fetches) can address the whole buffer */
             uint64_t need = (stage == R600_STAGE_VS && res != r600_res_c(d, first + i) ) && rv->cur_vbound && stride ?
                             rv->cur_vbound * stride : 0;
+            uint64_t skip = need && rv->cur_vmin ? rv->cur_vmin * stride : 0;
 
             if (need && need < size) {
                 size = need;
             }
-            st->vtx[i].addr = resolve_buffer_ex(rv, base, size, need ? (4u << 20) : (16u << 10), &eff);
+            if (skip && skip + 16 < size) {
+                /* snapshot [skip, need) only; the address is biased so that vertex v still lands at addr + v*stride */
+                st->vtx[i].addr = resolve_buffer_ex(rv, base + skip, size - skip, need ? (4u << 20) : (16u << 10), &eff);
+                if (st->vtx[i].addr) {
+                    st->vtx[i].addr -= skip;
+                    eff += (uint32_t)skip;
+                }
+            } else {
+                st->vtx[i].addr = resolve_buffer_ex(rv, base, size, need ? (4u << 20) : (16u << 10), &eff);
+            }
         }
         st->vtx[i].size = st->vtx[i].addr ? eff : 0;
         st->vtx[i].stride = FLD(res[2], 8, 11);

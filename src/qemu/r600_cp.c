@@ -80,6 +80,8 @@ static bool cp_cntl_int_enabled(R600State *s, uint32_t mask)
 
 /* ---- register helpers --------------------------------------------------- */
 
+static void shadow_ref_set(int blk, uint64_t imgbase, uint32_t idx, const uint32_t *v, uint32_t n);
+
 static int cp_block_of(uint32_t reg)
 {
     static const struct { uint32_t lo, hi; int blk; } t[] = {
@@ -121,6 +123,7 @@ static void cp_set_regs(R600State *s, uint32_t base, const uint32_t *v,
                     tmp[j] = cpu_to_le32(v[k + j]);
                 }
                 r600_gpu_write(s, a + 4 * (uint64_t)k, tmp, m * 4);
+                shadow_ref_set(blk, s->cp_shadow_base[blk], (uint32_t)((base - cp_block_base[blk]) / 4 + k), v + k, m);
             }
         }
     }
@@ -157,6 +160,88 @@ static const char *const cp_load_name[8] = {
     "LOAD_CONFIG_REG", "LOAD_CONTEXT_REG", "LOAD_ALU_CONST", "LOAD_BOOL_CONST",
     "LOAD_LOOP_CONST", "LOAD_RESOURCE", "LOAD_SAMPLER", "LOAD_CTL_CONST",
 };
+
+/* debug (R600_SHADOWCHECK): host copy of every dword we mirrored into a context image, to detect images
+ * that something else (CPU, renderer write-back, DMA) modified before a LOAD_* restores them */
+#define SHADOW_IMGS 4
+static uint32_t shadow_ref[8][SHADOW_IMGS][0x4000];
+static uint8_t shadow_ref_valid[8][SHADOW_IMGS][0x4000];
+static uint64_t shadow_ref_base[8][SHADOW_IMGS];
+static bool shadow_check_init, shadow_check_on;
+
+static int shadow_slot(int blk, uint64_t imgbase, bool create)
+{
+    static unsigned rr;
+
+    for (int i = 0; i < SHADOW_IMGS; i++) {
+        if (shadow_ref_base[blk][i] == imgbase) {
+            return i;
+        }
+    }
+    if (!create) {
+        return -1;
+    }
+    for (int i = 0; i < SHADOW_IMGS; i++) {
+        if (!shadow_ref_base[blk][i]) {
+            shadow_ref_base[blk][i] = imgbase;
+            return i;
+        }
+    }
+    {
+        int i = rr++ % SHADOW_IMGS;
+
+        shadow_ref_base[blk][i] = imgbase;
+        memset(shadow_ref_valid[blk][i], 0, sizeof(shadow_ref_valid[blk][i]));
+        return i;
+    }
+}
+
+static void shadow_ref_set(int blk, uint64_t imgbase, uint32_t idx, const uint32_t *v, uint32_t n)
+{
+    int sl;
+
+    if (!shadow_check_init) {
+        shadow_check_init = true;
+        shadow_check_on = getenv("R600_SHADOWCHECK");
+    }
+    if (!shadow_check_on) {
+        return;
+    }
+    sl = shadow_slot(blk, imgbase, true);
+    for (uint32_t i = 0; i < n && idx + i < 0x4000; i++) {
+        shadow_ref[blk][sl][idx + i] = v[i];
+        shadow_ref_valid[blk][sl][idx + i] = 1;
+    }
+}
+
+static void shadow_ref_check(int blk, uint64_t imgbase, uint32_t idx, const uint32_t *v, uint32_t n)
+{
+    static unsigned bad, total, calls, noref;
+    int sl;
+
+    if (!shadow_check_on) {
+        return;
+    }
+    sl = shadow_slot(blk, imgbase, false);
+    if (sl < 0) {
+        if (noref++ < 30) {
+            qemu_log("r600: SHADOWCHECK block %d LOAD from never-mirrored image 0x%" PRIx64 " (first use of that context image)\n", blk, imgbase);
+        }
+        return;
+    }
+    if (calls++ < 10) {
+        qemu_log("r600: SHADOWCHECK block %d image 0x%" PRIx64 " idx 0x%x n=%u (%u bad / %u checked so far)\n", blk, imgbase, idx, n, bad, total);
+    }
+    for (uint32_t i = 0; i < n && idx + i < 0x4000; i++) {
+        if (shadow_ref_valid[blk][sl][idx + i]) {
+            total++;
+            if (shadow_ref[blk][sl][idx + i] != v[i] && bad++ < 200) {
+                qemu_log("r600: SHADOWCHECK block %d reg dword 0x%x (image 0x%" PRIx64 "): mirrored 0x%08x but image now holds 0x%08x (%u bad / %u checked)\n",
+                         blk, idx + i, imgbase, shadow_ref[blk][sl][idx + i], v[i], bad, total);
+            }
+        }
+    }
+}
 
 static void cp_log_pkt(R600State *s, const char *name, uint32_t op,
                        const uint32_t *p, uint32_t cnt, const uint32_t *data)
@@ -213,6 +298,7 @@ static void cp_load_regs(CpExec *x, uint32_t op, const uint32_t *p, uint32_t cnt
             for (uint32_t i = 0; i < chunk; i++) {
                 buf[i] = le32_to_cpu(buf[i]);
             }
+            shadow_ref_check(blk, addr, off + done, buf, chunk);
             cp_set_regs(s, base + 4 * (off + done), buf, chunk, blk == 0);
             done += chunk;
         }
