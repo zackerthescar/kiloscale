@@ -2144,6 +2144,14 @@ have_extent:;
             di->so_buf[i].stride = DCTX(d, rb + 4) * 4;
             so_gpu[i] = base;
             so_len[i] = di->so_buf[i].size;
+            if (getenv("R600VK_SOLOG")) {
+                static unsigned nso;
+
+                if (nso++ < 200) {
+                    rv_log(rv, 0, "SOLOG draw %" PRIu64 " buf%d base %#" PRIx64 " size %#" PRIx64 " stride %u prim %u n %u vram=%d", rv->draw_seq, i, base, sz,
+                           DCTX(d, rb + 4) * 4, d->prim_type, d->num_indices, so_vram[i]);
+                }
+            }
         }
     }
     uint32_t nidx = 0;
@@ -2755,7 +2763,7 @@ static int r600vk_draw_inner2(r600vk *rv, const r600_draw *d)
         } else if (rv->cap_cb_w) {
             uint32_t sz = DCTX(d, R_CB_COLOR0_SIZE), cp = (FLD(sz, 0, 10) + 1) * 8, ch = (FLD(sz, 10, 20) + 1) * 64 / cp;
 
-            want = cp == rv->cap_cb_w && ch == rv->cap_cb_h && FLD(DCTX(d, R_CB_COLOR0_INFO), 2, 6) != 0 &&
+            want = cp == rv->cap_cb_w && (rv->cap_cb_h == 0 || ch == rv->cap_cb_h) && FLD(DCTX(d, R_CB_COLOR0_INFO), 2, 6) != 0 &&
                    (!getenv("R600VK_CAPTURE_MINIDX") || d->num_indices >= strtoul(getenv("R600VK_CAPTURE_MINIDX"), NULL, 0)) &&
                    rv->cap_match++ >= rv->cap_skip;
         } else if (rv->cap_fail) {

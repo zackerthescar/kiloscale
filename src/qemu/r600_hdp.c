@@ -62,6 +62,12 @@ static bool hdp_tile_surface(R600State *s, R600HdpSurface *h)
     }
     (void)y0;
     if (any) {
+        static unsigned logged;
+
+        if (logged++ < 300 || (s->debug & R600_DBG_STAT)) {
+            qemu_log("r600: HDP tile CPU rows into VRAM [0x%" PRIx64 "..0x%" PRIx64 "] (window lo=0x%" PRIx64 " %ux%u bpp %u mode %u)\n",
+                     h->vram_off, h->vram_off + h->vram_len, h->lo, h->sf.width, h->rows, h->sf.bpp, h->sf.array_mode);
+        }
         /* host-pointer writes bypass the dirty log: tell display/renderer */
         memory_region_set_dirty(&s->vram, h->vram_off, h->vram_len);
     }
@@ -218,6 +224,7 @@ void r600_hdp_update(R600State *s)
             }
         }
         if (!keep) {
+            qemu_log("r600: HDP window removed [0x%" PRIx64 "..0x%" PRIx64 "]\n", h->vram_off, h->vram_off + h->vram_len);
             hdp_tile_surface(s, h);
             hdp_teardown(s, h);
             changed = true;
@@ -242,6 +249,8 @@ void r600_hdp_update(R600State *s)
             break;
         }
         size = ROUND_UP(want[j].vram_len, 4096);
+        qemu_log("r600: HDP window added [0x%" PRIx64 "..0x%" PRIx64 "] lo=0x%" PRIx64 " %ux%u bpp %u mode %u\n", want[j].vram_off,
+                 want[j].vram_off + want[j].vram_len, want[j].lo, want[j].sf.width, want[j].sf.height, want[j].sf.bpp, want[j].sf.array_mode);
         *h = want[j];
         h->stride = h->sf.pitch_px * h->sf.bpp;
         h->rows = MIN(h->sf.height, h->vram_len / h->stride);
