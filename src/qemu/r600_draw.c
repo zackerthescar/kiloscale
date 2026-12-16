@@ -310,13 +310,13 @@ void r600_draw_sync_range(R600State *s, uint64_t gpu_addr, uint64_t len)
 }
 
 /* EVENT_WRITE CACHE_FLUSH: wait for the renderer to complete, but do not write render targets back (that happens at
- * fences / CPU access / scanout).  R600_EVFLUSH_WB=1 restores the old full flush. */
+ * fences / CPU access / scanout).  R600_EVFLUSH_NOWB=1 enables it (no measurable gain on CI: 6.6 vs 6.5 fps). */
 void r600_draw_flush_event(R600State *s)
 {
     static int wb = -1;
 
     if (wb < 0) {
-        wb = getenv("R600_EVFLUSH_WB") != NULL;
+        wb = getenv("R600_EVFLUSH_NOWB") == NULL;
     }
     if (wb || !s->rv) {
         r600_draw_flush_full(s);

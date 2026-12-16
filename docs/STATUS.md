@@ -32,6 +32,15 @@
   is never used there.
 - Perf: Xonotic draws went from about 400 µs to about 50 µs each.
 
+## 2026-12-16: 2560x1440, Quartz Composer, Core Image
+- 2560x1440@60 works on SL and Lion (`RES=2560x1440`). OpenArena runs at 75 fps (SL) and 57 fps (Lion) at that resolution.
+- Quartz Composer screen savers (Arabesque, Shell, Spectrum, RSS Visualizer, Word of the Day) render correctly on SL.
+- Core Image offscreen output matches the software renderer to within 0.26 levels mean abs diff across a 34-filter set.
+  The on-screen full-screen 5-filter chain renders correctly at 6–9 fps (was 0.3 fps; the writeback of 16F tiled
+  render targets was the bottleneck).
+- Apple clears 32bpp colour buffers through the depth path (a D32F alias); this is now emulated bit-exactly. That fixed
+  glReadPixels returning stale data.
+
 ## Known gaps / next
 - MSAA is emulated as 1x: resolves become copies.
 - piglit on Linux is still low. The last full run passed 11 of the 60-test sanity list; several fixes landed after
