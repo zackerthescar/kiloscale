@@ -1696,6 +1696,86 @@ static uint64_t now_ns(void)
 
 #define PM(i) do { if (rv->stats) { uint64_t n_ = now_ns(); rv->prof_ns[i] += n_ - rv->prof_t; rv->prof_t = n_; } } while (0)
 
+/*
+ * Apple clears 32bpp colour surfaces through the depth path: DB_DEPTH_BASE = the colour surface, DEPTH_32_FLOAT, CB targets disabled,
+ * depth write on / func ALWAYS, RECTLIST whose VS takes the corner positions from constants (VTE xy/z already window space), so the
+ * z that reaches the DB is the (packed RGBA8) clear dword written bit-exactly.  A real depth attachment cannot reproduce that (clamp,
+ * NaN patterns, separate image), so: if the depth surface aliases a cached colour surface, fill the covered pixels of the VRAM bytes
+ * directly (tiled addressing) and invalidate the cached images over them.  Returns true when handled.
+ */
+static bool try_depth_alias_fill(r600vk *rv, const r600_draw *d)
+{
+    uint32_t dinfo = DCTX(d, 0x28010u), dsize = DCTX(d, 0x28000u), dctl = DCTX(d, 0x28800u);
+    uint64_t base = (uint64_t)DCTX(d, 0x2800cu) << 8, off, contig;
+    uint32_t pitch, h, x0 = 0, y0 = 0, x1, y1, val;     /* val: bit pattern */
+    bool alias = false;
+    r600vk_surface su;
+
+    if (DCTX(d, R_CB_TARGET_MASK) != 0 || FLD(dinfo, 0, 3) != 6 || !(dctl & 2) || d->prim_type != R600_PT_RECTLIST) {
+        return false;                   /* needs: no colour targets, 32-bit float depth, depth writes, rect */
+    }
+    if (!rv_vram_off(rv, base, &off, &contig)) {
+        return false;
+    }
+    pitch = (FLD(dsize, 0, 10) + 1) * 8;
+    h = ((FLD(dsize, 10, 20) + 1) * 64) / pitch;
+    for (int i = 0; i < RV_MAX_SURFS && !alias; i++) {
+        const rv_surf *s = &rv->surfs[i];
+
+        if (s->used && !s->gart_addr && !(s->key.flags & R600VK_SURF_DEPTH) && s->key.bpp == 4 && s->key.off == off &&
+            s->key.array_mode == FLD(dinfo, 15, 4) && s->key.pitch_px == pitch) {
+            alias = true;
+        }
+    }
+    if (!alias) {
+        return false;
+    }
+    {
+        static const uint32_t tl[3] = { 0x28204u, 0x28240u, 0x28030u }, br[3] = { 0x28208u, 0x28244u, 0x28034u };
+        float fx0 = 1e30f, fy0 = 1e30f, fx1 = -1e30f, fy1 = -1e30f;
+
+        x1 = pitch;
+        y1 = h;
+        for (int q = 0; q < 3; q++) {
+            uint32_t t = DCTX(d, tl[q]), b = DCTX(d, br[q]);
+            int32_t tx = (int32_t)((t & 0x7fffu) << 17) >> 17, ty = (int32_t)(((t >> 16) & 0x7fffu) << 17) >> 17;     /* signed 15-bit */
+            uint32_t bx = b & 0x7fff, by = (b >> 16) & 0x7fff;
+
+            if (tx > (int32_t)x0) x0 = (uint32_t)tx;
+            if (ty > (int32_t)y0) y0 = (uint32_t)ty;
+            if (bx && bx < x1) x1 = bx;
+            if (by && by < y1) y1 = by;
+        }
+        for (int c = 0; c < 4; c++) {           /* the VS emits the rect corners from constants C0..C3 (window coordinates, VTE xy off) */
+            float cx = u2f(d->alu_const[1][c * 4]), cy = u2f(d->alu_const[1][c * 4 + 1]);
+
+            fx0 = cx < fx0 ? cx : fx0; fy0 = cy < fy0 ? cy : fy0;
+            fx1 = cx > fx1 ? cx : fx1; fy1 = cy > fy1 ? cy : fy1;
+        }
+        if (fx1 > fx0 && fy1 > fy0) {
+            if (fx0 > (float)x0) x0 = fx0 < 65535.f ? (uint32_t)fx0 : 65535u;
+            if (fy0 > (float)y0) y0 = fy0 < 65535.f ? (uint32_t)fy0 : 65535u;
+            if (fx1 < (float)x1) x1 = fx1 > 0 ? (uint32_t)fx1 : 0;
+            if (fy1 < (float)y1) y1 = fy1 > 0 ? (uint32_t)fy1 : 0;
+        }
+    }
+    if (x0 >= x1 || y0 >= y1 || x0 >= pitch || y0 >= h) {
+        return true;                    /* empty rect: nothing to write */
+    }
+    val = d->alu_const[1][2];           /* VS constant C0.z = z of the first corner = the clear dword (all corners carry the same z) */
+    rv_flush_range(rv, off, (uint64_t)pitch * h * 4);   /* GPU-resident colour data under the clear must reach VRAM first (partial clears) */
+    memset(&su, 0, sizeof(su));
+    su.width = pitch; su.height = h; su.pitch_px = pitch; su.bpp = 4; su.array_mode = FLD(dinfo, 15, 4);
+    for (uint32_t y = y0; y < y1 && y < h; y++) {
+        for (uint32_t x = x0; x < x1 && x < pitch; x++) {
+            memcpy((uint8_t *)rv->host.vram + off + r600_surface_offset(&rv->cfg, &su, x, y), &val, 4);
+        }
+    }
+    rv_invalidate_range(rv, off, (uint64_t)pitch * h * 4);
+    rv_log(rv, 2, "depth-path colour clear: base %#" PRIx64 " %ux%u rect (%u,%u)-(%u,%u) value %#x", base, pitch, h, x0, y0, x1, y1, val);
+    return true;
+}
+
 static int draw_inner(r600vk *rv, const r600_draw *d)
 {
     if (rv->stats) {
@@ -1708,6 +1788,20 @@ static int draw_inner(r600vk *rv, const r600_draw *d)
     uint32_t ccc = DCTX(d, R_CB_COLOR_CONTROL);
     uint32_t fbw = UINT32_MAX, fbh = UINT32_MAX;
 
+    if (tmask == 0 && RV_ENV("R600VK_SPECIALLOG")) {
+        static unsigned nzc;
+
+        if (nzc++ < 200) {
+            rv_log(rv, 0, "ZCLEAR? c0 %#x %#x %#x %#x c1 %#x %#x %#x %#x scis win %#x %#x gen %#x %#x scr %#x %#x draw %" PRIu64 " (dev %" PRIu64 ") prim %u n %u DB_DEPTH_BASE %#x INFO %#x SIZE %#x CLEAR %#x(%g) RENDER_CTL %#x OVERRIDE %#x DEPTH_CTL %#x cb0 %#x/%#x vp z %g %g ps %#x vs %#x", d->alu_const[1][0], d->alu_const[1][1], d->alu_const[1][2], d->alu_const[1][3], d->alu_const[1][4], d->alu_const[1][5], d->alu_const[1][6], d->alu_const[1][7],
+                   DCTX(d, 0x28204u), DCTX(d, 0x28208u), DCTX(d, 0x28240u), DCTX(d, 0x28244u), DCTX(d, 0x28030u), DCTX(d, 0x28034u), rv->draw_seq, d->draw_serial,
+                   d->prim_type, d->num_indices, DCTX(d, 0x2800cu), DCTX(d, 0x28010u), DCTX(d, 0x28000u), DCTX(d, 0x2802cu), u2f(DCTX(d, 0x2802cu)), DCTX(d, 0x28d0cu), DCTX(d, 0x28d10u),
+                   DCTX(d, 0x28800u), DCTX(d, R_CB_COLOR0_BASE) << 8, DCTX(d, R_CB_COLOR0_INFO), u2f(DCTX(d, 0x28444u + 8)), u2f(DCTX(d, 0x28444u + 12)),
+                   DCTX(d, R_SQ_PGM_START_PS) << 8, DCTX(d, R_SQ_PGM_START_VS) << 8);
+        }
+    }
+    if (tmask == 0 && !RV_ENV("R600VK_NO_ZALIAS") && try_depth_alias_fill(rv, d)) {
+        return 0;
+    }
     if (FLD(ccc, 4, 3) == 4 || FLD(ccc, 4, 3) == 5) {
         /* CB EXPAND_COLORS / EXPAND_TEXTURE: materialise fast-clear (CMASK) data; we never keep compressed tiles, so nothing to do */
         rv_log(rv, 2, "CB special op %u (expand): skipped", FLD(ccc, 4, 3));
@@ -2933,6 +3027,8 @@ static int r600vk_draw_inner2(r600vk *rv, const r600_draw *d)
                 want = FLD(r600_res_c(d, R600_RES_PS_FIRST)[1], 26, 6) == strtoul(RV_ENV("R600VK_CAPTURE_TEXFMT"), NULL, 0);
             }
             want = want && rv->cap_match++ >= rv->cap_skip;
+        } else if (RV_ENV("R600VK_CAPTURE_ZCLEAR")) {
+            want = DCTX(d, R_CB_TARGET_MASK) == 0 && FLD(DCTX(d, 0x28010u), 0, 6) == 6 && d->prim_type == R600_PT_RECTLIST && rv->cap_match++ >= rv->cap_skip;
         } else if (RV_ENV("R600VK_CAPTURE_KC15")) {
             /* draws whose VS constant buffer 15 starts with KC0.x == <value> (e.g. 640 = the Core Image 'identity' layout) */
             float kc[8] = { 0 };
