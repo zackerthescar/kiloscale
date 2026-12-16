@@ -16,6 +16,16 @@ horsepower. I chose the latter.
 
 Desktop and 3D works. 
 
+![](docs/screenshots/snow-leopard-desktop.jpg)
+![](docs/screenshots/lion-desktop.jpg)
+![](docs/screenshots/snow-leopard-chess.jpg)
+![](docs/screenshots/lion-chess.jpg)
+![](docs/screenshots/snow-leopard-openarena.jpg)
+![](docs/screenshots/snow-leopard-xonotic.jpg)
+![](docs/screenshots/snow-leopard-2560x1440.jpg)
+![](docs/screenshots/lion-2560x1440.jpg)
+![](docs/screenshots/snow-leopard-core-image.jpg)
+
 ## What doesn't
 
 Most notably, MSAA is 1x, there are still tons of graphical glitches. Do not
@@ -37,12 +47,15 @@ Logic Pro 9 is a great example of this - a Cocoa app that has tons of third
 party Carbon slop on it via 3rd party AUs. Would be nice to use Logic Pro 9 on
 something more powerful than my Macbook7,1 without having to look at eBay.
 
-![](docs/screenshots/snow-leopard-desktop.jpg)
-![](docs/screenshots/lion-desktop.jpg)
-![](docs/screenshots/snow-leopard-chess.jpg)
-![](docs/screenshots/lion-chess.jpg)
-![](docs/screenshots/snow-leopard-openarena.jpg)
-![](docs/screenshots/snow-leopard-xonotic.jpg)
-![](docs/screenshots/snow-leopard-2560x1440.jpg)
-![](docs/screenshots/lion-2560x1440.jpg)
-![](docs/screenshots/snow-leopard-core-image.jpg)
+## the firmware situation
+
+So you need _some_ firmware for the GPU to exist, so Claude did a bunch of 
+reverse engineering for the HD 2600 XT's rom to make a comapatible clone for
+functional purposes. It might work if you flash it on an actual card? Idk. 
+In any case, there's a debate on whether LLM-directed reverse engineering work
+counts as "cleanroom" or not, so I'm just leaving the code as MIT with the
+rest of the project. Copyright and IP is, as the kids say, "fake and gay," in
+my view, so IMO this is fine, but it might not hold for you and your situation.
+I leave it up to you to judge that for yourself. Obviously if AMD came to me
+telling me to take it down I'd have to oblige.
+
