@@ -79,7 +79,7 @@ void r600_fence_post(R600State *s, const R600FenceOp *op_in)
             qemu_mutex_unlock(&s->rv_lock);
             qatomic_set(&s->draws_wb, s->draws);
         }
-        if (s->rv && s->fence_wb && s->draws != qatomic_read(&s->draws_wb)) {
+        if (s->rv && s->fence_wb && !getenv("R600_NO_IMM_SWEEP") && s->draws != qatomic_read(&s->draws_wb)) {
             uint64_t d = s->draws;
 
             qemu_mutex_lock(&s->rv_lock);

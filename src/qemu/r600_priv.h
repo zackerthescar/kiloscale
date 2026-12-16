@@ -356,6 +356,7 @@ extern uint64_t r600_prof_ff[4];
 extern uint64_t r600_prof_flush_n, r600_prof_flush_ns, r600_prof_dirty_ns, r600_prof_draw_ns, r600_prof_draw_n, r600_prof_fsweep_ns, r600_prof_fwait_ns;
 extern uint32_t r600_prof_idle_irq, r600_prof_irq, r600_prof_fence;
 void r600_draw_flush(R600State *s);
+void r600_draw_flush_event(R600State *s);
 int r600_rv_sync(R600State *s, uint64_t gpu_addr, uint64_t len);
 void r600_draw_sync_range(R600State *s, uint64_t gpu_addr, uint64_t len);
 void r600_draw_flush_fence(R600State *s);

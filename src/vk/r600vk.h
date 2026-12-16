@@ -201,6 +201,9 @@ void r600vk_dirty(r600vk *rv, uint64_t gpu_addr, uint64_t len);
 int r600vk_sync(r600vk *rv, uint64_t gpu_addr, uint64_t len);
 int r600vk_flush(r600vk *rv);
 int r600vk_wait_idle(r600vk *rv);
+/* submit + wait for completion WITHOUT writing render targets back to VRAM (guest-visible bytes stay stale until r600vk_sync/wait_idle/a fence):
+ * for per-draw CACHE_FLUSH events where nothing reads the result. */
+int r600vk_flush_nowb(r600vk *rv);
 /*
  * Submission points (timeline).  r600vk_submit_point(): CP thread, submits pending work and returns a
  * monotonic point P that is reached when all work recorded so far has finished.  completed_point() and

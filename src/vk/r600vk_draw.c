@@ -278,7 +278,13 @@ static rv_shader *shader_get(r600vk *rv, const r600isa_key *key, uint64_t main_a
         slot->addr = main_addr;
         slot->fs_addr = fs_addr;
         slot->copy_addr = copy_addr;
+        uint64_t t_xl = rv->stats ? rv_now_ns() : 0;
+
         ret = r600isa_translate(key, &rd, &slot->out);
+        if (rv->stats) {
+            rv->st_xl_n++;
+            rv->st_xl_ns += rv_now_ns() - t_xl;
+        }
         {
             const char *dd = getenv("R600_SHADER_DUMP");
 
@@ -758,7 +764,14 @@ static rv_pipe *pipe_get(r600vk *rv, const rv_pipe_key *key, rv_shader *vs, rv_s
         .pViewportState = &vps, .pRasterizationState = &rs, .pMultisampleState = &ms,
         .pDepthStencilState = &dss, .pColorBlendState = &cbs, .pDynamicState = &dsi, .layout = slot->layout,
     };
-    if (CK_VK(rv, vkCreateGraphicsPipelines(rv->dev, VK_NULL_HANDLE, 1, &gp, NULL, &slot->pipe))) {
+    uint64_t t_gp = rv->stats ? rv_now_ns() : 0;
+    VkResult gpr = vkCreateGraphicsPipelines(rv->dev, VK_NULL_HANDLE, 1, &gp, NULL, &slot->pipe);
+
+    if (rv->stats) {
+        rv->st_pipe_n++;
+        rv->st_pipe_ns += rv_now_ns() - t_gp;
+    }
+    if (CK_VK(rv, gpr)) {
         vkDestroyPipelineLayout(rv->dev, slot->layout, NULL);
         vkDestroyDescriptorSetLayout(rv->dev, slot->dsl, NULL);
         memset(slot, 0, sizeof(*slot));
@@ -2949,6 +2962,8 @@ int r600vk_draw(r600vk *rv, const r600_draw *d)
                    " (%.1f us each), uploads %" PRIu64 " (%.1f us each)", rv->st_draws, rv->st_draw_ns / 1e3 / rv->st_draws,
                    rv->st_sync_ns / 1e3 / rv->st_draws, rv->st_sync_n, rv->st_wb_n, rv->st_wb_n ? rv->st_wb_ns / 1e3 / rv->st_wb_n : 0.0,
                    rv->st_up_n, rv->st_up_n ? rv->st_up_ns / 1e3 / rv->st_up_n : 0.0);
+             rv_log(rv, 0, "STATS gpu: submits %" PRIu64 " (%.1f draws/submit) queueSubmit %.1f us wait %.1f ms each | translate %" PRIu64 " (%.1f ms each) pipelines %" PRIu64 " (%.1f ms each)", rv->st_sub_n, rv->st_sub_n ? (double)rv->st_sub_draws / rv->st_sub_n : 0.0,
+                    rv->st_sub_n ? rv->st_sub_ns / 1e3 / rv->st_sub_n : 0.0, rv->st_sub_n ? rv->st_wait_ns / 1e6 / rv->st_sub_n : 0.0, rv->st_xl_n, rv->st_xl_n ? rv->st_xl_ns / 1e6 / rv->st_xl_n : 0.0, rv->st_pipe_n, rv->st_pipe_n ? rv->st_pipe_ns / 1e6 / rv->st_pipe_n : 0.0);
              rv_log(rv, 0, "STATS wb gpu-path %" PRIu64 " (%.1f us each) cpu-path %" PRIu64 " (%.1f us each, %" PRIu64 " gart)", rv->st_wbg_n, rv->st_wbg_n ? rv->st_wbg_ns / 1e3 / rv->st_wbg_n : 0.0, rv->st_wbc_n, rv->st_wbc_n ? rv->st_wbc_ns / 1e3 / rv->st_wbc_n : 0.0, rv->st_wbgart_n);
         }
     }

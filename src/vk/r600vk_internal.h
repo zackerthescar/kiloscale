@@ -189,12 +189,17 @@ struct r600vk {
     VkDeviceMemory gscr_mem;
     VkDeviceAddress gscr_addr;
     uint64_t gscr_size;
+    VkBuffer gtile_buf;                 /* device-local copy of a surface's VRAM span: the tile shader's scattered stores go here, then one linear copy to host memory */
+    VkDeviceMemory gtile_mem;
+    VkDeviceAddress gtile_addr;
+    uint64_t gtile_size;
     bool gread_pending;              /* the open batch reads VRAM at execution time (GPU uploads) */
     uint32_t gwb_n;                  /* GPU writebacks recorded but not yet executed: [off,len] pairs */
     uint64_t gwb[32][2];
     uint64_t sync_seq;
     uint32_t nsynced;
     uint64_t synced[16][2];
+    uint64_t st_sub_n, st_sub_ns, st_wait_ns, st_sub_draws, st_pipe_n, st_pipe_ns, st_xl_n, st_xl_ns, st_sm_ns;
     uint64_t st_draws, st_draw_ns, st_sync_ns, st_sync_n, st_wb_n, st_wb_ns, st_up_n, st_up_ns;
     uint64_t img_bytes;
     bool occlusion_on;
@@ -295,5 +300,13 @@ uint64_t rv_up_alloc(r600vk *rv, uint64_t size, uint64_t align, void **ptr);
 
 /* draw (r600vk_draw.c) */
 void rv_draw_destroy(r600vk *rv);
+
+static inline uint64_t rv_now_ns(void)
+{
+    struct timespec t_;
+
+    clock_gettime(CLOCK_MONOTONIC, &t_);
+    return (uint64_t)t_.tv_sec * 1000000000ull + (uint64_t)t_.tv_nsec;
+}
 
 #endif

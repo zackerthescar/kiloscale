@@ -143,9 +143,30 @@ static int cmd_submit(r600vk *rv, bool recycle)
         return -1;
     }
     vkResetFences(rv->dev, 1, &rv->fence);
-    if (CK_VK(rv, vkQueueSubmit(rv->queue, 1, &si, rv->fence)) ||
-        CK_VK(rv, vkWaitForFences(rv->dev, 1, &rv->fence, VK_TRUE, 30ull * 1000000000ull))) {
+    uint64_t t_a = rv->stats ? rv_now_ns() : 0, t_b;
+
+    if (CK_VK(rv, vkQueueSubmit(rv->queue, 1, &si, rv->fence))) {
         return -1;
+    }
+    t_b = rv->stats ? rv_now_ns() : 0;
+    if (CK_VK(rv, vkWaitForFences(rv->dev, 1, &rv->fence, VK_TRUE, 30ull * 1000000000ull))) {
+        return -1;
+    }
+    if (rv->stats) {
+        rv->st_sub_n++;
+        rv->st_sub_ns += t_b - t_a;
+        uint64_t w_ns = rv_now_ns() - t_b;
+
+        rv->st_wait_ns += w_ns;
+        rv->st_sub_draws += rv->batch_draws;
+        if (w_ns > 5000000ull) {
+            uint64_t gb = 0;
+
+            for (uint32_t gi = 0; gi < rv->gwb_n; gi++) {
+                gb += rv->gwb[gi][1];
+            }
+            rv_log(rv, 0, "STATS slow GPU wait %.1f ms: batch_draws %u pending writebacks %u (%" PRIu64 " KiB) up_off %" PRIu64 " KiB", w_ns / 1e6, rv->batch_draws, (unsigned)rv->gwb_n, gb >> 10, rv->up_off >> 10);
+        }
     }
     /* everything recorded so far has executed: staging and descriptor sets can be recycled */
     rv->st_off = 0;

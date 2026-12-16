@@ -603,7 +603,7 @@ static void cp_event_write(CpExec *x, const uint32_t *p, uint32_t cnt)
     uint32_t ev = p[0] & 0x3f;
 
     if (ev == 0x16 || ev == 0x14) {
-        r600_draw_flush(s);
+        r600_draw_flush_event(s);
     }
     if (cnt >= 3) {
         uint64_t addr = gpu64(p[1] & ~7u, p[2]);

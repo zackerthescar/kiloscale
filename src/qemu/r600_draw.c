@@ -309,6 +309,26 @@ void r600_draw_sync_range(R600State *s, uint64_t gpu_addr, uint64_t len)
     qemu_mutex_unlock(&s->rv_lock);
 }
 
+/* EVENT_WRITE CACHE_FLUSH: wait for the renderer to complete, but do not write render targets back (that happens at
+ * fences / CPU access / scanout).  R600_EVFLUSH_WB=1 restores the old full flush. */
+void r600_draw_flush_event(R600State *s)
+{
+    static int wb = -1;
+
+    if (wb < 0) {
+        wb = getenv("R600_EVFLUSH_WB") != NULL;
+    }
+    if (wb || !s->rv) {
+        r600_draw_flush_full(s);
+        return;
+    }
+    qemu_mutex_lock(&s->rv_lock);
+    r600vk_flush_nowb(s->rv);
+    s->draws_submitted = s->draws;
+    qatomic_inc(&s->flush_serial);
+    qemu_mutex_unlock(&s->rv_lock);
+}
+
 void r600_draw_flush(R600State *s)
 {
     r600_draw_flush_full(s);

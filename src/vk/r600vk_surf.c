@@ -430,6 +430,27 @@ static int gscratch_reserve(r600vk *rv, uint64_t size)
     return 0;
 }
 
+static int gtile_reserve(r600vk *rv, uint64_t size)
+{
+    if (size <= rv->gtile_size) {
+        return 0;
+    }
+    rv_cmd_submit(rv);
+    vkDeviceWaitIdle(rv->dev);
+    if (rv->gtile_buf) {
+        vkDestroyBuffer(rv->dev, rv->gtile_buf, NULL);
+        vkFreeMemory(rv->dev, rv->gtile_mem, NULL);
+        rv->gtile_buf = VK_NULL_HANDLE;
+        rv->gtile_size = 0;
+    }
+    size = (size + (16u << 20) - 1) & ~((uint64_t)(16u << 20) - 1);
+    if (gbuf_make(rv, size, &rv->gtile_buf, &rv->gtile_mem, &rv->gtile_addr)) {
+        return -1;
+    }
+    rv->gtile_size = size;
+    return 0;
+}
+
 static void tile_dispatch_src(r600vk *rv, const rv_surf *s, uint32_t dir, uint32_t y0, uint32_t y1, bool force,
                               uint32_t width, uint64_t src_addr)
 {
@@ -801,6 +822,11 @@ static int wb_one(r600vk *rv, rv_surf *s, bool force)
     {
         uint64_t ns = (tb.tv_sec - ta.tv_sec) * 1000000000ull + (tb.tv_nsec - ta.tv_nsec);
 
+        if (ns > 2000000ull) {
+            rv_log(rv, 0, "STATS slow writeback %.1f ms: %s surf %#" PRIx64 " %ux%u pitch %u bpp %u mode %u vkfmt %u pack %d rows %u..%u snap %d snapbuf %d gart %d",
+                   ns / 1e6, rv->n_writebacks_gpu != before ? "gpu-path" : "cpu-path", s->key.off, s->key.w, s->key.h, s->key.pitch_px, s->key.bpp, s->key.array_mode,
+                   (unsigned)s->key.vkfmt, (int)s->key.pack, s->dy0, s->dy1, s->snap != NULL, s->snap_buf != NULL, s->gart_addr != 0);
+        }
         if (rv->n_writebacks_gpu != before) {
             rv->st_wbg_n++; rv->st_wbg_ns += ns;
         } else {
@@ -878,12 +904,45 @@ static int wb_one_impl(r600vk *rv, rv_surf *s, bool force)
             .imageExtent = { k->w ? k->w : k->pitch_px, yb - ya, 1 },
         };
 
+        bool wbprof = getenv("R600VK_WBPROF") != NULL;
+        uint64_t tp0 = wbprof ? rv_now_ns() : 0, tp1 = 0, tp2 = 0, tp3 = 0;
+
         rv_barrier_all(rv);
         vkCmdCopyImageToBuffer(rv->cb, s->image, VK_IMAGE_LAYOUT_GENERAL, rv->gscr_buf, 1, &grg);
         rv_barrier_all(rv);
-        tile_dispatch(rv, s, 1, ya, yb, force, k->w ? k->w : k->pitch_px);
+        if (wbprof) {
+            rv_cmd_submit_keep(rv);
+            tp1 = rv_now_ns();
+            rv_cmd_begin(rv);
+        }
+        if (!getenv("R600VK_NO_WBSCRATCH") && !gtile_reserve(rv, s->size) && !rv_cmd_begin(rv)) {
+            /* The tile shader stores scattered 4..16-byte pieces; into host-imported VRAM that is PCIe-write bound
+             * (~100 MB/s: 90 ms for a 10 MB 16F target).  Work on a device-local copy and move it with two linear copies. */
+            VkBufferCopy in = { .srcOffset = k->off + span0, .dstOffset = span0, .size = span1 - span0 };
+            VkBufferCopy out = { .srcOffset = span0, .dstOffset = k->off + span0, .size = span1 - span0 };
+
+            vkCmdCopyBuffer(rv->cb, rv->vram_buf, rv->gtile_buf, 1, &in);
+            rv_barrier_all(rv);
+            tile_dispatch_src(rv, s, 1, ya, yb, force, k->w ? k->w : k->pitch_px, rv->gtile_addr);
+            rv_barrier_all(rv);
+            vkCmdCopyBuffer(rv->cb, rv->gtile_buf, rv->vram_buf, 1, &out);
+        } else {
+            tile_dispatch(rv, s, 1, ya, yb, force, k->w ? k->w : k->pitch_px);
+        }
         rv_barrier_all(rv);
+        if (wbprof) {
+            rv_cmd_submit_keep(rv);
+            tp2 = rv_now_ns();
+            rv_cmd_begin(rv);
+        }
         gsnap_refresh(rv, s, span0, span1 - span0);
+        if (wbprof) {
+            rv_cmd_submit_keep(rv);
+            tp3 = rv_now_ns();
+            rv_cmd_begin(rv);
+            rv_log(rv, 0, "WBPROF %ux%u bpp %u vkfmt %u: copy %.1f ms, tile %.1f ms, snap-refresh %.1f ms, bytes %" PRIu64 " KiB", k->pitch_px, k->h, k->bpp, (unsigned)k->vkfmt,
+                   (tp1 - tp0) / 1e6, (tp2 - tp1) / 1e6, (tp3 - tp2) / 1e6, (span1 - span0) >> 10);
+        }
         for (int i = 0; i < RV_MAX_SURFS; i++) {
             rv_surf *o = &rv->surfs[i];
 

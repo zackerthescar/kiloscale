@@ -61,11 +61,39 @@ int r600vk_flush(r600vk *rv)
     return rv_cmd_submit(rv);
 }
 
-int r600vk_wait_idle(r600vk *rv)
+int r600vk_flush_nowb(r600vk *rv)
 {
     int ret = rv_cmd_submit(rv);
 
+    if (rv->gwb_n) {
+        ret |= rv_cmd_submit(rv);       /* recorded GPU writebacks (from earlier syncs) have completed: publish them */
+    }
+    return ret;
+}
+
+int r600vk_wait_idle(r600vk *rv)
+{
+    uint64_t t0 = rv->stats ? rv_now_ns() : 0, t1, t2;
+    int ret = rv_cmd_submit(rv);
+
+    t1 = rv->stats ? rv_now_ns() : 0;
     rv_flush_range(rv, 0, UINT64_MAX / 2);       /* VRAM and GART-backed surfaces */
+    if (rv->stats) {
+        static uint64_t n, ns_sub, ns_flush, n_slow;
+        static uint64_t last;
+
+        t2 = rv_now_ns();
+        n++;
+        ns_sub += t1 - t0;
+        ns_flush += t2 - t1;
+        n_slow += (t2 - t0) > 5000000ull;
+        if ((t2 - t0) > 5000000ull) {
+            rv_log(rv, 0, "STATS slow wait_idle %.1f ms (submit %.1f flush %.1f) draw_seq %" PRIu64, (t2 - t0) / 1e6, (t1 - t0) / 1e6, (t2 - t1) / 1e6, rv->draw_seq);
+        }
+        if (n % 500 == 0) {
+            rv_log(rv, 0, "STATS wait_idle %" PRIu64 " calls: submit %.2f ms avg, flush(writeback) %.2f ms avg, %" PRIu64 " calls >5ms (last %" PRIu64 ")", n, ns_sub / 1e6 / n, ns_flush / 1e6 / n, n_slow, last++);
+        }
+    }
     return ret;
 }
 
