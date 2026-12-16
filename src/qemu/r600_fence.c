@@ -19,6 +19,7 @@
 
 static void fence_exec(R600State *s, R600FenceOp *op)
 {
+    r600_prof_fence++;
     switch (op->kind) {
     case R600_FENCE_MEM:
         if (op->nbytes == 8) {
@@ -137,10 +138,14 @@ static void *fence_thread_fn(void *arg)
         qemu_mutex_unlock(&s->fence_lock);
 
         if (s->rv) {
+            int64_t ft0 = qemu_clock_get_ns(QEMU_CLOCK_REALTIME), ft1;
+
             while (r600vk_wait_point(s->rv, op->point, 100 * 1000 * 1000) != 0 &&
                    !s->fence_stop) {
                 /* keep waiting */
             }
+            ft1 = qemu_clock_get_ns(QEMU_CLOCK_REALTIME);
+            r600_prof_fwait_ns += ft1 - ft0;
             qemu_mutex_lock(&s->rv_lock);
             if (s->fence_wb) {
                 /* CPU-coherent fences: also write back VRAM render targets */
@@ -149,6 +154,7 @@ static void *fence_thread_fn(void *arg)
                 r600vk_sync_gart_upto(s->rv, op->point);
             }
             qemu_mutex_unlock(&s->rv_lock);
+            r600_prof_fsweep_ns += qemu_clock_get_ns(QEMU_CLOCK_REALTIME) - ft1;
             r600_hdp_sync_from_vram(s);     /* refresh CPU linear views of covered surfaces */
             if (s->fence_wb) {
                 qatomic_set(&s->draws_wb, op->draws);

@@ -683,8 +683,29 @@ static void cp_event_write_eop(CpExec *x, const uint32_t *p, uint32_t cnt)
     }
 }
 
-static void cp_exec_pkt3(CpExec *x, uint32_t op, const uint32_t *p,
-                         uint32_t cnt)
+static void cp_exec_pkt3_inner(CpExec *x, uint32_t op, const uint32_t *p, uint32_t cnt);
+uint64_t r600_prof_op_ns[256], r600_prof_op_n[256];
+
+static void cp_exec_pkt3(CpExec *x, uint32_t op, const uint32_t *p, uint32_t cnt)
+{
+    static int prof = -1;
+    int64_t t0;
+
+    if (prof < 0) {
+        prof = getenv("R600_PROF") != NULL;
+    }
+    if (!prof) {
+        cp_exec_pkt3_inner(x, op, p, cnt);
+        return;
+    }
+    t0 = qemu_clock_get_ns(QEMU_CLOCK_REALTIME);
+    cp_exec_pkt3_inner(x, op, p, cnt);
+    r600_prof_op_ns[op & 255] += qemu_clock_get_ns(QEMU_CLOCK_REALTIME) - t0;
+    r600_prof_op_n[op & 255]++;
+}
+
+static void cp_exec_pkt3_inner(CpExec *x, uint32_t op, const uint32_t *p,
+                               uint32_t cnt)
 {
     R600State *s = x->s;
 
@@ -1049,6 +1070,7 @@ static void cp_exec_dwords(CpExec *x, const uint32_t *d, uint32_t n)
 /* GUI idle interrupts: IH source 233 on context busy / empty transitions (CP_INT_CNTL 19 / 20) */
 static void cp_gui_idle_irq(R600State *s, bool busy)
 {
+    r600_prof_idle_irq++;
     uint32_t en = busy ? R6_CNTX_BUSY_INT_ENABLE : R6_CNTX_EMPTY_INT_ENABLE;
 
     if (r600_rd(s, R6_CP_INT_CNTL) & en) {
@@ -1056,6 +1078,10 @@ static void cp_gui_idle_irq(R600State *s, bool busy)
         r600_ih_push(s, R600_IH_SRC_GUI_IDLE, 0, 0);
     }
 }
+
+uint64_t r600_prof_ff[4];
+uint64_t r600_prof_flush_n, r600_prof_flush_ns, r600_prof_dirty_ns, r600_prof_draw_ns, r600_prof_draw_n, r600_prof_fsweep_ns, r600_prof_fwait_ns;
+uint32_t r600_prof_idle_irq, r600_prof_irq, r600_prof_fence;
 
 static void cp_run_ring(R600State *s)
 {
@@ -1374,7 +1400,45 @@ static void *r600_gpu_thread(void *arg)
         s->gpu_busy = true;
         qemu_mutex_unlock(&s->gpu_lock);
         if (cp) {
+            static int prof = -1;
+            static int64_t last_print, busy_ns, kicks, draws0;
+            int64_t t0;
+
+            if (prof < 0) {
+                prof = getenv("R600_PROF") != NULL;
+            }
+            t0 = prof ? qemu_clock_get_ns(QEMU_CLOCK_REALTIME) : 0;
             cp_run_ring(s);
+            if (prof) {
+                int64_t t1 = qemu_clock_get_ns(QEMU_CLOCK_REALTIME);
+
+                busy_ns += t1 - t0;
+                kicks++;
+                if (!last_print) {
+                    last_print = t1;
+                    draws0 = s->draws;
+                }
+                if (t1 - last_print >= 1000000000LL) {
+                    qemu_log("r600: PROF 1s: kicks=%" PRId64 " cp_busy=%" PRId64 " ms draws=%" PRId64 " flush_full=%" PRId64 "/%" PRId64 " ms [rv draw %" PRId64 " ms/%" PRId64 " draws, push_dirty %" PRId64 " ms; fence thread: wait %" PRId64 " ms sweep %" PRId64 " ms] gui_idle_irq=%u irq_push=%u fence_ops=%u\n",
+                             kicks, busy_ns / 1000000, (int64_t)s->draws - draws0, (int64_t)r600_prof_flush_n, (int64_t)(r600_prof_flush_ns / 1000000), (int64_t)(r600_prof_draw_ns / 1000000), (int64_t)r600_prof_draw_n,
+                             (int64_t)(r600_prof_dirty_ns / 1000000), (int64_t)(r600_prof_fwait_ns / 1000000), (int64_t)(r600_prof_fsweep_ns / 1000000),
+                             r600_prof_idle_irq, r600_prof_irq, r600_prof_fence);
+                    qemu_log("r600: PROF   flush_full: wait_idle %" PRIu64 " ms, sync_gart %" PRIu64 " ms, fence_drain %" PRIu64 " ms, hdp %" PRIu64 " ms\n", r600_prof_ff[0] / 1000000, r600_prof_ff[1] / 1000000, r600_prof_ff[2] / 1000000, r600_prof_ff[3] / 1000000);
+                    memset(r600_prof_ff, 0, sizeof(r600_prof_ff));
+                    {
+                        for (int o = 0; o < 256; o++) {
+                            if (r600_prof_op_ns[o] > 20000000ULL) {
+                                qemu_log("r600: PROF   op 0x%02x: %" PRIu64 " ms over %" PRIu64 " packets\n", o, r600_prof_op_ns[o] / 1000000, r600_prof_op_n[o]);
+                            }
+                        }
+                        memset(r600_prof_op_ns, 0, sizeof(r600_prof_op_ns));
+                        memset(r600_prof_op_n, 0, sizeof(r600_prof_op_n));
+                    }
+                    last_print = t1; busy_ns = 0; kicks = 0; draws0 = s->draws;
+                    r600_prof_dirty_ns = r600_prof_draw_ns = r600_prof_draw_n = r600_prof_fsweep_ns = r600_prof_fwait_ns = 0;
+                    r600_prof_flush_n = r600_prof_flush_ns = r600_prof_idle_irq = r600_prof_irq = r600_prof_fence = 0;
+                }
+            }
         }
         if (dma) {
             dma_run_ring(s);

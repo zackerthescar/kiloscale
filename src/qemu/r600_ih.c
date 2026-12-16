@@ -46,6 +46,7 @@ bool r600_ih_pending(R600State *s)
 bool r600_ih_push(R600State *s, uint32_t src_id, uint32_t src_data,
                   uint32_t ring_id)
 {
+    r600_prof_irq++;
     uint32_t cntl = r600_rd(s, R6_IH_RB_CNTL);
     uint32_t size, mask, vec[4];
     uint64_t base;

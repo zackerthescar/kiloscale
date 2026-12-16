@@ -269,19 +269,33 @@ void r600_draw_flush_fence(R600State *s)
 /* Everything rendered so far is in VRAM/guest memory (CP_DMA, DMA copies). */
 void r600_draw_flush_full(R600State *s)
 {
+    int64_t pt0 = qemu_clock_get_ns(QEMU_CLOCK_REALTIME);
+
     if (!s->rv) {
         return;
     }
     qemu_mutex_lock(&s->rv_lock);
     R600_DPRINTF(s, R600_DBG_RV, "rv wait_idle begin\n");
+    int64_t pa = qemu_clock_get_ns(QEMU_CLOCK_REALTIME), pb, pc, pd, pe;
+
     r600vk_wait_idle(s->rv);
+    pb = qemu_clock_get_ns(QEMU_CLOCK_REALTIME);
     r600vk_sync_gart(s->rv);        /* GART render targets (readback blits, staging) must reach guest memory too */
+    pc = qemu_clock_get_ns(QEMU_CLOCK_REALTIME);
     s->draws_synced = s->draws;
     s->draws_submitted = s->draws;
     qatomic_inc(&s->flush_serial);
     qemu_mutex_unlock(&s->rv_lock);
     r600_fence_drain(s);
+    pd = qemu_clock_get_ns(QEMU_CLOCK_REALTIME);
     r600_hdp_sync_from_vram(s);
+    pe = qemu_clock_get_ns(QEMU_CLOCK_REALTIME);
+    r600_prof_flush_n++;
+    r600_prof_flush_ns += pe - pt0;
+    r600_prof_ff[0] += pb - pa;     /* wait_idle */
+    r600_prof_ff[1] += pc - pb;     /* sync_gart */
+    r600_prof_ff[2] += pd - pc;     /* fence_drain */
+    r600_prof_ff[3] += pe - pd;     /* hdp */
 }
 
 /* GPU-rendered data of [gpu_addr, +len) must be in guest memory (before the CPU/DMA reads it) */
@@ -604,10 +618,19 @@ static void do_draw(R600State *s, uint32_t opcode, const uint32_t *p,
             last_vte = vte;
         }
     }
-    rv_push_dirty(s);
+    {
+        int64_t a = qemu_clock_get_ns(QEMU_CLOCK_REALTIME);
+
+        rv_push_dirty(s);
+        r600_prof_dirty_ns += qemu_clock_get_ns(QEMU_CLOCK_REALTIME) - a;
+    }
     qemu_mutex_lock(&s->rv_lock);
     R600_DPRINTF(s, R600_DBG_RV, "rv draw begin prim=%u n=%u\n", d->prim_type, count);
-    if (r600vk_draw(s->rv, d) < 0) {
+    int64_t pd0 = qemu_clock_get_ns(QEMU_CLOCK_REALTIME);
+    int pdr = r600vk_draw(s->rv, d);
+    r600_prof_draw_ns += qemu_clock_get_ns(QEMU_CLOCK_REALTIME) - pd0;
+    r600_prof_draw_n++;
+    if (pdr < 0) {
         s->draws_rejected++;
         R600_DPRINTF(s, R600_DBG_CP, "renderer rejected draw (prim %u, %u idx)\n",
                      d->prim_type, count);
